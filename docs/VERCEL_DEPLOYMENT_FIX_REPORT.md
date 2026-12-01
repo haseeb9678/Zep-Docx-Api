@@ -8,7 +8,7 @@ The backend now exports a Vercel-detectable Express application from `src/app.ts
 
 `helmet@8.3.0` publishes conditional ESM/CJS entry points and declarations. The original default import compiled with local `tsc`, but the TypeScript pass in the Vercel Express build treated the import as `typeof import("helmet")`, which is a module namespace rather than a callable middleware value. The error was therefore an interop/type-resolution mismatch at the Express entry module, not a missing dependency or a Prisma error.
 
-The global middleware now invokes the explicit `default` member of the Helmet namespace, and the home and development health CSP handlers import the named `contentSecurityPolicy` export. Helmet remains enabled; CSP policy has not been weakened.
+The earlier namespace workaround still called `helmet.default()`, so it left the failing callable expression in place. The global setup now composes Helmet's named middleware exports directly (CSP, COOP, CORP, Origin-Agent-Cluster, referrer policy, HSTS, and the X-* headers). This preserves Helmet's default behavior without calling its ambiguous default factory. Home and development health routes also use the named `contentSecurityPolicy` export. Helmet remains enabled; CSP policy has not been weakened.
 
 The exact Vercel-specific checker was not run locally because this workspace has no Vercel CLI installation or linked `.vercel` project. A clean Node 24 TypeScript build passes with the corrected imports.
 

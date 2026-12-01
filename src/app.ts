@@ -1,6 +1,20 @@
 
 import express from "express";
-import * as helmet from "helmet";
+import {
+    contentSecurityPolicy,
+    crossOriginOpenerPolicy,
+    crossOriginResourcePolicy,
+    originAgentCluster,
+    referrerPolicy,
+    strictTransportSecurity,
+    xContentTypeOptions,
+    xDnsPrefetchControl,
+    xDownloadOptions,
+    xFrameOptions,
+    xPermittedCrossDomainPolicies,
+    xPoweredBy,
+    xXssProtection,
+} from "helmet";
 import cors from "cors";
 import { pinoHttp } from "pino-http";
 
@@ -61,7 +75,21 @@ app.use(
 );
 
 // Security headers
-app.use(helmet.default());
+app.use(
+    contentSecurityPolicy(),
+    crossOriginOpenerPolicy(),
+    crossOriginResourcePolicy(),
+    originAgentCluster(),
+    referrerPolicy(),
+    strictTransportSecurity(),
+    xContentTypeOptions(),
+    xDnsPrefetchControl(),
+    xDownloadOptions(),
+    xFrameOptions(),
+    xPermittedCrossDomainPolicies(),
+    xPoweredBy(),
+    xXssProtection()
+);
 
 // CORS configuration
 app.use(

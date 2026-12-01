@@ -47,6 +47,10 @@ describe("Express deployment application", () => {
         };
 
         expect(home.status).toBe(200);
+        expect(home.headers.get("content-security-policy")).toBeTruthy();
+        expect(home.headers.get("cross-origin-opener-policy")).toBe("same-origin");
+        expect(home.headers.get("x-content-type-options")).toBe("nosniff");
+        expect(home.headers.get("x-powered-by")).toBeNull();
         expect(health.status).toBe(200);
         expect(health.headers.has("content-security-policy")).toBe(true);
         expect(graphql.status).toBe(200);
