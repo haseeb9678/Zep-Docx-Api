@@ -60,7 +60,7 @@ Variables: `{}`. Requires the refresh cookie. Reuse returns `401 UNAUTHENTICATED
 mutation VerifyEmail($token: String!) { verifyEmail(token: $token) }
 ```
 
-Read the local token from `.zep-dot-email-outbox.jsonl`; never place real reset or verification tokens in logs or shared collections.
+In development, read the token from `server/.zep-dot-email-outbox.jsonl`; never place real reset or verification tokens in logs or shared collections. Production currently has no email provider configured, so registration, resend, and forgot-password return `SERVICE_UNAVAILABLE` instead of silently claiming an email was sent.
 
 ### resendVerificationEmail
 
@@ -154,7 +154,7 @@ query Identities { myAuthIdentities { id provider createdAt } }
 
 1. Import the collection and environment.
 2. Register.
-3. Read `.zep-dot-email-outbox.jsonl` for the verification token and call `verifyEmail`.
+3. Read `server/.zep-dot-email-outbox.jsonl` for the verification token and call `verifyEmail`.
 4. Login and save `accessToken` to `{{accessToken}}`.
 5. Inspect the `zep_dot_refresh` cookie in the cookie jar.
 6. Call `me`, update profile, `mySessions`, and `refreshToken`.

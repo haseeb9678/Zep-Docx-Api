@@ -1,5 +1,5 @@
 import { Router } from "express";
-import helmet from "helmet";
+import { contentSecurityPolicy } from "helmet";
 
 import { env } from "../../config/env.js";
 
@@ -31,7 +31,7 @@ if (env.NODE_ENV === "development") {
     healthRouter.get(
         "/dashboard",
 
-        helmet.contentSecurityPolicy({
+        contentSecurityPolicy({
             directives: {
                 defaultSrc: ["'none'"],
                 styleSrc: ["'unsafe-inline'"],

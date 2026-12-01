@@ -18,6 +18,9 @@ import { healthRouter } from
 import { homeRouter } from
     "./modules/home/home.routes.js";
 import { authRouter } from "./modules/auth/auth.routes.js";
+import { graphQLRequestHandler } from "./graphql/express.js";
+import { notFoundMiddleware } from "./common/middleware/not-found.middleware.js";
+import { errorMiddleware } from "./common/middleware/error.middleware.js";
 
 const app = express();
 
@@ -108,6 +111,9 @@ app.use(apiRateLimiter);
 // JSON request parser
 app.use(express.json({ limit: "1mb" }));
 
+// GraphQL is initialized once per runtime and is shared by Vercel and standalone.
+app.use("/graphql", graphQLRequestHandler);
+
 // REST health endpoints
 app.use("/health", healthRouter);
 
@@ -116,5 +122,9 @@ app.use(authRouter);
 
 // HTML API landing page
 app.use("/", homeRouter);
+
+// Handle unmatched routes and REST errors in both deployment modes.
+app.use(notFoundMiddleware);
+app.use(errorMiddleware);
 
 export default app;

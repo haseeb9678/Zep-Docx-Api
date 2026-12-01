@@ -27,6 +27,7 @@ import {
 import {
     operationLimitsPlugin,
 } from "./plugins/operation-limits.plugin.js";
+import type { ApolloServerPlugin } from "@apollo/server";
 
 // Native GraphQL request error codes
 const graphqlRequestErrorCodes = new Set<string>([
@@ -42,8 +43,18 @@ const graphqlRequestErrorCodes = new Set<string>([
 
 // Create and configure Apollo Server
 export const createApolloServer = (
-    httpServer: Server
+    httpServer?: Server
 ): ApolloServer<GraphQLContext> => {
+    const plugins: ApolloServerPlugin<GraphQLContext>[] = [
+        requestLoggingPlugin,
+        operationLimitsPlugin,
+    ];
+
+    if (httpServer) {
+        plugins.unshift(
+            ApolloServerPluginDrainHttpServer({ httpServer })
+        );
+    }
 
     return new ApolloServer<GraphQLContext>({
         typeDefs,
@@ -70,15 +81,7 @@ export const createApolloServer = (
         stopOnTerminationSignals: false,
 
         // Apollo lifecycle plugins
-        plugins: [
-            ApolloServerPluginDrainHttpServer({
-                httpServer,
-            }),
-
-            requestLoggingPlugin,
-
-            operationLimitsPlugin,
-        ],
+        plugins,
 
         // Centralized GraphQL error formatting
         formatError: (formattedError, error) => {

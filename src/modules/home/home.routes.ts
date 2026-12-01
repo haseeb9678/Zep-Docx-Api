@@ -1,5 +1,5 @@
 import { Router } from "express";
-import helmet from "helmet";
+import { contentSecurityPolicy } from "helmet";
 
 import { env } from "../../config/env.js";
 import { getHomeTemplate } from "./home.template.js";
@@ -10,7 +10,7 @@ homeRouter.get(
     "/",
 
     // Content Security Policy for the HTML landing page
-    helmet.contentSecurityPolicy({
+    contentSecurityPolicy({
         directives: {
             defaultSrc: ["'none'"],
 

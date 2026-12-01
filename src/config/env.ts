@@ -47,7 +47,7 @@ const envSchema = z.object({
         .int()
         .min(1)
         .max(50)
-        .default(5),
+        .default(process.env.NODE_ENV === "production" ? 1 : 5),
 
     // API rate limiting
     RATE_LIMIT_WINDOW_MS: z.coerce

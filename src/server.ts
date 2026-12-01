@@ -1,21 +1,16 @@
 import { createServer } from "node:http";
 
-import { expressMiddleware } from "@as-integrations/express5";
-
 import app from "./app.js";
 
 import { env } from "./config/env.js";
 import { logger } from "./config/logger.js";
 
-import { createApolloServer } from "./graphql/apollo.js";
-import { createContext } from "./graphql/context.js";
+import { initializeGraphQL } from "./graphql/express.js";
 
 import {
     connectDatabase,
     disconnectDatabase,
 } from "./infrastructure/database/prisma.js";
-import { notFoundMiddleware } from "./common/middleware/not-found.middleware.js";
-import { errorMiddleware } from "./common/middleware/error.middleware.js";
 
 const startServer = async () => {
     // Verify database connectivity
@@ -25,23 +20,7 @@ const startServer = async () => {
     const httpServer = createServer(app);
 
     // Initialize Apollo Server
-    const apolloServer = createApolloServer(httpServer);
-
-    await apolloServer.start();
-
-    // Register GraphQL endpoint
-    app.use(
-        "/graphql",
-        expressMiddleware(apolloServer, {
-            context: createContext,
-        })
-    );
-
-    // Handle unmatched routes
-    app.use(notFoundMiddleware);
-
-    // Global REST error handler
-    app.use(errorMiddleware);
+    const apolloServer = await initializeGraphQL(httpServer);
 
     let isShuttingDown = false;
 

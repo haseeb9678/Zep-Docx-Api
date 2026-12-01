@@ -9,11 +9,11 @@
   },
   "scripts": {
     "dev": "tsx watch src/server.ts",
-    "build": "prisma generate && tsc",
+    "build": "node --version && npm --version && prisma generate && tsc",
     "start": "node dist/server.js",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run",
-    "test:coverage": "vitest run --coverage",
+    "test": "vitest run src",
+    "test:coverage": "vitest run --coverage src",
     "db:generate": "prisma generate",
     "db:validate": "prisma validate",
     "db:status": "prisma migrate status",
@@ -55,5 +55,12 @@
     "tsx": "^4.23.15",
     "typescript": "5.9.3",
     "vitest": "^5.1.2"
+  },
+  "allowScripts": {
+    "argon2@0.45.2": true,
+    "esbuild@0.28.2": true,
+    "prisma@7.10.1": true,
+    "@prisma/engines@7.10.1": true,
+    "@apollo/protobufjs@1.2.8": true
   }
 }

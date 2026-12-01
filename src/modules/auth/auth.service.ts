@@ -84,6 +84,7 @@ export const authService = {
         firstName: string;
         lastName?: string;
     }, req: Request, res: Response): Promise<AuthPayload> {
+        emailService.ensureAvailable();
         const existing = await authRepository.findUserByEmail(input.email);
         if (existing) {
             throw new AppError("A user with this email already exists", 409, "CONFLICT");
@@ -234,6 +235,7 @@ export const authService = {
     },
 
     async resendVerificationEmail(userId: string) {
+        emailService.ensureAvailable();
         const user = await authRepository.findUserById(userId);
         if (user && !user.emailVerifiedAt) {
             const token = securityToken();
@@ -249,6 +251,7 @@ export const authService = {
     },
 
     async forgotPassword(email: string) {
+        emailService.ensureAvailable();
         const user = await authRepository.findUserByEmail(email);
         if (user) {
             const token = securityToken();
