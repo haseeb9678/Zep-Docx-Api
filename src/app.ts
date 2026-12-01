@@ -38,6 +38,8 @@ import { errorMiddleware } from "./common/middleware/error.middleware.js";
 
 const app = express();
 
+app.set("trust proxy", env.TRUST_PROXY_HOPS);
+
 // Disable framework identification
 app.disable("x-powered-by");
 

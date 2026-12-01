@@ -58,7 +58,7 @@ The clean install reported four high-severity dependency advisories. `npm audit 
 
 The development JSONL outbox is now strictly development-only. Registration, verification resend and forgot-password check delivery availability before creating new user/token records. Because no production email provider exists yet, these flows return an explicit `SERVICE_UNAVAILABLE` in production rather than writing to an ephemeral Vercel filesystem or pretending that an email was sent.
 
-The in-memory rate limiter remains process/instance-local and cannot enforce a globally consistent quota across Vercel instances. The current authentication-specific limiter utility is not wired into the auth service; this remains security work before production exposure. Do not treat the current rate limits as distributed abuse protection.
+The global in-memory API limiter applies to requests in each warm process, and the authentication-specific in-memory limiter is now enforced before password-login database work: 5 attempts per normalized account and 20 per IP in the default 15-minute window. These in-memory counters are process/instance-local and cannot enforce a globally consistent quota across Vercel instances. Configure `TRUST_PROXY_HOPS=1` on Vercel (the application defaults to one hop when `VERCEL=1`) so Express uses the forwarded client IP. Do not treat the current limits as distributed abuse protection; replace the in-memory stores with a shared store before relying on quotas across scaled instances.
 
 Prisma is not explicitly connected at function initialization; it opens connections on first database operation and reuses the module-level pool while the instance is warm. The production default pool size is one. Use Neon's pooled URL for runtime and configure `DB_POOL_MAX` to fit the project's total Vercel concurrency and database connection budget.
 
@@ -131,6 +131,7 @@ Required Vercel environment values:
 Configure as applicable:
 
 - `DB_POOL_MAX=1` (production default).
+- `TRUST_PROXY_HOPS=1` (Vercel; set to the actual trusted proxy hop count for other deployments).
 - `COOKIE_SECURE=true`.
 - `COOKIE_SAMESITE=lax` for same-site frontend/backend; use `none` only when cross-site cookies are required, with HTTPS/Secure enabled.
 - `COOKIE_DOMAIN` only when deliberately sharing a cookie across owned subdomains.

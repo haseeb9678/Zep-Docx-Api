@@ -185,3 +185,16 @@ query Identities { myAuthIdentities { id provider createdAt } }
 11. Configure OAuth credentials and open `/auth/google` or `/auth/github` in a browser.
 
 Session lifetime is bounded by `SESSION_ABSOLUTE_LIFETIME_DAYS`; refresh lifetime is sliding every refresh.
+
+## Rate limiting
+
+The global API limiter defaults to 200 requests per IP per minute. Password
+login also has an in-memory limiter: 5 attempts per normalized account and 20
+attempts per IP in the default 15-minute window. Exceeding either login limit
+returns `429 TOO_MANY_REQUESTS`. Configure `TRUST_PROXY_HOPS` to match the
+deployment proxy chain so `req.ip` represents the client.
+
+These counters exist only in the current Node process. On Vercel or any
+multi-instance deployment they are per-instance and are not a global abuse
+limit; replace the in-memory stores with a shared store before relying on
+consistent limits at scale.

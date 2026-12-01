@@ -6,6 +6,7 @@ import { AppError } from "../../common/errors/app.error.js";
 import { hashPassword, verifyPassword, needsPasswordRehash } from "../../common/security/password.js";
 import { generateAccessToken, generateRefreshToken, hashRefreshToken, getRefreshTokenExpiry } from "../../common/security/token.js";
 import { clearRefreshCookie, setRefreshCookie, getCookie } from "../../common/security/cookie.js";
+import { enforceLoginRateLimit } from "../../common/rate-limit/auth.rate-limit.js";
 import { emailService } from "../../infrastructure/email/email.service.js";
 import { authRepository } from "./auth.repository.js";
 import type { AuthPayload, AuthUser, AuthSessionInfo, AuthIdentityInfo } from "./auth.types.js";
@@ -186,6 +187,15 @@ export const authService = {
     },
 
     async login(input: { email: string; password: string }, req: Request, res: Response): Promise<AuthPayload> {
+        const clientIp = req.ip || req.socket.remoteAddress;
+        if (!clientIp) {
+            throw new AppError(
+                "Unable to determine client IP for login rate limiting",
+                503,
+                "SERVICE_UNAVAILABLE"
+            );
+        }
+        await enforceLoginRateLimit(clientIp, input.email);
         const user = await authRepository.findUserByEmail(input.email);
         if (!user) {
             throw new AppError("Invalid email or password", 401, "UNAUTHENTICATED");

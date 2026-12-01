@@ -34,6 +34,13 @@ const envSchema = z.object({
         .max(65535)
         .default(3000),
 
+    TRUST_PROXY_HOPS: z.coerce
+        .number()
+        .int()
+        .min(0)
+        .max(5)
+        .default(process.env.VERCEL === "1" ? 1 : 0),
+
     // CORS configuration
     CLIENT_URL: z.url({
         protocol: /^https?$/,
