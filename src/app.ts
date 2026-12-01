@@ -2,23 +2,43 @@
 import express from "express";
 import helmet from "helmet";
 import cors from "cors";
-import pinoHttp from "pino-http";
+import { pinoHttp } from "pino-http";
+
+import { randomUUID } from "node:crypto";
 
 import { env } from "./config/env.js";
 import { logger } from "./config/logger.js";
 
-import { healthRouter } from "./modules/health/health.routes.js";
-import { homeRouter } from "./modules/home/home.routes.js";
+import { apiRateLimiter } from
+    "./common/middleware/rate-limit.middleware.js";
+
+import { healthRouter } from
+    "./modules/health/health.routes.js";
+
+import { homeRouter } from
+    "./modules/home/home.routes.js";
+import { authRouter } from "./modules/auth/auth.routes.js";
 
 const app = express();
 
 // Disable framework identification
 app.disable("x-powered-by");
 
-// HTTP request logging
+// HTTP request logging and request correlation
 app.use(
     pinoHttp({
         logger,
+
+        genReqId: (_req, res) => {
+            const requestId = randomUUID();
+
+            res.setHeader(
+                "X-Request-Id",
+                requestId
+            );
+
+            return requestId;
+        },
 
         autoLogging: {
             ignore: (req) => req.url === "/health",
@@ -43,7 +63,17 @@ app.use(helmet());
 // CORS configuration
 app.use(
     cors({
-        origin: env.CLIENT_URL,
+        origin: (origin, callback) => {
+            const trusted = [
+                env.CLIENT_URL,
+                ...(env.TRUSTED_FRONTEND_ORIGINS?.split(",").map((item) => item.trim()).filter(Boolean) ?? []),
+            ];
+            if (!origin || trusted.includes(origin)) {
+                callback(null, true);
+                return;
+            }
+            callback(new Error("Origin is not allowed"));
+        },
 
         methods: [
             "GET",
@@ -61,15 +91,28 @@ app.use(
             "X-Apollo-Operation-Name",
         ],
 
+        exposedHeaders: [
+            "X-Request-Id",
+            "RateLimit",
+            "RateLimit-Policy",
+            "Retry-After",
+        ],
+
         credentials: true,
     })
 );
+
+// General API rate limiting
+app.use(apiRateLimiter);
 
 // JSON request parser
 app.use(express.json({ limit: "1mb" }));
 
 // REST health endpoints
 app.use("/health", healthRouter);
+
+// Authentication redirects and OAuth callbacks
+app.use(authRouter);
 
 // HTML API landing page
 app.use("/", homeRouter);

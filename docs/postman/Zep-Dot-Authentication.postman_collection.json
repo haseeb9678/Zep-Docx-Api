@@ -1,0 +1,47 @@
+{
+  "info": {
+    "name": "Zep-Dot Authentication",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Register",
+      "request": {
+        "method": "POST",
+        "header": [{"key":"Content-Type","value":"application/json"}],
+        "url": "{{graphqlUrl}}",
+        "body": {"mode":"raw","raw":"{\"query\":\"mutation Register($input: RegisterInput!) { register(input: $input) { accessToken user { id email role status } } }\",\"variables\":{\"input\":{\"email\":\"ada@example.com\",\"password\":\"A-very-long-passphrase-2026\",\"firstName\":\"Ada\",\"lastName\":\"Lovelace\"}}}"}
+      }
+    },
+    {
+      "name": "Login",
+      "request": {
+        "method": "POST",
+        "header": [{"key":"Content-Type","value":"application/json"}],
+        "url": "{{graphqlUrl}}",
+        "body": {"mode":"raw","raw":"{\"query\":\"mutation Login($input: LoginInput!) { login(input: $input) { accessToken user { id email role status } } }\",\"variables\":{\"input\":{\"email\":\"ada@example.com\",\"password\":\"A-very-long-passphrase-2026\"}}}"}
+      }
+    },
+    {
+      "name": "Me",
+      "request": {
+        "method": "POST",
+        "header": [
+          {"key":"Content-Type","value":"application/json"},
+          {"key":"Authorization","value":"Bearer {{accessToken}}"}
+        ],
+        "url": "{{graphqlUrl}}",
+        "body": {"mode":"raw","raw":"{\"query\":\"query Me { me { id email firstName lastName role status emailVerifiedAt } }\"}"}
+      }
+    },
+    {
+      "name": "Refresh",
+      "request": {
+        "method": "POST",
+        "header": [{"key":"Content-Type","value":"application/json"}],
+        "url": "{{graphqlUrl}}",
+        "body": {"mode":"raw","raw":"{\"query\":\"mutation RefreshToken { refreshToken { accessToken user { id email role status } } }\"}"}
+      }
+    }
+  ]
+}

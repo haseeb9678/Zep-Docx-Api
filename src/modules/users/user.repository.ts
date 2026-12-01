@@ -1,4 +1,6 @@
-import { prisma } from "../../infrastructure/database/prisma.js";
+
+import { prisma } from
+    "../../infrastructure/database/prisma.js";
 
 import {
     userSelect,
@@ -6,12 +8,13 @@ import {
     type UpdateUserProfileData,
 } from "./user.types.js";
 
-// User repository
 export const userRepository = {
+
     // Find user by ID
     async findById(
         id: string
     ): Promise<UserProfile | null> {
+
         return prisma.user.findUnique({
             where: { id },
             select: userSelect,
@@ -22,6 +25,7 @@ export const userRepository = {
     async findByEmail(
         email: string
     ): Promise<UserProfile | null> {
+
         return prisma.user.findUnique({
             where: {
                 email: email.trim().toLowerCase(),
@@ -30,8 +34,11 @@ export const userRepository = {
         });
     },
 
-    // Check whether email exists
-    async existsByEmail(email: string): Promise<boolean> {
+    // Check whether an email already exists
+    async existsByEmail(
+        email: string
+    ): Promise<boolean> {
+
         const user = await prisma.user.findUnique({
             where: {
                 email: email.trim().toLowerCase(),
@@ -44,13 +51,17 @@ export const userRepository = {
         return user !== null;
     },
 
-    // Update user profile
+    // Atomically update an active user's profile
     async updateProfile(
         id: string,
         data: UpdateUserProfileData
     ): Promise<UserProfile> {
+
         return prisma.user.update({
-            where: { id },
+            where: {
+                id,
+                status: "ACTIVE",
+            },
 
             data: {
                 ...(data.firstName !== undefined && {

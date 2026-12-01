@@ -7,6 +7,7 @@ import {
 import {
     userTypeDefs,
 } from "../modules/users/user.schema.js";
+import { authTypeDefs } from "../modules/auth/auth.schema.js";
 
 // Base GraphQL schema
 const baseTypeDefs = /* GraphQL */ `
@@ -24,4 +25,5 @@ export const typeDefs = mergeTypeDefs([
     baseTypeDefs,
     healthTypeDefs,
     userTypeDefs,
+    authTypeDefs,
 ]);

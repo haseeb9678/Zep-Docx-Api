@@ -7,9 +7,11 @@ import {
 import {
     userResolvers,
 } from "../modules/users/user.resolver.js";
+import { authResolvers } from "../modules/auth/auth.resolver.js";
 
 // Merge feature resolvers
 export const resolvers = mergeResolvers([
     healthResolvers,
     userResolvers,
+    authResolvers,
 ]);

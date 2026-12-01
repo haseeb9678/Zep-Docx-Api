@@ -26,7 +26,70 @@ enum UserStatus {
 // Authentication providers
 enum AuthProvider {
   LOCAL
+  GOOGLE
+  GITHUB
+  MICROSOFT
   COGNITO
+}
+
+enum AuthTokenKind {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+}
+
+model AuthSession {
+  id                  String    @id @default(uuid()) @db.Uuid
+  userId              String    @db.Uuid
+  refresh_token_hash  String    @unique
+  expires_at          DateTime
+  absolute_expires_at DateTime
+  revoked_at          DateTime?
+
+  ip_address String?
+  user_agent String?
+
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
+
+  user                User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  refreshTokenHistory AuthRefreshToken[]
+
+  @@index([userId])
+  @@index([expires_at])
+  @@map("auth_sessions")
+}
+
+model AuthRefreshToken {
+  id             String    @id @default(uuid()) @db.Uuid
+  sessionId      String    @db.Uuid
+  tokenHash      String    @unique @map("token_hash")
+  expiresAt      DateTime  @map("expires_at")
+  consumedAt     DateTime? @map("consumed_at")
+  revokedAt      DateTime? @map("revoked_at")
+  replacedByHash String?   @map("replaced_by_hash")
+  createdAt      DateTime  @default(now()) @map("created_at")
+
+  session AuthSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+
+  @@index([sessionId])
+  @@index([expiresAt])
+  @@map("auth_refresh_tokens")
+}
+
+model AuthSecurityToken {
+  id         String        @id @default(uuid()) @db.Uuid
+  userId     String        @db.Uuid
+  kind       AuthTokenKind
+  tokenHash  String        @unique @map("token_hash")
+  expiresAt  DateTime      @map("expires_at")
+  consumedAt DateTime?     @map("consumed_at")
+  createdAt  DateTime      @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, kind])
+  @@index([expiresAt])
+  @@map("auth_security_tokens")
 }
 
 // Registered platform users
@@ -48,27 +111,26 @@ model User {
 
   // Relationships
   authIdentities AuthIdentity[]
+  sessions       AuthSession[]
+  securityTokens AuthSecurityToken[]
 
   @@map("users")
 }
 
 // Authentication credentials and provider identities
 model AuthIdentity {
-  id     String @id @default(uuid()) @db.Uuid
-  userId String @map("user_id") @db.Uuid
+  id               String       @id @default(uuid()) @db.Uuid
+  userId           String       @db.Uuid
+  provider         AuthProvider
+  provider_subject String
+  password_hash    String?
 
-  provider        AuthProvider
-  providerSubject String       @map("provider_subject") @db.VarChar(255)
-  passwordHash    String?      @map("password_hash") @db.Text
+  created_at DateTime @default(now())
+  updated_at DateTime @updatedAt
 
-  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
-
-  // Relationships
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  // Constraints
-  @@unique([provider, providerSubject])
-  @@unique([userId, provider])
+  @@unique([provider, provider_subject])
+  @@index([userId])
   @@map("auth_identities")
 }

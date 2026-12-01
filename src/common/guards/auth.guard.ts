@@ -18,3 +18,18 @@ export const requireAuth = (
 
     return user;
 };
+
+export const requireRole = (
+    user: AuthenticatedUser | null,
+    roles: readonly AuthenticatedUser["role"][]
+): AuthenticatedUser => {
+    const authenticated = requireAuth(user);
+    if (!roles.includes(authenticated.role)) {
+        throw new AppError(
+            "You do not have permission to perform this action",
+            403,
+            "FORBIDDEN"
+        );
+    }
+    return authenticated;
+};

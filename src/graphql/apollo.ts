@@ -1,3 +1,4 @@
+
 import { ApolloServer } from "@apollo/server";
 
 import { unwrapResolverError } from "@apollo/server/errors";
@@ -9,7 +10,6 @@ import {
 import type { Server } from "node:http";
 
 import { env } from "../config/env.js";
-import { logger } from "../config/logger.js";
 
 import {
     normalizeError,
@@ -20,7 +20,16 @@ import { resolvers } from "./resolvers.js";
 
 import type { GraphQLContext } from "./context.js";
 
-const graphqlRequestErrorCodes = new Set([
+import {
+    requestLoggingPlugin,
+} from "./plugins/request-logging.plugin.js";
+
+import {
+    operationLimitsPlugin,
+} from "./plugins/operation-limits.plugin.js";
+
+// Native GraphQL request error codes
+const graphqlRequestErrorCodes = new Set<string>([
     "GRAPHQL_PARSE_FAILED",
     "GRAPHQL_VALIDATION_FAILED",
     "BAD_USER_INPUT",
@@ -28,31 +37,50 @@ const graphqlRequestErrorCodes = new Set([
     "OPERATION_RESOLUTION_FAILURE",
     "PERSISTED_QUERY_NOT_FOUND",
     "PERSISTED_QUERY_NOT_SUPPORTED",
+    "GRAPHQL_OPERATION_LIMIT_EXCEEDED",
 ]);
 
+// Create and configure Apollo Server
 export const createApolloServer = (
     httpServer: Server
-) => {
+): ApolloServer<GraphQLContext> => {
+
     return new ApolloServer<GraphQLContext>({
         typeDefs,
         resolvers,
 
-        introspection:
-            env.NODE_ENV !== "production",
+        // Disable schema introspection in production
+        introspection: env.NODE_ENV !== "production",
 
+        // Hide internal stack traces
         includeStacktraceInErrorResponses: false,
 
+        // Enable CSRF protection
         csrfPrevention: true,
 
+        // Disable HTTP operation batching
+        allowBatchedHttpRequests: false,
+
+        // Restrict GraphQL parser token count
+        parseOptions: {
+            maxTokens: env.GRAPHQL_MAX_TOKENS,
+        },
+
+        // Shutdown is managed by server.ts
         stopOnTerminationSignals: false,
 
+        // Apollo lifecycle plugins
         plugins: [
             ApolloServerPluginDrainHttpServer({
                 httpServer,
             }),
+
+            requestLoggingPlugin,
+
+            operationLimitsPlugin,
         ],
 
-        // Centralized GraphQL error handling
+        // Centralized GraphQL error formatting
         formatError: (formattedError, error) => {
             const originalError =
                 unwrapResolverError(error);
@@ -67,7 +95,9 @@ export const createApolloServer = (
             ) {
                 return {
                     message: formattedError.message,
+
                     locations: formattedError.locations,
+
                     extensions: {
                         code,
                     },
@@ -77,22 +107,6 @@ export const createApolloServer = (
             // Normalize application and resolver errors
             const normalizedError =
                 normalizeError(originalError);
-
-            if (normalizedError.statusCode >= 500) {
-                logger.error(
-                    {
-                        code: normalizedError.code,
-                        statusCode:
-                            normalizedError.statusCode,
-
-                        errorName:
-                            originalError instanceof Error
-                                ? originalError.name
-                                : "UnknownError",
-                    },
-                    "GraphQL operation failed"
-                );
-            }
 
             return {
                 message: normalizedError.message,

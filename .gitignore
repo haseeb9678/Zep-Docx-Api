@@ -20,3 +20,6 @@ coverage/
 .DS_Store
 Thumbs.db
 /src/generated/prisma
+
+# Local development email outbox
+.zep-dot-email-outbox.jsonl

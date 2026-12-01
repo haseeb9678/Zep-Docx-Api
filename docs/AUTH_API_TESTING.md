@@ -1,0 +1,167 @@
+# Zep-Dot Authentication API Testing
+
+## GraphQL endpoint
+
+- Endpoint: `http://localhost:5000/graphql`
+- HTTP method: `POST`
+- Header: `Content-Type: application/json`
+- Protected operations: `Authorization: Bearer <accessToken>`
+- Refresh cookie: managed by the Postman cookie jar
+
+The refresh cookie is HttpOnly and must not be copied into GraphQL variables.
+
+## Mutations
+
+### register
+
+```graphql
+mutation Register($input: RegisterInput!) {
+  register(input: $input) { accessToken user { id email role status } }
+}
+```
+
+Variables:
+
+```json
+{"input":{"email":"ada@example.com","password":"A-very-long-passphrase-2026","firstName":"Ada","lastName":"Lovelace"}}
+```
+
+Success: `200`, `data.register.accessToken` and `data.register.user`.
+
+### login
+
+```graphql
+mutation Login($input: LoginInput!) {
+  login(input: $input) { accessToken user { id email role status } }
+}
+```
+
+Variables:
+
+```json
+{"input":{"email":"ada@example.com","password":"A-very-long-passphrase-2026"}}
+```
+
+Success: `200` and refresh cookie. Error: `401 UNAUTHENTICATED`.
+
+### refreshToken
+
+```graphql
+mutation RefreshToken {
+  refreshToken { accessToken user { id email role status } }
+}
+```
+
+Variables: `{}`. Requires the refresh cookie. Reuse returns `401 UNAUTHENTICATED`.
+
+### verifyEmail
+
+```graphql
+mutation VerifyEmail($token: String!) { verifyEmail(token: $token) }
+```
+
+Read the local token from `.zep-dot-email-outbox.jsonl`; never place real reset or verification tokens in logs or shared collections.
+
+### resendVerificationEmail
+
+```graphql
+mutation ResendVerificationEmail { resendVerificationEmail }
+```
+
+Protected by Bearer access token.
+
+### forgotPassword
+
+```graphql
+mutation ForgotPassword($email: String!) { forgotPassword(email: $email) }
+```
+
+Variables: `{"email":"ada@example.com"}`. Always returns a generic success message.
+
+### resetPassword
+
+```graphql
+mutation ResetPassword($input: ResetPasswordInput!) {
+  resetPassword(input: $input)
+}
+```
+
+Variables:
+
+```json
+{"input":{"token":"<password-reset-token>","newPassword":"A-new-long-passphrase-2026"}}
+```
+
+Consumes the token and revokes all sessions.
+
+### logout
+
+```graphql
+mutation Logout { logout }
+```
+
+Revokes the session identified by the access token and clears the refresh cookie.
+
+### logoutAll
+
+```graphql
+mutation LogoutAll { logoutAll }
+```
+
+Revokes every active session.
+
+### revokeSession
+
+```graphql
+mutation RevokeSession($sessionId: ID!) { revokeSession(sessionId: $sessionId) }
+```
+
+Protected; users may revoke only their own sessions.
+
+### changePassword
+
+```graphql
+mutation ChangePassword($input: ChangePasswordInput!) {
+  changePassword(input: $input)
+}
+```
+
+Variables:
+
+```json
+{"input":{"currentPassword":"A-very-long-passphrase-2026","newPassword":"A-new-long-passphrase-2026"}}
+```
+
+Revokes all sessions after success.
+
+### unlinkIdentity
+
+```graphql
+mutation UnlinkIdentity($provider: String!) { unlinkIdentity(provider: $provider) }
+```
+
+Variables: `{"provider":"GOOGLE"}`. The last usable identity cannot be removed.
+
+## Queries
+
+```graphql
+query Me { me { id email firstName lastName role status emailVerifiedAt } }
+query Sessions { mySessions { id ipAddress userAgent createdAt expiresAt } }
+query Identities { myAuthIdentities { id provider createdAt } }
+```
+
+## Postman sequence
+
+1. Import the collection and environment.
+2. Register.
+3. Read `.zep-dot-email-outbox.jsonl` for the verification token and call `verifyEmail`.
+4. Login and save `accessToken` to `{{accessToken}}`.
+5. Inspect the `zep_dot_refresh` cookie in the cookie jar.
+6. Call `me`, update profile, `mySessions`, and `refreshToken`.
+7. Copy an isolated refresh cookie/session, refresh once, then retry the original refresh token to test replay.
+8. Test invalid login and protected operations without the Bearer header.
+9. Revoke a session, logout, and logout-all.
+10. Test forgot password/reset and password change.
+11. Configure OAuth credentials and open `/auth/google` or `/auth/github` in a browser.
+
+Session lifetime is bounded by `SESSION_ABSOLUTE_LIFETIME_DAYS`; refresh lifetime is sliding every refresh.

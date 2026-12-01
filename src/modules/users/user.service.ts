@@ -1,4 +1,6 @@
-import { AppError } from "../../common/errors/app.error.js";
+
+import { AppError } from
+    "../../common/errors/app.error.js";
 
 import { userRepository } from "./user.repository.js";
 
@@ -11,10 +13,12 @@ import {
 import type { UserProfile } from "./user.types.js";
 
 export const userService = {
-    // Get user by ID
+
+    // Retrieve user by ID
     async getUserById(
         id: string
     ): Promise<UserProfile> {
+
         const validatedId = userIdSchema.parse(id);
 
         const user = await userRepository.findById(
@@ -32,10 +36,11 @@ export const userService = {
         return user;
     },
 
-    // Get user by email — internal use
+    // Retrieve user by email
     async getUserByEmail(
         email: string
     ): Promise<UserProfile> {
+
         const validatedEmail =
             userEmailSchema.parse(email);
 
@@ -54,10 +59,11 @@ export const userService = {
         return user;
     },
 
-    // Get authenticated user's profile
+    // Retrieve authenticated user's profile
     async getMyProfile(
         authenticatedUserId: string
     ): Promise<UserProfile> {
+
         const user = await userService.getUserById(
             authenticatedUserId
         );
@@ -73,20 +79,21 @@ export const userService = {
         return user;
     },
 
-    // Update authenticated user's profile
+    // Update authenticated user's profile atomically
     async updateMyProfile(
         authenticatedUserId: string,
         input: unknown
     ): Promise<UserProfile> {
-        const validatedData =
-            updateUserProfileSchema.parse(input);
 
-        const user = await userService.getMyProfile(
+        const validatedId = userIdSchema.parse(
             authenticatedUserId
         );
 
+        const validatedData =
+            updateUserProfileSchema.parse(input);
+
         return userRepository.updateProfile(
-            user.id,
+            validatedId,
             validatedData
         );
     },

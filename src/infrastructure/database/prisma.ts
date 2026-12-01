@@ -34,7 +34,7 @@ export const prisma = new PrismaClient({
     // Exclude sensitive credentials from default query results
     omit: {
         authIdentity: {
-            passwordHash: true,
+            password_hash: true,
         },
     },
 });
