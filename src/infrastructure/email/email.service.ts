@@ -1,0 +1,172 @@
+import { createHash, randomUUID } from "node:crypto";
+
+import { AppError } from "../../common/errors/app.error.js";
+import { env } from "../../config/env.js";
+import { logger } from "../../config/logger.js";
+import { EmailProviderError } from "./email.provider.error.js";
+import { OutboxEmailProvider } from "./outbox.provider.js";
+import { ResendEmailProvider } from "./resend.provider.js";
+import {
+    renderNewLoginEmail,
+    renderPasswordChangedEmail,
+    renderPasswordResetEmail,
+    renderVerificationEmail,
+    renderWelcomeEmail,
+} from "./email.templates.js";
+import type {
+    EmailDeliveryResult,
+    EmailMessage,
+    EmailProvider,
+    EmailTemplateConfig,
+    RenderedEmail,
+} from "./email.types.js";
+
+export interface EmailLogger {
+    warn(fields: Record<string, unknown>, message: string): void;
+}
+
+const resendErrorCategories = new Set([
+    "invalid_idempotency_key",
+    "validation_error",
+    "missing_api_key",
+    "restricted_api_key",
+    "invalid_api_key",
+    "not_found",
+    "method_not_allowed",
+    "invalid_idempotent_request",
+    "concurrent_idempotent_requests",
+    "invalid_attachment",
+    "invalid_from_address",
+    "invalid_access",
+    "invalid_parameter",
+    "invalid_region",
+    "missing_required_field",
+    "monthly_quota_exceeded",
+    "daily_quota_exceeded",
+    "rate_limit_exceeded",
+    "security_error",
+    "application_error",
+    "internal_server_error",
+]);
+
+const templateConfig: EmailTemplateConfig = {
+    brandName: env.EMAIL_BRAND_NAME,
+    clientUrl: env.CLIENT_URL,
+    supportEmail: env.EMAIL_SUPPORT_EMAIL,
+};
+
+const configuredProvider = (): EmailProvider | null => {
+    if (env.EMAIL_DELIVERY_MODE === "resend") {
+        if (!env.RESEND_API_KEY || !env.EMAIL_FROM) {
+            throw new AppError(
+                "Resend email delivery is not configured",
+                503,
+                "SERVICE_UNAVAILABLE"
+            );
+        }
+        return new ResendEmailProvider(
+            env.RESEND_API_KEY,
+            env.EMAIL_FROM,
+            env.EMAIL_REPLY_TO,
+            env.EMAIL_TIMEOUT_MS
+        );
+    }
+    if (env.EMAIL_DELIVERY_MODE === "console" && env.NODE_ENV === "development") {
+        return new OutboxEmailProvider();
+    }
+    return null;
+};
+
+export const createEmailService = (
+    provider: EmailProvider | null,
+    config: EmailTemplateConfig = templateConfig,
+    log: EmailLogger = logger
+) => {
+    const ensureAvailable = (): void => {
+        if (!provider) {
+            throw new AppError(
+                "Email delivery is not configured for this environment",
+                503,
+                "SERVICE_UNAVAILABLE"
+            );
+        }
+    };
+
+    const send = async (
+        to: string,
+        rendered: RenderedEmail,
+        idempotencyKey?: string
+    ): Promise<EmailDeliveryResult> => {
+        if (!provider) {
+            return { status: "NOT_SENT", provider: "none" };
+        }
+        const message: EmailMessage = {
+            to,
+            ...rendered,
+            idempotencyKey: idempotencyKey ?? randomUUID(),
+        };
+
+        try {
+            const receipt = await provider.send(message);
+            return {
+                status: "ACCEPTED",
+                provider: provider.name,
+                ...(receipt.id && { providerId: receipt.id }),
+            };
+        } catch (error) {
+            const category = error instanceof EmailProviderError
+                && resendErrorCategories.has(error.category)
+                ? error.category
+                : "provider_error";
+            const statusCode = error instanceof EmailProviderError
+                ? error.statusCode
+                : undefined;
+            log.warn({
+                provider: provider.name,
+                category,
+                ...(statusCode !== undefined && { statusCode }),
+            }, "Email provider rejected or failed to accept a message");
+            return { status: "FAILED", provider: provider.name };
+        }
+    };
+
+    const stableIdempotencyKey = (kind: string, token: string): string =>
+        createHash("sha256").update(`${kind}:${token}`).digest("hex");
+
+    return {
+        ensureAvailable,
+        sendVerificationEmail(to: string, firstName: string, token: string, expiresInMinutes: number) {
+            return send(
+                to,
+                renderVerificationEmail(config, { firstName, token, expiresInMinutes }),
+                stableIdempotencyKey("verification", token)
+            );
+        },
+        sendWelcomeEmail(to: string, firstName: string) {
+            return send(to, renderWelcomeEmail(config, { firstName }));
+        },
+        sendPasswordResetEmail(to: string, firstName: string, token: string, expiresInMinutes: number) {
+            return send(
+                to,
+                renderPasswordResetEmail(config, { firstName, token, expiresInMinutes }),
+                stableIdempotencyKey("password-reset", token)
+            );
+        },
+        sendPasswordChangedEmail(to: string, firstName: string) {
+            return send(to, renderPasswordChangedEmail(config, {
+                firstName,
+                changedAt: new Date(),
+            }));
+        },
+        sendNewLoginEmail(to: string, input: {
+            firstName: string;
+            loggedInAt: Date;
+            ipAddress?: string;
+            userAgent?: string;
+        }) {
+            return send(to, renderNewLoginEmail(config, input));
+        },
+    };
+};
+
+export const emailService = createEmailService(configuredProvider());

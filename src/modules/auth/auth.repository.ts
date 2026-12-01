@@ -265,6 +265,21 @@ export const authRepository = {
         });
     },
 
+    async hasKnownDevice(userId: string, ipAddress: string, userAgent: string) {
+        const session = await prisma.authSession.findFirst({
+            where: {
+                userId,
+                ip_address: ipAddress,
+                user_agent: userAgent,
+                revoked_at: null,
+                expires_at: { gt: new Date() },
+                absolute_expires_at: { gt: new Date() },
+            },
+            select: { id: true },
+        });
+        return session !== null;
+    },
+
     updatePasswordHash(userId: string, passwordHash: string) {
         return prisma.authIdentity.updateMany({
             where: { userId, provider: "LOCAL" },
@@ -295,7 +310,11 @@ export const authRepository = {
     findSecurityToken(tokenHash: string, kind: AuthTokenKind) {
         return prisma.authSecurityToken.findFirst({
             where: { tokenHash, kind, consumedAt: null, expiresAt: { gt: new Date() } },
-            include: { user: { select: { id: true } } },
+            include: {
+                user: {
+                    select: { id: true, email: true, firstName: true, lastName: true },
+                },
+            },
         });
     },
 
@@ -306,10 +325,26 @@ export const authRepository = {
         });
     },
 
-    verifyEmail(userId: string) {
-        return prisma.user.update({
-            where: { id: userId },
-            data: { emailVerifiedAt: new Date() },
+    completeEmailVerification(tokenId: string, userId: string) {
+        return prisma.$transaction(async (tx) => {
+            const now = new Date();
+            const consumed = await tx.authSecurityToken.updateMany({
+                where: {
+                    id: tokenId,
+                    userId,
+                    kind: "EMAIL_VERIFICATION",
+                    consumedAt: null,
+                    expiresAt: { gt: now },
+                },
+                data: { consumedAt: now },
+            });
+            if (consumed.count === 0) return false;
+
+            const verified = await tx.user.updateMany({
+                where: { id: userId, emailVerifiedAt: null },
+                data: { emailVerifiedAt: now },
+            });
+            return verified.count > 0;
         });
     },
 };

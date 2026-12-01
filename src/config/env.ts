@@ -1,6 +1,26 @@
 import "dotenv/config";
 import { z } from "zod";
 
+const emailFromSchema = z.string().trim().min(1).refine((value) => {
+    if (/[\r\n]/.test(value)) return false;
+    const match = /^(?:[^<>]*<([^<>]+)>|([^<>]+))$/.exec(value);
+    const address = match?.[1] ?? match?.[2];
+    return !!address && z.email().safeParse(address.trim()).success;
+}, "EMAIL_FROM must be an email address or a display name with an email address");
+
+const optionalEmailFromSchema = z.preprocess(
+    (value) => typeof value === "string" && value.trim() === "" ? undefined : value,
+    emailFromSchema.optional()
+);
+const optionalEmailSchema = z.preprocess(
+    (value) => typeof value === "string" && value.trim() === "" ? undefined : value,
+    z.email().optional()
+);
+const optionalSecretSchema = z.preprocess(
+    (value) => typeof value === "string" && value.trim() === "" ? undefined : value,
+    z.string().trim().min(1).optional()
+);
+
 const envSchema = z.object({
     // Application configuration
     NODE_ENV: z
@@ -155,7 +175,13 @@ const envSchema = z.object({
         .number().int().min(5).max(1440).default(60),
     PASSWORD_RESET_TOKEN_TTL_MINUTES: z.coerce
         .number().int().min(5).max(1440).default(30),
-    EMAIL_DELIVERY_MODE: z.enum(["none", "console"]).default("console"),
+    EMAIL_DELIVERY_MODE: z.enum(["none", "console", "resend"]).default("console"),
+    RESEND_API_KEY: optionalSecretSchema,
+    EMAIL_FROM: optionalEmailFromSchema,
+    EMAIL_REPLY_TO: optionalEmailSchema,
+    EMAIL_BRAND_NAME: z.string().trim().min(1).regex(/^[^\r\n]+$/).default("Zep-Dot"),
+    EMAIL_SUPPORT_EMAIL: optionalEmailSchema,
+    EMAIL_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(10000),
 
     GOOGLE_CLIENT_ID: z.string().trim().optional(),
     GOOGLE_CLIENT_SECRET: z.string().trim().optional(),
@@ -164,6 +190,37 @@ const envSchema = z.object({
     GITHUB_CLIENT_SECRET: z.string().trim().optional(),
     GITHUB_REDIRECT_URI: z.url().optional(),
     TRUSTED_FRONTEND_ORIGINS: z.string().optional(),
+}).superRefine((config, context) => {
+    if (config.NODE_ENV === "production" && config.CLIENT_URL.startsWith("http://")) {
+        context.addIssue({
+            code: "custom",
+            path: ["CLIENT_URL"],
+            message: "CLIENT_URL must use HTTPS in production",
+        });
+    }
+    if (config.NODE_ENV === "production" && config.EMAIL_DELIVERY_MODE === "console") {
+        context.addIssue({
+            code: "custom",
+            path: ["EMAIL_DELIVERY_MODE"],
+            message: "The console email outbox is only available in development",
+        });
+    }
+    if (config.EMAIL_DELIVERY_MODE === "resend") {
+        if (!config.RESEND_API_KEY) {
+            context.addIssue({
+                code: "custom",
+                path: ["RESEND_API_KEY"],
+                message: "RESEND_API_KEY is required when EMAIL_DELIVERY_MODE=resend",
+            });
+        }
+        if (!config.EMAIL_FROM) {
+            context.addIssue({
+                code: "custom",
+                path: ["EMAIL_FROM"],
+                message: "EMAIL_FROM is required when EMAIL_DELIVERY_MODE=resend",
+            });
+        }
+    }
 });
 
 // Validate environment variables

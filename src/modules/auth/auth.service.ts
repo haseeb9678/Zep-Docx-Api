@@ -6,8 +6,8 @@ import { AppError } from "../../common/errors/app.error.js";
 import { hashPassword, verifyPassword, needsPasswordRehash } from "../../common/security/password.js";
 import { generateAccessToken, generateRefreshToken, hashRefreshToken, getRefreshTokenExpiry } from "../../common/security/token.js";
 import { clearRefreshCookie, setRefreshCookie, getCookie } from "../../common/security/cookie.js";
+import { emailService } from "../../infrastructure/email/email.service.js";
 import { authRepository } from "./auth.repository.js";
-import { emailService } from "./email.service.js";
 import type { AuthPayload, AuthUser, AuthSessionInfo, AuthIdentityInfo } from "./auth.types.js";
 
 const toAuthUser = (user: {
@@ -38,6 +38,39 @@ const clientInfo = (req: Request) => ({
     userAgent: req.get("user-agent")?.slice(0, 500),
 });
 
+const isNewDevice = async (userId: string, req: Request): Promise<boolean> => {
+    const info = clientInfo(req);
+    if (!info.ipAddress || !info.userAgent) return false;
+    return !await authRepository.hasKnownDevice(
+        userId,
+        info.ipAddress,
+        info.userAgent
+    );
+};
+
+const notifyNewLogin = async (
+    user: { id: string; email: string; firstName: string },
+    req: Request
+): Promise<"ACCEPTED" | "FAILED" | "NOT_SENT"> => {
+    const info = clientInfo(req);
+    if (!info.ipAddress || !info.userAgent) return "NOT_SENT";
+    const result = await emailService.sendNewLoginEmail(user.email, {
+        firstName: user.firstName,
+        loggedInAt: new Date(),
+        ipAddress: info.ipAddress,
+        userAgent: info.userAgent,
+    });
+    return result.status;
+};
+
+const combineEmailStatuses = (
+    statuses: Array<"ACCEPTED" | "FAILED" | "NOT_SENT">
+): "ACCEPTED" | "FAILED" | "NOT_SENT" => {
+    if (statuses.includes("ACCEPTED")) return "ACCEPTED";
+    if (statuses.includes("FAILED")) return "FAILED";
+    return "NOT_SENT";
+};
+
 export const authService = {
     async authenticateOAuth(input: {
         provider: "GOOGLE" | "GITHUB";
@@ -48,8 +81,9 @@ export const authService = {
         avatarUrl?: string;
         emailVerified: boolean;
     }, req: Request, res: Response): Promise<AuthPayload> {
-        let identity = await authRepository.findProviderIdentity(input.provider, input.providerSubject);
+        const identity = await authRepository.findProviderIdentity(input.provider, input.providerSubject);
         let user = identity?.user;
+        let isNewAccount = false;
 
         if (!user) {
             const existing = await authRepository.findUserByEmail(input.email);
@@ -69,13 +103,26 @@ export const authService = {
                 providerSubject: input.providerSubject,
                 emailVerified: input.emailVerified,
             });
+            isNewAccount = true;
         }
         if (user.status !== "ACTIVE") {
             throw new AppError("This account is not active", 403, "FORBIDDEN");
         }
+        const newDevice = await isNewDevice(user.id, req);
         await authRepository.updateLastLogin(user.id);
         const issued = await this.issueSession(user, req, res);
-        return { accessToken: issued.accessToken, user: toAuthUser(user) };
+        const emailStatuses: Array<"ACCEPTED" | "FAILED" | "NOT_SENT"> = [];
+        if (isNewAccount && input.emailVerified) {
+            emailStatuses.push(
+                (await emailService.sendWelcomeEmail(user.email, user.firstName)).status
+            );
+        }
+        if (newDevice) emailStatuses.push(await notifyNewLogin(user, req));
+        return {
+            accessToken: issued.accessToken,
+            user: toAuthUser(user),
+            emailDeliveryStatus: combineEmailStatuses(emailStatuses),
+        };
     },
 
     async register(input: {
@@ -105,11 +152,17 @@ export const authService = {
             tokenHash: hashSecurityToken(token),
             expiresAt: new Date(Date.now() + env.EMAIL_VERIFICATION_TOKEN_TTL_MINUTES * 60_000),
         });
-        await emailService.sendVerificationEmail(user.email, token);
+        const emailDelivery = await emailService.sendVerificationEmail(
+            user.email,
+            user.firstName,
+            token,
+            env.EMAIL_VERIFICATION_TOKEN_TTL_MINUTES
+        );
 
         return {
             accessToken: issued.accessToken,
             user: toAuthUser(user),
+            emailDeliveryStatus: emailDelivery.status,
         };
     },
 
@@ -151,12 +204,20 @@ export const authService = {
         if (needsPasswordRehash(identity.password_hash)) {
             await authRepository.updatePasswordHash(user.id, await hashPassword(input.password));
         }
+        const newDevice = await isNewDevice(user.id, req);
         await authRepository.updateLastLogin(user.id);
         const issued = await this.issueSession(user, req, res);
-        return { accessToken: issued.accessToken, user: toAuthUser(user) };
+        const emailDeliveryStatus = newDevice
+            ? await notifyNewLogin(user, req)
+            : "NOT_SENT";
+        return {
+            accessToken: issued.accessToken,
+            user: toAuthUser(user),
+            emailDeliveryStatus,
+        };
     },
 
-    async refresh(req: Request, res: Response): Promise<{ accessToken: string; user: AuthUser }> {
+    async refresh(req: Request, res: Response): Promise<AuthPayload> {
         const refreshToken = getCookie(req, env.COOKIE_NAME);
         if (!refreshToken) {
             throw new AppError("Refresh session not found", 401, "UNAUTHENTICATED");
@@ -186,7 +247,11 @@ export const authService = {
             userId: result.user.id,
             sessionId: result.sessionId!,
         });
-        return { accessToken, user: toAuthUser(result.user) };
+        return {
+            accessToken,
+            user: toAuthUser(result.user),
+            emailDeliveryStatus: "NOT_SENT",
+        };
     },
 
     async logout(userId: string, sessionId: string, res: Response) {
@@ -230,8 +295,13 @@ export const authService = {
             "EMAIL_VERIFICATION"
         );
         if (!record) throw new AppError("Invalid or expired verification token", 400, "BAD_USER_INPUT");
-        await authRepository.verifyEmail(record.userId);
-        await authRepository.consumeSecurityToken(record.id);
+        const verifiedNow = await authRepository.completeEmailVerification(
+            record.id,
+            record.userId
+        );
+        if (verifiedNow) {
+            await emailService.sendWelcomeEmail(record.user.email, record.user.firstName);
+        }
     },
 
     async resendVerificationEmail(userId: string) {
@@ -245,9 +315,21 @@ export const authService = {
                 tokenHash: hashSecurityToken(token),
                 expiresAt: new Date(Date.now() + env.EMAIL_VERIFICATION_TOKEN_TTL_MINUTES * 60_000),
             });
-            await emailService.sendVerificationEmail(user.email, token);
+            const result = await emailService.sendVerificationEmail(
+                user.email,
+                user.firstName,
+                token,
+                env.EMAIL_VERIFICATION_TOKEN_TTL_MINUTES
+            );
+            if (result.status !== "ACCEPTED") {
+                throw new AppError(
+                    "Verification email could not be accepted by the delivery provider",
+                    503,
+                    "SERVICE_UNAVAILABLE"
+                );
+            }
         }
-        return "If verification is required, a verification email has been sent.";
+        return "If verification is required, a verification email has been requested.";
     },
 
     async forgotPassword(email: string) {
@@ -261,9 +343,14 @@ export const authService = {
                 tokenHash: hashSecurityToken(token),
                 expiresAt: new Date(Date.now() + env.PASSWORD_RESET_TOKEN_TTL_MINUTES * 60_000),
             });
-            await emailService.sendPasswordResetEmail(email, token);
+            await emailService.sendPasswordResetEmail(
+                user.email,
+                user.firstName,
+                token,
+                env.PASSWORD_RESET_TOKEN_TTL_MINUTES
+            );
         }
-        return "If an account exists for that email, password reset instructions have been sent.";
+        return "If an account exists for that email, password reset instructions have been requested.";
     },
 
     async resetPassword(token: string, newPassword: string) {
@@ -277,6 +364,10 @@ export const authService = {
         await authRepository.consumeSecurityToken(record.id);
         await authRepository.invalidateSecurityTokens(record.userId, "PASSWORD_RESET");
         await authRepository.revokeAllSessions(record.userId);
+        await emailService.sendPasswordChangedEmail(
+            record.user.email,
+            record.user.firstName
+        );
     },
 
     async changePassword(userId: string, currentPassword: string, newPassword: string, res: Response) {
@@ -287,6 +378,10 @@ export const authService = {
         await authRepository.updatePasswordHash(userId, await hashPassword(newPassword));
         await authRepository.revokeAllSessions(userId);
         clearRefreshCookie(res);
+        const user = await authRepository.findUserById(userId);
+        if (user) {
+            await emailService.sendPasswordChangedEmail(user.email, user.firstName);
+        }
     },
 
     async unlinkIdentity(userId: string, provider: "GOOGLE" | "GITHUB" | "MICROSOFT" | "COGNITO") {

@@ -18,7 +18,8 @@
     "db:validate": "prisma validate",
     "db:status": "prisma migrate status",
     "db:deploy": "prisma migrate deploy",
-    "db:studio": "prisma studio"
+    "db:studio": "prisma studio",
+    "email:preview": "tsx scripts/generate-email-previews.ts"
   },
   "keywords": [],
   "author": "",
@@ -42,6 +43,7 @@
     "pino": "^10.4.0",
     "pino-http": "^11.0.0",
     "rate-limiter-flexible": "^11.6.2",
+    "resend": "^6.41.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {

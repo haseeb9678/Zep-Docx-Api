@@ -16,7 +16,11 @@ The refresh cookie is HttpOnly and must not be copied into GraphQL variables.
 
 ```graphql
 mutation Register($input: RegisterInput!) {
-  register(input: $input) { accessToken user { id email role status } }
+  register(input: $input) {
+    accessToken
+    emailDeliveryStatus
+    user { id email role status }
+  }
 }
 ```
 
@@ -26,13 +30,21 @@ Variables:
 {"input":{"email":"ada@example.com","password":"A-very-long-passphrase-2026","firstName":"Ada","lastName":"Lovelace"}}
 ```
 
-Success: `200`, `data.register.accessToken` and `data.register.user`.
+Success: `200`, `data.register.accessToken`, `data.register.user`, and
+`data.register.emailDeliveryStatus`. `ACCEPTED` means the email provider accepted
+the request; it does not confirm inbox delivery. `FAILED` means the account was
+created but the provider did not accept the email. `NOT_SENT` means email was
+disabled or no login notification was needed.
 
 ### login
 
 ```graphql
 mutation Login($input: LoginInput!) {
-  login(input: $input) { accessToken user { id email role status } }
+  login(input: $input) {
+    accessToken
+    emailDeliveryStatus
+    user { id email role status }
+  }
 }
 ```
 
@@ -60,7 +72,13 @@ Variables: `{}`. Requires the refresh cookie. Reuse returns `401 UNAUTHENTICATED
 mutation VerifyEmail($token: String!) { verifyEmail(token: $token) }
 ```
 
-In development, read the token from `server/.zep-dot-email-outbox.jsonl`; never place real reset or verification tokens in logs or shared collections. Production currently has no email provider configured, so registration, resend, and forgot-password return `SERVICE_UNAVAILABLE` instead of silently claiming an email was sent.
+In development, open the email in `server/.zep-dot-email-outbox.jsonl` and use
+the verification link/token. Never place real reset or verification tokens in
+logs or shared collections. In production, configure Resend as described in
+[EMAIL_DELIVERY_IMPLEMENTATION.md](./EMAIL_DELIVERY_IMPLEMENTATION.md).
+
+Opening a verification link must not consume its token on `GET`; the frontend
+must ask the user to confirm and then call this mutation.
 
 ### resendVerificationEmail
 
@@ -76,7 +94,9 @@ Protected by Bearer access token.
 mutation ForgotPassword($email: String!) { forgotPassword(email: $email) }
 ```
 
-Variables: `{"email":"ada@example.com"}`. Always returns a generic success message.
+Variables: `{"email":"ada@example.com"}`. Always returns a generic request
+acknowledgment, regardless of whether an account exists or the provider accepts
+the message.
 
 ### resetPassword
 
@@ -154,7 +174,7 @@ query Identities { myAuthIdentities { id provider createdAt } }
 
 1. Import the collection and environment.
 2. Register.
-3. Read `server/.zep-dot-email-outbox.jsonl` for the verification token and call `verifyEmail`.
+3. Open the verification message in `server/.zep-dot-email-outbox.jsonl` and call `verifyEmail`.
 4. Login and save `accessToken` to `{{accessToken}}`.
 5. Inspect the `zep_dot_refresh` cookie in the cookie jar.
 6. Call `me`, update profile, `mySessions`, and `refreshToken`.

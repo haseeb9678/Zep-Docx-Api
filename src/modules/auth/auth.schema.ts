@@ -24,6 +24,13 @@ export const authTypeDefs = /* GraphQL */ `
     type AuthPayload {
         accessToken: String!
         user: User!
+        emailDeliveryStatus: EmailDeliveryStatus!
+    }
+
+    enum EmailDeliveryStatus {
+        ACCEPTED
+        FAILED
+        NOT_SENT
     }
 
     type AuthSession {

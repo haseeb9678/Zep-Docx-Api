@@ -1,3 +1,5 @@
+import type { EmailDeliveryStatus } from "../../infrastructure/email/email.types.js";
+
 export interface RegisterInput {
     firstName: string;
     lastName?: string;
@@ -24,6 +26,7 @@ export interface AuthUser {
 export interface AuthPayload {
     accessToken: string;
     user: AuthUser;
+    emailDeliveryStatus: EmailDeliveryStatus;
 }
 
 export interface AuthSessionInfo {
