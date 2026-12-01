@@ -1,6 +1,6 @@
 
 import express from "express";
-import helmet from "helmet";
+import * as helmet from "helmet";
 import cors from "cors";
 import { pinoHttp } from "pino-http";
 
@@ -58,7 +58,7 @@ app.use(
 );
 
 // Security headers
-app.use(helmet());
+app.use(helmet.default());
 
 // CORS configuration
 app.use(
