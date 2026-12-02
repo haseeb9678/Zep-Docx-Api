@@ -24,6 +24,37 @@ export const requestLoggingPlugin:
                     const normalizedError =
                         normalizeError(originalError);
 
+                    if (
+                        error.path &&
+                        normalizedError.code === "UNAUTHENTICATED" &&
+                        normalizedError.message === "Authentication required"
+                    ) {
+                        const authenticationFailure =
+                            contextValue.authenticationFailure;
+
+                        logger.warn(
+                            {
+                                requestId: contextValue.req.id,
+                                operationName:
+                                    requestContext.request.operationName,
+                                authenticationFailureReason:
+                                    authenticationFailure?.reason
+                                    ?? "diagnostic_unavailable",
+                                ...(authenticationFailure?.reason === "access_token_rejected" && {
+                                    tokenValidationErrorName:
+                                        authenticationFailure.tokenValidationErrorName,
+                                    tokenValidationErrorCode:
+                                        authenticationFailure.tokenValidationErrorCode,
+                                    tokenValidationClaim:
+                                        authenticationFailure.tokenValidationClaim,
+                                }),
+                            },
+                            "Protected GraphQL operation rejected"
+                        );
+
+                        continue;
+                    }
+
                     // Log unexpected execution errors only
                     if (
                         error.path &&

@@ -13,6 +13,65 @@ const jwtSecret = new TextEncoder().encode(
 
 const JWT_ALGORITHM = "HS256";
 
+export interface AccessTokenVerificationDiagnostic {
+    errorName: string;
+    errorCode?: string;
+    claim?: string;
+}
+
+export class AccessTokenVerificationError extends AppError {
+    constructor(
+        public readonly diagnostic: AccessTokenVerificationDiagnostic
+    ) {
+        super(
+            "Invalid or expired access token.",
+            401,
+            "UNAUTHENTICATED"
+        );
+
+        this.name = "AccessTokenVerificationError";
+    }
+}
+
+const jwtClaimNames = new Set([
+    "aud",
+    "exp",
+    "iat",
+    "iss",
+    "jti",
+    "nbf",
+    "sub",
+    "typ",
+]);
+
+const getAccessTokenVerificationDiagnostic = (
+    error: unknown
+): AccessTokenVerificationDiagnostic => {
+    const errorName = error instanceof Error
+        ? error.name
+        : "UnknownError";
+    const errorCode = typeof error === "object"
+        && error !== null
+        && "code" in error
+        && typeof error.code === "string"
+        && /^ERR_[A-Z0-9_]+$/.test(error.code)
+        ? error.code
+        : undefined;
+    const claim = typeof error === "object"
+        && error !== null
+        && "claim" in error
+        && typeof error.claim === "string"
+        && jwtClaimNames.has(error.claim)
+        ? error.claim
+        : undefined;
+
+    return {
+        errorName,
+        ...(errorCode && { errorCode }),
+        ...(claim && { claim }),
+    };
+};
+
 // Access token payload
 export interface AccessTokenPayload {
     userId: string;
@@ -77,11 +136,9 @@ export const verifyAccessToken = async (
             userId: payload.sub,
             sessionId: payload.sessionId,
         };
-    } catch {
-        throw new AppError(
-            "Invalid or expired access token.",
-            401,
-            "UNAUTHENTICATED"
+    } catch (error) {
+        throw new AccessTokenVerificationError(
+            getAccessTokenVerificationDiagnostic(error)
         );
     }
 };
