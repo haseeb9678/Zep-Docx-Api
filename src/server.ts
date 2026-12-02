@@ -73,7 +73,7 @@ const startServer = async () => {
                 graphql: `http://localhost:${env.PORT}/graphql`,
                 health: `http://localhost:${env.PORT}/health`,
             },
-            "Zep-Dot server started successfully"
+            "Zep Docx server started successfully"
         );
     });
 
@@ -85,7 +85,7 @@ const startServer = async () => {
 
 // Bootstrap application
 startServer().catch(async () => {
-    logger.fatal("Failed to start Zep-Dot server");
+    logger.fatal("Failed to start Zep Docx server");
 
     try {
         await disconnectDatabase();

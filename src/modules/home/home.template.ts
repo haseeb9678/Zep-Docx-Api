@@ -15,9 +15,9 @@ export const getHomeTemplate = (
         <meta name="theme-color" content="#080d19" />
 
         <meta name="description"
-              content="Zep-Dot API — Electronic Signature Platform" />
+              content="Zep Docx API — Electronic Signature Platform" />
 
-        <title>Zep-Dot | API Gateway</title>
+        <title>Zep Docx | API Gateway</title>
 
         <style>
             :root {
@@ -690,7 +690,7 @@ export const getHomeTemplate = (
                     <div class="brand-logo">Z.</div>
 
                     <div>
-                        <div class="brand-name">Zep-Dot</div>
+                        <div class="brand-name">Zep Docx</div>
                         <div class="brand-label">DEVELOPER API</div>
                     </div>
                 </a>
@@ -965,7 +965,7 @@ export const getHomeTemplate = (
             <div class="container footer-content">
 
                 <span>
-                    &copy; ${new Date().getUTCFullYear()} Zep-Dot.
+                    &copy; ${new Date().getUTCFullYear()} Zep Docx.
                     All rights reserved.
                 </span>
 

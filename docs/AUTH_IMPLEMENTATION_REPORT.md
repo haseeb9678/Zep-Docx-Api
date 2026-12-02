@@ -1,4 +1,4 @@
-# Zep-Dot Authentication Implementation Report
+# Zep Docx Authentication Implementation Report
 
 ## Executive summary
 

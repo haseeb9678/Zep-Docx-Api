@@ -1,8 +1,8 @@
-# Zep-Dot — Electronic Signature Platform
+# Zep Docx — Electronic Signature Platform
 
 ## 1. Project Overview
 
-Zep-Dot is a secure, scalable and cloud-ready electronic signature platform designed to simplify digital document management and signing workflows.
+Zep Docx is a secure, scalable and cloud-ready electronic signature platform designed to simplify digital document management and signing workflows.
 
 The platform enables individuals and organizations to upload documents, configure recipients, request electronic signatures, track document status and securely manage completed agreements.
 
@@ -12,7 +12,7 @@ The application follows a modular, feature-based architecture with a focus on ma
 
 | Attribute | Description |
 |---|---|
-| Project Name | Zep-Dot |
+| Project Name | Zep Docx |
 | Project Type | Electronic Signature Platform |
 | Architecture | Modular Monolith |
 | Backend Architecture | Feature-Based Architecture |
@@ -508,10 +508,10 @@ git commit -m "docs: update project documentation"
 
 ## 17. Project Status
 
-Zep-Dot is currently under active development. The initial backend foundation is being prepared for technical review before proceeding with authentication, authorization and core electronic signature workflows.
+Zep Docx is currently under active development. The initial backend foundation is being prepared for technical review before proceeding with authentication, authorization and core electronic signature workflows.
 
 The primary engineering objectives are security, scalability, maintainability, performance efficiency, low latency and cloud cost optimization.
 
 ---
 
-**Zep-Dot | Electronic Signature Platform**
+**Zep Docx | Electronic Signature Platform**

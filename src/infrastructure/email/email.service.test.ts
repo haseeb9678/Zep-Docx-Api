@@ -14,7 +14,7 @@ vi.mock("resend", () => ({
 import { ResendEmailProvider } from "./resend.provider.js";
 
 const config = {
-    brandName: "Zep-Dot",
+    brandName: "Zep Docx",
     clientUrl: "https://app.example.test",
     supportEmail: "help@example.test",
 };
@@ -87,7 +87,7 @@ describe("email service", () => {
         });
         const provider = new ResendEmailProvider(
             "re_test_key",
-            "Zep-Dot <noreply@example.test>",
+            "Zep Docx <noreply@example.test>",
             undefined,
             1500
         );

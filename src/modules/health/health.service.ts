@@ -4,7 +4,7 @@ export const healthService = {
 
         return {
             success: true,
-            message: "Zep-Dot server is running successfully",
+            message: "Zep Docx server is running successfully",
             uptime: process.uptime(),
             timestamp: new Date().toISOString(),
         };

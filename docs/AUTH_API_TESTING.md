@@ -1,4 +1,4 @@
-# Zep-Dot Authentication API Testing
+# Zep Docx Authentication API Testing
 
 ## GraphQL endpoint
 

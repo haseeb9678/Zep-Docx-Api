@@ -10,7 +10,7 @@ import {
 } from "../src/infrastructure/email/email.templates.js";
 
 const config = {
-    brandName: "Zep-Dot",
+    brandName: "Zep Docx",
     clientUrl: "https://app.example.test",
     supportEmail: "support@example.test",
 };

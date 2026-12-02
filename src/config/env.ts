@@ -186,7 +186,7 @@ const envSchema = z.object({
     RESEND_API_KEY: optionalSecretSchema,
     EMAIL_FROM: optionalEmailFromSchema,
     EMAIL_REPLY_TO: optionalEmailSchema,
-    EMAIL_BRAND_NAME: z.string().trim().min(1).regex(/^[^\r\n]+$/).default("Zep-Dot"),
+    EMAIL_BRAND_NAME: z.string().trim().min(1).regex(/^[^\r\n]+$/).default("Zep Docx"),
     EMAIL_SUPPORT_EMAIL: optionalEmailSchema,
     EMAIL_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(10000),
 

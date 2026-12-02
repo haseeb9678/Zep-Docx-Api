@@ -1,4 +1,4 @@
-# Zep-Dot — Security and Logging
+# Zep Docx — Security and Logging
 
 ## Objective
 

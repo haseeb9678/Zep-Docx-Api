@@ -26,7 +26,7 @@ service-unavailable error rather than claiming that an email was sent.
    - `RESEND_API_KEY` (enter it directly in Vercel; do not put it in source
      control or chat)
    - `EMAIL_FROM` using an address on the verified domain, for example
-     `Zep-Dot <noreply@example.com>`
+     `Zep Docx <noreply@example.com>`
    - `CLIENT_URL` as the HTTPS URL of the frontend
 3. Optionally add `EMAIL_REPLY_TO`, `EMAIL_BRAND_NAME`, and
    `EMAIL_SUPPORT_EMAIL`.

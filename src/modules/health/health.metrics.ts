@@ -66,7 +66,7 @@ export const getServerMetrics = async () => {
     const usedStorage = totalStorage - freeStorage;
 
     return {
-        application: "Zep-Dot API",
+        application: "Zep Docx API",
         status: "RUNNING",
 
         runtime: {

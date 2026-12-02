@@ -87,7 +87,7 @@ export const getHealthTemplate = (
 
     <meta http-equiv="refresh" content="10" />
 
-    <title>Zep-Dot | Infrastructure Monitoring</title>
+    <title>Zep Docx | Infrastructure Monitoring</title>
 
     <style>
         :root {
@@ -481,7 +481,7 @@ export const getHealthTemplate = (
                 <div class="logo">Z.</div>
 
                 <div>
-                    <div class="brand-name">Zep-Dot</div>
+                    <div class="brand-name">Zep Docx</div>
 
                     <div class="brand-description">
                         Infrastructure Monitoring
@@ -758,7 +758,7 @@ export const getHealthTemplate = (
 
         <footer class="footer">
             <span>
-                Zep-Dot · Infrastructure Monitoring
+                Zep Docx · Infrastructure Monitoring
             </span>
 
             <span>

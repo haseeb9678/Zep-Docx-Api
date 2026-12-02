@@ -18,7 +18,7 @@ export const userTypeDefs = /* GraphQL */ `
     }
 
     """
-    Represents a registered Zep-Dot user.
+    Represents a registered Zep Docx user.
     """
     type User {
         id: ID!

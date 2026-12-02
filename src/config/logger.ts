@@ -7,7 +7,7 @@ export const logger = pino({
     level: env.LOG_LEVEL,
 
     base: {
-        service: "zep-dot-api",
+        service: "zep-docx-api",
         environment: env.NODE_ENV,
     },
 
