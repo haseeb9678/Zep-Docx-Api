@@ -1,517 +1,119 @@
-# Zep Docx — Electronic Signature Platform
+# Zep Docx Server
 
-## 1. Project Overview
+The Zep Docx server is a TypeScript API built with Express, Apollo GraphQL, Prisma, and PostgreSQL. It currently provides account authentication, user profile operations, email delivery, health checks, and server-side security and rate limiting.
 
-Zep Docx is a secure, scalable and cloud-ready electronic signature platform designed to simplify digital document management and signing workflows.
+Document upload, document management, and electronic-signature operations are not part of the current server API.
 
-The platform enables individuals and organizations to upload documents, configure recipients, request electronic signatures, track document status and securely manage completed agreements.
+## Current capabilities
 
-The application follows a modular, feature-based architecture with a focus on maintainability, security, performance efficiency, scalability and AWS cost optimization.
+- Local account registration and login, JWT access tokens, and HttpOnly refresh-token cookies.
+- Email verification, password reset and change, session revocation, and linked identity management.
+- Google and GitHub OAuth routes when provider credentials are configured.
+- Authenticated user profile queries and updates through GraphQL.
+- Email delivery through the development console outbox or Resend.
+- REST and GraphQL health endpoints, including a development-only monitoring dashboard.
+- Request IDs, structured logging, security headers, CORS validation, API and login rate limits, and GraphQL operation limits.
 
-## 2. Project Information
+## Technology
 
-| Attribute | Description |
-|---|---|
-| Project Name | Zep Docx |
-| Project Type | Electronic Signature Platform |
-| Architecture | Modular Monolith |
-| Backend Architecture | Feature-Based Architecture |
-| API Architecture | REST and GraphQL |
-| Database | PostgreSQL |
-| Cloud Provider | Amazon Web Services (AWS) |
-| Development Status | Under Active Development |
-| Current Phase | Backend Foundation and Architecture Review |
+- Node.js 24 and TypeScript
+- Express 5 and Apollo Server 5
+- GraphQL
+- Prisma 7 and PostgreSQL
+- Zod, Argon2, and JOSE
+- Pino and Vitest
 
-## 3. Technology Stack
+## Local setup
 
-| Category | Technology |
-|---|---|
-| Frontend | Angular (Planned) |
-| Programming Language | TypeScript |
-| Runtime Environment | Node.js |
-| Backend Framework | Express.js 5 |
-| REST API | Express.js |
-| GraphQL API | Apollo Server |
-| Database | PostgreSQL |
-| Development Database Hosting | Neon |
-| ORM | Prisma |
-| Input Validation | Zod |
-| Logging | Pino |
-| HTTP Security | Helmet |
-| Authentication | JWT and AWS Cognito (Planned) |
-| Password Hashing | Argon2id (Planned) |
-| Object Storage | Amazon S3 (Planned) |
-| Email Service | Amazon SES (Planned) |
-| Background Processing | Amazon SQS (Planned) |
-| Monitoring | Amazon CloudWatch (Planned) |
-| Version Control | Git and GitHub |
+Requirements: Node.js 24, npm, and a PostgreSQL database.
 
-## 4. Core Features
+From the repository root:
 
-| Feature | Description |
-|---|---|
-| Authentication | Secure registration, login and session management |
-| Authorization | Role-based access control and resource permissions |
-| User Management | User profiles and account management |
-| Document Management | Upload, organize and manage documents |
-| Document Editor | Configure signature fields and recipient information |
-| Recipient Management | Manage signers and signing order |
-| Electronic Signatures | Secure electronic document signing |
-| Document Tracking | Track document and signing status |
-| Templates | Create and reuse document templates |
-| Audit Trail | Record document-related activities and events |
-| Notifications | Email notifications and signing reminders |
-| Public API | REST API for third-party integrations |
-| Administration | Administrative controls and platform management |
-
-Core business features are planned and will be implemented incrementally.
-
-## 5. Project Structure
-
-```text
-Zep-Dot/
-│
-├── client/                         # Angular frontend (planned)
-│
-├── docs/                           # Technical documentation
-│
-├── server/                         # Backend application
-│   │
-│   ├── prisma/
-│   │   ├── migrations/             # Database migration history
-│   │   └── schema.prisma           # Database models
-│   │
-│   ├── src/
-│   │   │
-│   │   ├── common/
-│   │   │   ├── errors/             # Custom errors and normalization
-│   │   │   ├── guards/             # Authentication guards
-│   │   │   ├── middleware/         # Global Express middleware
-│   │   │   └── utils/              # Shared utility functions
-│   │   │
-│   │   ├── config/
-│   │   │   ├── env.ts              # Environment validation
-│   │   │   └── logger.ts           # Logging configuration
-│   │   │
-│   │   ├── generated/
-│   │   │   └── prisma/             # Generated Prisma Client
-│   │   │
-│   │   ├── graphql/
-│   │   │   ├── apollo.ts           # Apollo Server configuration
-│   │   │   ├── context.ts          # Request-specific context
-│   │   │   ├── schema.ts           # Combined GraphQL schemas
-│   │   │   └── resolvers.ts        # Combined GraphQL resolvers
-│   │   │
-│   │   ├── infrastructure/
-│   │   │   └── database/
-│   │   │       └── prisma.ts       # Database connection and client
-│   │   │
-│   │   ├── modules/
-│   │   │   │
-│   │   │   ├── health/
-│   │   │   │   ├── health.schema.ts
-│   │   │   │   ├── health.resolver.ts
-│   │   │   │   ├── health.service.ts
-│   │   │   │   ├── health.routes.ts
-│   │   │   │   ├── health.metrics.ts
-│   │   │   │   └── health.template.ts
-│   │   │   │
-│   │   │   └── users/
-│   │   │       ├── user.schema.ts
-│   │   │       ├── user.resolver.ts
-│   │   │       ├── user.service.ts
-│   │   │       ├── user.repository.ts
-│   │   │       ├── user.validation.ts
-│   │   │       └── user.types.ts
-│   │   │
-│   │   ├── app.ts                  # Express application setup
-│   │   └── server.ts               # Application entry point
-│   │
-│   ├── .env.example                # Environment variable template
-│   ├── .gitignore
-│   ├── package.json
-│   ├── package-lock.json
-│   ├── prisma7.config.ts
-│   └── tsconfig.json
-│
-├── .gitignore
-└── README.md
-```
-
-## 6. Architecture Overview
-
-The backend follows a layered, feature-based modular architecture. Each feature maintains its own schema, resolvers, services, repositories, validation schemas and types where applicable.
-
-### Request Lifecycle
-
-```text
-Client Application
-        |
-        v
-Express / Apollo Server
-        |
-        v
-Security and Authentication
-        |
-        v
-Controller / Resolver
-        |
-        v
-Service Layer
-        |
-        v
-Repository Layer
-        |
-        v
-Prisma ORM
-        |
-        v
-PostgreSQL Database
-```
-
-### Architectural Responsibilities
-
-| Layer | Responsibility |
-|---|---|
-| Controller | Handles REST API requests and responses |
-| Resolver | Handles GraphQL queries and mutations |
-| Service | Contains business logic and application rules |
-| Repository | Handles database operations |
-| Schema | Defines GraphQL API contracts |
-| Validation | Validates and normalizes incoming data |
-| Types | Defines TypeScript interfaces and types |
-| Guards | Enforces authentication and authorization requirements |
-| Middleware | Handles cross-cutting HTTP concerns |
-| Infrastructure | Manages external services and database connections |
-| Configuration | Manages application and environment settings |
-
-REST and GraphQL share the same service and repository layers to avoid duplication of business logic.
-
-## 7. Getting Started
-
-### Prerequisites
-
-| Requirement | Recommended |
-|---|---|
-| Node.js | Version 24 LTS |
-| npm | Compatible version |
-| Git | Installed |
-| PostgreSQL | Local or hosted instance |
-| Code Editor | Visual Studio Code |
-
-### Clone the Repository
-
-```bash
-git clone https://github.com/YOUR_USERNAME/Zep-Dot.git
-
-cd Zep-Dot
-
-git switch develop
-```
-
-### Install Dependencies
-
-```bash
+```powershell
 cd server
-
 npm install
+if (-not (Test-Path .env)) {
+  Copy-Item .env.example .env
+}
 ```
 
-### Configure Environment Variables
+Configure `.env` with:
 
-Create a `.env` file inside the server directory using `.env.example` as a reference.
-
-```env
-NODE_ENV=development
-PORT=5000
-
-CLIENT_URL=http://localhost:4200
-
-LOG_LEVEL=debug
-
-DATABASE_URL="YOUR_POOLED_DATABASE_URL"
-DIRECT_URL="YOUR_DIRECT_DATABASE_URL"
-
-DB_POOL_MAX=5
-```
-
-| Variable | Description |
+| Variable | Purpose |
 |---|---|
-| NODE_ENV | Application environment |
-| PORT | Backend server port |
-| CLIENT_URL | Allowed frontend origin |
-| LOG_LEVEL | Application logging level |
-| DATABASE_URL | Runtime PostgreSQL connection URL |
-| DIRECT_URL | Direct database connection for migrations |
-| DB_POOL_MAX | Maximum database connections per application instance |
+| `CLIENT_URL` | Trusted frontend origin |
+| `DATABASE_URL` | PostgreSQL connection used by the application |
+| `DIRECT_URL` | Direct PostgreSQL connection used by Prisma commands |
+| `JWT_SECRET` | 128-character hexadecimal signing secret |
 
-Never commit environment credentials to version control.
+`PORT` defaults to `5000` in `.env.example`. `EMAIL_DELIVERY_MODE=console` writes development email messages to the local outbox. Resend delivery uses `EMAIL_DELIVERY_MODE=resend`, `RESEND_API_KEY`, and `EMAIL_FROM`. Google and GitHub OAuth require their respective client ID, secret, and callback URL settings.
 
-### Database Setup
+Keep `.env` and all credentials out of version control.
 
-Configure a dedicated development database before applying migrations.
+Generate Prisma Client, apply database migrations, and start the development server:
 
-```bash
-npx prisma generate
-
-npx prisma migrate deploy
-```
-
-### Start Development Server
-
-```bash
+```powershell
+npm run db:generate
+npm run db:deploy
 npm run dev
 ```
 
-The backend will be available at:
+The server listens at `http://localhost:5000` with the example configuration. Prisma commands, including Studio, should be run from the `server` directory.
 
-```text
-http://localhost:5000
-```
-
-## 8. Available Commands
+## Available commands
 
 | Command | Description |
 |---|---|
-| `npm run dev` | Start development server |
+| `npm run dev` | Start the development server with watch mode |
 | `npm run build` | Generate Prisma Client and compile TypeScript |
-| `npm start` | Start compiled application |
-| `npm run typecheck` | Perform TypeScript type checking |
+| `npm start` | Start the compiled server |
+| `npm run typecheck` | Type-check without emitting files |
+| `npm test` | Run server tests |
+| `npm run test:coverage` | Run tests with coverage |
 | `npm run db:generate` | Generate Prisma Client |
-| `npm run db:validate` | Validate Prisma schema |
-| `npm run db:status` | Check database migration status |
-| `npm run db:deploy` | Apply pending database migrations |
+| `npm run db:validate` | Validate the Prisma schema |
+| `npm run db:status` | Check migration status |
+| `npm run db:deploy` | Apply pending migrations |
 | `npm run db:studio` | Open Prisma Studio |
+| `npm run email:preview` | Generate the email preview files |
 
-## 9. API Endpoints
+## HTTP routes
 
-| Method | Endpoint | Description |
+| Method | Route | Description |
 |---|---|---|
-| GET | `/` | Application welcome endpoint |
-| GET | `/health` | Server health status |
-| GET | `/health/dashboard` | Development monitoring dashboard |
-| POST | `/graphql` | GraphQL API endpoint |
+| `GET` | `/` | HTML API landing page |
+| `GET` | `/health` | Health status |
+| `GET` | `/health/dashboard` | Monitoring dashboard in development only |
+| `POST` | `/graphql` | GraphQL API |
+| `GET` | `/auth/google` | Start Google OAuth |
+| `GET` | `/auth/google/callback` | Handle Google OAuth callback |
+| `GET` | `/auth/github` | Start GitHub OAuth |
+| `GET` | `/auth/github/callback` | Handle GitHub OAuth callback |
 
-The monitoring dashboard is available only in the development environment.
+## GraphQL API
 
-### GraphQL Operations
+The GraphQL endpoint is `POST /graphql`. Queries include `health`, `me`, `mySessions`, and `myAuthIdentities`. Mutations include `register`, `login`, `refreshToken`, `verifyEmail`, `resendVerificationEmail`, `forgotPassword`, `resetPassword`, `logout`, `logoutAll`, `revokeSession`, `changePassword`, `unlinkIdentity`, and `updateMyProfile`.
 
-| Operation | Type | Description |
-|---|---|---|
-| health | Query | Retrieve application health status |
-| me | Query | Retrieve authenticated user profile |
-| updateMyProfile | Mutation | Update authenticated user profile |
+Protected operations require an access token in the `Authorization: Bearer <accessToken>` header. Refresh tokens are sent in the HttpOnly cookie; do not put them in GraphQL variables. See the [authentication API testing guide](./docs/AUTH_API_TESTING.md) for request examples and the [email delivery guide](./docs/EMAIL_DELIVERY_IMPLEMENTATION.md) for delivery configuration.
 
-The user profile operations remain protected and inaccessible until authentication is implemented.
+## Database
 
-## 10. API Response Standards
+The Prisma schema is in `prisma/schema.prisma`; migration history is in `prisma/migrations/`. Current models cover users, authentication identities, sessions, refresh-token history, and email verification/password-reset tokens.
 
-The application follows consistent response conventions while maintaining native REST and GraphQL response structures.
+## Source layout
 
-### REST Success Response
-
-```json
-{
-    "success": true,
-    "message": "Operation completed successfully",
-    "data": {}
-}
+```text
+src/
+  common/          Shared errors, guards, middleware, security, and utilities
+  config/          Environment validation and logging
+  graphql/         Apollo setup, context, schema, and resolvers
+  infrastructure/  PostgreSQL and email providers
+  modules/
+    auth/          Authentication and OAuth
+    health/        Health endpoints and monitoring
+    home/          API landing page
+    users/         User profile operations
+prisma/
+  migrations/
+  schema.prisma
 ```
-
-### REST Error Response
-
-```json
-{
-    "success": false,
-    "message": "Authentication required",
-    "error": {
-        "code": "UNAUTHENTICATED"
-    }
-}
-```
-
-### GraphQL Success Response
-
-```json
-{
-    "data": {
-        "health": {
-            "success": true,
-            "message": "Server is running successfully"
-        }
-    }
-}
-```
-
-### GraphQL Error Response
-
-```json
-{
-    "errors": [
-        {
-            "message": "Authentication required",
-            "locations": [
-                {
-                    "line": 2,
-                    "column": 5
-                }
-            ],
-            "path": ["me"],
-            "extensions": {
-                "code": "UNAUTHENTICATED",
-                "statusCode": 401
-            }
-        }
-    ],
-    "data": null
-}
-```
-
-GraphQL extension status codes represent application-level error metadata and do not necessarily match the actual HTTP response status.
-
-### Standard Error Codes
-
-| Status Code | Error Code |
-|---|---|
-| 400 | BAD_USER_INPUT |
-| 401 | UNAUTHENTICATED |
-| 403 | FORBIDDEN |
-| 404 | NOT_FOUND |
-| 409 | CONFLICT |
-| 413 | PAYLOAD_TOO_LARGE |
-| 415 | UNSUPPORTED_MEDIA_TYPE |
-| 429 | TOO_MANY_REQUESTS |
-| 500 | INTERNAL_SERVER_ERROR |
-| 503 | SERVICE_UNAVAILABLE |
-
-## 11. Security and Performance
-
-| Practice | Purpose |
-|---|---|
-| Environment Validation | Prevent invalid application configuration |
-| Helmet | Configure secure HTTP headers |
-| CORS | Restrict permitted browser origins |
-| Zod Validation | Validate and sanitize supported input fields |
-| Centralized Error Handling | Maintain consistent and safe error responses |
-| Structured Logging | Improve application monitoring and debugging |
-| Connection Pooling | Manage database connection usage |
-| Selective Database Queries | Avoid retrieving unnecessary fields |
-| Authentication Guards | Protect restricted API operations |
-| Graceful Shutdown | Safely release application resources |
-| Rate Limiting | Prevent excessive requests (planned) |
-| Role-Based Access Control | Restrict privileged operations (planned) |
-| GraphQL Complexity Limits | Control expensive operations (planned) |
-| Presigned Upload URLs | Reduce backend file-transfer overhead (planned) |
-
-## 12. Cloud Infrastructure
-
-The application is designed for future deployment on AWS.
-
-| AWS Service | Intended Responsibility |
-|---|---|
-| Amazon EC2 / ECS | Backend application hosting |
-| Amazon RDS | Managed PostgreSQL database |
-| Amazon S3 | Document and file storage |
-| Amazon CloudFront | Content delivery |
-| Amazon Cognito | Authentication and identity management |
-| Amazon SES | Transactional emails |
-| Amazon SQS | Asynchronous background processing |
-| AWS Lambda | Event-driven processing where appropriate |
-| AWS KMS | Cryptographic key management |
-| Amazon CloudWatch | Application monitoring and logging |
-| AWS Secrets Manager | Secure credential management |
-
-The final infrastructure configuration will be selected according to application requirements, security, traffic patterns and operational costs.
-
-## 13. Development Progress
-
-| Module | Status |
-|---|---|
-| Project Initialization | Implemented |
-| Express Server Configuration | Implemented |
-| Environment Configuration | Implemented |
-| Security Middleware | Implemented |
-| Structured Logging | Implemented |
-| GraphQL Integration | Implemented |
-| PostgreSQL Integration | Implemented |
-| Prisma Configuration | Implemented |
-| User Database Models | Implemented |
-| Centralized Error Handling | Implemented |
-| Standard API Responses | Implemented |
-| Server Monitoring Dashboard | Implemented |
-| Users Module | In Progress |
-| Authentication | Planned |
-| Authorization | Planned |
-| Document Management | Planned |
-| Electronic Signatures | Planned |
-| Recipient Management | Planned |
-| Audit Trail | Planned |
-| Automated Testing | Planned |
-| AWS Deployment | Planned |
-| CI/CD Pipeline | Planned |
-
-Implemented components remain subject to technical review and testing.
-
-## 14. Branching Strategy
-
-The project uses a lightweight branching strategy to simplify development and collaboration.
-
-| Branch | Purpose |
-|---|---|
-| `main` | Stable and reviewed application code |
-| `develop` | Active development and integration |
-
-### Development Workflow
-
-1. Perform development on the `develop` branch.
-2. Commit and push completed changes.
-3. Create a pull request from `develop` to `main`.
-4. Request senior developer review.
-5. Address review feedback.
-6. Merge approved changes into `main`.
-
-## 15. Commit Conventions
-
-The project follows Conventional Commits for maintaining a clear and understandable commit history.
-
-| Prefix | Purpose |
-|---|---|
-| feat | Introduce a new feature |
-| fix | Resolve a bug |
-| refactor | Improve existing code structure |
-| docs | Update documentation |
-| chore | Update configuration or dependencies |
-| test | Add or update tests |
-| perf | Improve application performance |
-| ci | Update CI/CD configuration |
-
-Example:
-
-```bash
-git commit -m "feat: implement user authentication"
-
-git commit -m "refactor: improve error handling"
-
-git commit -m "docs: update project documentation"
-```
-
-## 16. Contribution Guidelines
-
-- Follow the established feature-based architecture.
-- Maintain consistent naming and coding conventions.
-- Reuse shared services, utilities and error handlers.
-- Validate incoming data before processing.
-- Never commit credentials or sensitive information.
-- Perform type checking before pushing changes.
-- Document significant architectural decisions.
-- Obtain technical approval before merging into the main branch.
-
-## 17. Project Status
-
-Zep Docx is currently under active development. The initial backend foundation is being prepared for technical review before proceeding with authentication, authorization and core electronic signature workflows.
-
-The primary engineering objectives are security, scalability, maintainability, performance efficiency, low latency and cloud cost optimization.
-
----
-
-**Zep Docx | Electronic Signature Platform**
