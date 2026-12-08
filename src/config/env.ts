@@ -259,6 +259,8 @@ export const envSchema = z.object({
 
     EMAIL_VERIFICATION_TOKEN_TTL_MINUTES: z.coerce
         .number().int().min(5).max(1440).default(60),
+    AUTH_OTP_TTL_MINUTES: z.coerce
+        .number().int().min(5).max(30).default(10),
     PASSWORD_RESET_TOKEN_TTL_MINUTES: z.coerce
         .number().int().min(5).max(1440).default(30),
     EMAIL_DELIVERY_MODE: z.enum(["none", "console", "resend"]).default("console"),

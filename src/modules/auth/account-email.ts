@@ -8,6 +8,7 @@ export const accountEmailSchema = z.discriminatedUnion("kind", [
     z.object({ kind: z.literal("WELCOME") }),
     z.object({ kind: z.literal("PASSWORD_CHANGED"), at: z.iso.datetime() }),
     z.object({ kind: z.literal("LOGIN"), at: z.iso.datetime(), ipAddress: z.string(), userAgent: z.string().max(500) }),
+    z.object({ kind: z.literal("OTP"), code: z.string().regex(/^\d{6}$/), tokenId: z.uuid(), expiresInMinutes: z.number().int().positive() }),
     z.object({ kind: z.enum(["VERIFY", "RESET"]), token: z.string(), tokenId: z.uuid(), expiresInMinutes: z.number().int().positive() }),
 ]);
 

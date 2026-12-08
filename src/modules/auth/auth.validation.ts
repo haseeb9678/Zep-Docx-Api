@@ -54,6 +54,15 @@ export const loginSchema = z
     })
     .strict();
 
+export const authOtpChallengeSchema = z.strictObject({
+    challengeId: z.uuid({ error: "Invalid authentication challenge" }),
+});
+
+export const authOtpVerificationSchema = z.strictObject({
+    challengeId: z.uuid({ error: "Invalid authentication challenge" }),
+    code: z.string().regex(/^\d{6}$/, "Enter the 6-digit code"),
+});
+
 export const revokeSessionSchema = z.strictObject({
     sessionId: z.uuid({ error: "Invalid session ID" }),
 });

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Request, Response } from "express";
+import type { Request } from "express";
 
 const repositoryMocks = vi.hoisted(() => ({
     findUserByEmail: vi.fn(),
@@ -40,8 +40,7 @@ describe("login rate-limit integration", () => {
 
         await expect(authService.login(
             { email, password: "not-used" },
-            request,
-            {} as Response
+            request
         )).rejects.toMatchObject({
             statusCode: 429,
             code: "TOO_MANY_REQUESTS",

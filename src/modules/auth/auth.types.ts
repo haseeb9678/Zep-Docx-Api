@@ -29,6 +29,11 @@ export interface AuthPayload {
     emailDeliveryStatus: EmailDeliveryStatus;
 }
 
+export interface AuthChallengePayload {
+    challengeId: string;
+    emailDeliveryStatus: EmailDeliveryStatus;
+}
+
 export interface AuthSessionInfo {
     id: string;
     ipAddress: string | null;

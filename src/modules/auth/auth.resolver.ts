@@ -1,6 +1,6 @@
 import { requireAuth } from "../../common/guards/auth.guard.js";
 import type { GraphQLContext } from "../../graphql/context.js";
-import { registerSchema, loginSchema, changePasswordSchema, resetPasswordSchema, emailTokenSchema, revokeSessionSchema, forgotPasswordSchema, unlinkIdentitySchema } from "./auth.validation.js";
+import { registerSchema, loginSchema, changePasswordSchema, resetPasswordSchema, emailTokenSchema, revokeSessionSchema, forgotPasswordSchema, unlinkIdentitySchema, authOtpChallengeSchema, authOtpVerificationSchema } from "./auth.validation.js";
 import { authService } from "./auth.service.js";
 
 export const authResolvers = {
@@ -17,11 +17,19 @@ export const authResolvers = {
     Mutation: {
         async register(_parent: unknown, args: { input: unknown }, context: GraphQLContext) {
             const input = registerSchema.parse(args.input);
-            return authService.register(input, context.req, context.res);
+            return authService.register(input);
         },
         async login(_parent: unknown, args: { input: unknown }, context: GraphQLContext) {
             const input = loginSchema.parse(args.input);
-            return authService.login(input, context.req, context.res);
+            return authService.login(input, context.req);
+        },
+        async verifyAuthOtp(_parent: unknown, args: { challengeId: string; code: string }, context: GraphQLContext) {
+            const input = authOtpVerificationSchema.parse(args);
+            return authService.verifyAuthOtp(input.challengeId, input.code, context.req, context.res);
+        },
+        async resendAuthOtp(_parent: unknown, args: { challengeId: string }, context: GraphQLContext) {
+            const input = authOtpChallengeSchema.parse(args);
+            return authService.resendAuthOtp(input.challengeId, context.req);
         },
         async refreshToken(_parent: unknown, _args: unknown, context: GraphQLContext) {
             return authService.refresh(context.req, context.res);

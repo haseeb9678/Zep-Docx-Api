@@ -1,6 +1,7 @@
 import { requireAuth } from "../../common/guards/auth.guard.js";
 import type { GraphQLContext } from "../../graphql/context.js";
 import { envelopeService } from "./envelope.service.js";
+import { getEnvelopeDashboard } from "./envelope-dashboard.service.js";
 import type { EnvelopeAuditContext } from "./envelope.types.js";
 
 interface EnvelopeResolverArgs {
@@ -10,6 +11,7 @@ interface EnvelopeResolverArgs {
     first?: unknown;
     after?: unknown;
     status?: unknown;
+    statuses?: unknown;
     search?: unknown;
     sort?: unknown;
     createdFrom?: unknown;
@@ -19,6 +21,9 @@ interface EnvelopeResolverArgs {
 
 export const envelopeResolvers = {
     Query: {
+        myEnvelopeDashboard(_parent: unknown, args: { range: unknown }, context: GraphQLContext) {
+            return getEnvelopeDashboard(requireAuth(context.user).id, args.range);
+        },
         myEnvelopes(
             _parent: unknown,
             args: EnvelopeResolverArgs,

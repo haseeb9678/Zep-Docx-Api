@@ -3,8 +3,19 @@ import type { AuthProvider, AuthTokenKind } from "../../generated/prisma/enums.j
 import type { Prisma } from "../../generated/prisma/client.js";
 import { stageAccountEmail, type AccountEmail } from "./account-email.js";
 
-type SecurityTokenInput = { userId: string; kind: AuthTokenKind; tokenHash: string; expiresAt: Date };
-type TokenEmail = { token: string; expiresInMinutes: number };
+type SecurityTokenInput = { id?: string; userId: string; kind: AuthTokenKind; tokenHash: string; expiresAt: Date };
+type TokenEmail =
+    | { token: string; expiresInMinutes: number; template?: "VERIFY" | "RESET" }
+    | { code: string; expiresInMinutes: number; template: "OTP" };
+type SessionInput = {
+    userId: string;
+    refreshTokenHash: string;
+    expiresAt: Date;
+    absoluteExpiresAt: Date;
+    ipAddress?: string;
+    userAgent?: string;
+    email?: AccountEmail;
+};
 
 const createSecurityToken = async (tx: Prisma.TransactionClient, input: SecurityTokenInput, mail?: TokenEmail) => {
     await tx.authSecurityToken.updateMany({
@@ -12,10 +23,39 @@ const createSecurityToken = async (tx: Prisma.TransactionClient, input: Security
         data: { consumedAt: new Date() },
     });
     const token = await tx.authSecurityToken.create({ data: input });
-    const emailJobId = mail ? await stageAccountEmail(tx, input.userId, {
-        ...mail, tokenId: token.id, kind: input.kind === "EMAIL_VERIFICATION" ? "VERIFY" : "RESET",
-    }) : null;
+    const emailJobId = mail
+        ? await stageAccountEmail(tx, input.userId, "code" in mail
+            ? { kind: "OTP", code: mail.code, tokenId: token.id, expiresInMinutes: mail.expiresInMinutes }
+            : {
+                kind: mail.template ?? (input.kind === "EMAIL_VERIFICATION" ? "VERIFY" : "RESET"),
+                token: mail.token,
+                tokenId: token.id,
+                expiresInMinutes: mail.expiresInMinutes,
+            })
+        : null;
     return { ...token, emailJobId };
+};
+
+const createSessionInTransaction = async (tx: Prisma.TransactionClient, input: SessionInput) => {
+    const session = await tx.authSession.create({
+        data: {
+            userId: input.userId,
+            refresh_token_hash: input.refreshTokenHash,
+            expires_at: input.expiresAt,
+            absolute_expires_at: input.absoluteExpiresAt,
+            ip_address: input.ipAddress,
+            user_agent: input.userAgent,
+        },
+    });
+    await tx.authRefreshToken.create({
+        data: {
+            sessionId: session.id,
+            tokenHash: input.refreshTokenHash,
+            expiresAt: input.absoluteExpiresAt,
+        },
+    });
+    const emailJobId = input.email ? await stageAccountEmail(tx, input.userId, input.email) : null;
+    return { ...session, emailJobId };
 };
 
 const revokeAllSessions = async (tx: Prisma.TransactionClient, userId: string) => {
@@ -83,6 +123,20 @@ export const authRepository = {
         });
     },
 
+    async markOAuthEmailVerified(userId: string) {
+        return prisma.$transaction(async (tx) => {
+            const verifiedAt = new Date();
+            const updated = await tx.user.updateMany({
+                where: { id: userId, emailVerifiedAt: null },
+                data: { emailVerifiedAt: verifiedAt },
+            });
+            const emailJobId = updated.count > 0
+                ? await stageAccountEmail(tx, userId, { kind: "WELCOME" })
+                : null;
+            return { verifiedAt, emailJobId };
+        });
+    },
+
     findUserById(id: string) {
         return prisma.user.findUnique({
             where: { id },
@@ -115,7 +169,12 @@ export const authRepository = {
         firstName: string;
         lastName?: string;
         passwordHash: string;
-        verification?: Omit<SecurityTokenInput, "userId"> & TokenEmail;
+        verification?: Omit<SecurityTokenInput, "userId" | "kind" | "tokenHash"> & {
+            kind: "EMAIL_VERIFICATION";
+            tokenHash: string;
+            code: string;
+            expiresInMinutes: number;
+        };
     }) {
         return prisma.$transaction(async (tx) => {
             const user = await tx.user.create({
@@ -138,45 +197,23 @@ export const authRepository = {
                 },
             });
             let emailJobId: string | null = null;
+            let verificationChallengeId: string | null = null;
             if (input.verification) {
-                const { token, expiresInMinutes, ...record } = input.verification;
-                const staged = await createSecurityToken(tx, { ...record, userId: user.id }, { token, expiresInMinutes });
+                const { code, expiresInMinutes, ...record } = input.verification;
+                const staged = await createSecurityToken(
+                    tx,
+                    { ...record, userId: user.id },
+                    { code, template: "OTP", expiresInMinutes }
+                );
                 emailJobId = staged.emailJobId;
+                verificationChallengeId = staged.id;
             }
-            return { ...user, emailJobId };
+            return { ...user, emailJobId, verificationChallengeId };
         });
     },
 
-    async createSession(input: {
-        userId: string;
-        refreshTokenHash: string;
-        expiresAt: Date;
-        absoluteExpiresAt: Date;
-        ipAddress?: string;
-        userAgent?: string;
-        email?: AccountEmail;
-    }) {
-        return prisma.$transaction(async (tx) => {
-            const session = await tx.authSession.create({
-                data: {
-                    userId: input.userId,
-                    refresh_token_hash: input.refreshTokenHash,
-                    expires_at: input.expiresAt,
-                    absolute_expires_at: input.absoluteExpiresAt,
-                    ip_address: input.ipAddress,
-                    user_agent: input.userAgent,
-                },
-            });
-            await tx.authRefreshToken.create({
-                data: {
-                    sessionId: session.id,
-                    tokenHash: input.refreshTokenHash,
-                    expiresAt: input.absoluteExpiresAt,
-                },
-            });
-            const emailJobId = input.email ? await stageAccountEmail(tx, input.userId, input.email) : null;
-            return { ...session, emailJobId };
-        });
+    async createSession(input: SessionInput) {
+        return prisma.$transaction((tx) => createSessionInTransaction(tx, input));
     },
 
     async rotateRefreshToken(input: {
@@ -318,6 +355,132 @@ export const authRepository = {
 
     async createSecurityToken(input: SecurityTokenInput, mail?: TokenEmail) {
         return prisma.$transaction((tx) => createSecurityToken(tx, input, mail));
+    },
+
+    findAuthOtpChallenge(challengeId: string) {
+        return prisma.authSecurityToken.findUnique({
+            where: { id: challengeId },
+            include: {
+                user: {
+                    select: {
+                        id: true, email: true, firstName: true, lastName: true,
+                        avatarUrl: true, role: true, status: true, emailVerifiedAt: true,
+                    },
+                },
+            },
+        });
+    },
+
+    async replaceAuthOtp(input: {
+        challengeId: string;
+        tokenHash: string;
+        code: string;
+        expiresAt: Date;
+        expiresInMinutes: number;
+    }) {
+        return prisma.$transaction(async (tx) => {
+            const challenge = await tx.authSecurityToken.findUnique({
+                where: { id: input.challengeId },
+                select: { id: true, userId: true, kind: true, consumedAt: true },
+            });
+            if (!challenge || challenge.kind !== "EMAIL_VERIFICATION" || challenge.consumedAt) return null;
+            const now = new Date();
+            await tx.authSecurityToken.updateMany({
+                where: {
+                    userId: challenge.userId,
+                    kind: "EMAIL_VERIFICATION",
+                    id: { not: challenge.id },
+                    consumedAt: null,
+                },
+                data: { consumedAt: now },
+            });
+            const updated = await tx.authSecurityToken.updateMany({
+                where: {
+                    id: challenge.id,
+                    kind: "EMAIL_VERIFICATION",
+                    consumedAt: null,
+                },
+                data: { tokenHash: input.tokenHash, expiresAt: input.expiresAt },
+            });
+            if (updated.count !== 1) return null;
+            const emailJobId = await stageAccountEmail(tx, challenge.userId, {
+                kind: "OTP",
+                code: input.code,
+                tokenId: challenge.id,
+                expiresInMinutes: input.expiresInMinutes,
+            });
+            return { emailJobId };
+        });
+    },
+
+    async completeAuthOtpAndCreateSession(input: {
+        challengeId: string;
+        userId: string;
+        tokenHash: string;
+        refreshTokenHash: string;
+        expiresAt: Date;
+        absoluteExpiresAt: Date;
+        ipAddress?: string;
+        userAgent?: string;
+        email?: AccountEmail;
+    }) {
+        return prisma.$transaction(async (tx) => {
+            const now = new Date();
+            const challenge = await tx.authSecurityToken.findFirst({
+                where: {
+                    id: input.challengeId,
+                    userId: input.userId,
+                    kind: "EMAIL_VERIFICATION",
+                    tokenHash: input.tokenHash,
+                    consumedAt: null,
+                    expiresAt: { gt: now },
+                },
+                select: { id: true },
+            });
+            if (!challenge) return null;
+            const userBefore = await tx.user.findUnique({
+                where: { id: input.userId },
+                select: {
+                    id: true, email: true, firstName: true, lastName: true,
+                    avatarUrl: true, role: true, status: true, emailVerifiedAt: true,
+                },
+            });
+            if (!userBefore || userBefore.status !== "ACTIVE") return null;
+            const consumed = await tx.authSecurityToken.updateMany({
+                where: {
+                    id: challenge.id,
+                    userId: input.userId,
+                    kind: "EMAIL_VERIFICATION",
+                    tokenHash: input.tokenHash,
+                    consumedAt: null,
+                    expiresAt: { gt: now },
+                },
+                data: { consumedAt: now },
+            });
+            if (consumed.count !== 1) return null;
+            const user = await tx.user.update({
+                where: { id: input.userId },
+                data: {
+                    emailVerifiedAt: userBefore.emailVerifiedAt ?? now,
+                    lastLoginAt: now,
+                },
+                select: {
+                    id: true, email: true, firstName: true, lastName: true,
+                    avatarUrl: true, role: true, status: true, emailVerifiedAt: true,
+                },
+            });
+            const welcomeEmailJobId = userBefore.emailVerifiedAt
+                ? null
+                : await stageAccountEmail(tx, input.userId, { kind: "WELCOME" });
+            const session = await createSessionInTransaction(tx, input);
+            return {
+                user,
+                sessionId: session.id,
+                loginEmailJobId: session.emailJobId,
+                welcomeEmailJobId,
+                newlyVerified: !userBefore.emailVerifiedAt,
+            };
+        });
     },
 
     findSecurityToken(tokenHash: string, kind: AuthTokenKind) {

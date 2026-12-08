@@ -20,6 +20,7 @@ type AuthenticationFailureDiagnostic =
             | "authorization_header_malformed"
             | "user_not_found"
             | "user_inactive"
+            | "email_unverified"
             | "session_not_found"
             | "session_user_mismatch"
             | "session_revoked"
@@ -114,7 +115,7 @@ export const createContext = async ({
 
     const user = await prisma.user.findUnique({
         where: { id: payload.userId },
-        select: { id: true, role: true, status: true },
+        select: { id: true, role: true, status: true, emailVerifiedAt: true },
     }).catch((error: unknown) => {
         logAuthenticationLookupError(req, error, "user");
         throw error;
@@ -135,6 +136,15 @@ export const createContext = async ({
             res,
             user: null,
             authenticationFailure: { reason: "user_inactive" },
+            loaders,
+        };
+    }
+    if (!user.emailVerifiedAt) {
+        return {
+            req,
+            res,
+            user: null,
+            authenticationFailure: { reason: "email_unverified" },
             loaders,
         };
     }

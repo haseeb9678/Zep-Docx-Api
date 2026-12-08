@@ -27,7 +27,7 @@ function ownedEnvelopeFilter(ownerId: string, filters: EnvelopeListFilters): Pri
     return {
         creatorId: ownerId,
         deletedAt: null,
-        status: filters.status,
+        status: filters.statuses ? { in: filters.statuses } : filters.status,
         ...(filters.search && { title: { contains: filters.search, mode: "insensitive" } }),
         ...((filters.createdFrom || filters.createdBefore) && {
             createdAt: {

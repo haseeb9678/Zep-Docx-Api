@@ -18,6 +18,7 @@ export const envelopeFilterHash = (
 ): string => createHash("sha256")
     .update(JSON.stringify({
         status: filters.status ?? null,
+        ...(filters.statuses && { statuses: Array.from(new Set(filters.statuses)).sort() }),
         search: filters.search?.toLocaleLowerCase("en-US") ?? null,
         sort: filters.sort === "OLDEST" ? "createdAt:asc,id:asc" : "createdAt:desc,id:desc",
         ...(filters.createdFrom && { createdFrom: filters.createdFrom }),

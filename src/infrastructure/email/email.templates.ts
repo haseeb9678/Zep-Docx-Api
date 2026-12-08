@@ -93,6 +93,20 @@ ${actionContent("Confirm email address", url, `This secure link expires in ${inp
     };
 };
 
+export const renderAuthOtpEmail = (
+    config: EmailTemplateConfig,
+    input: { firstName: string; code: string; expiresInMinutes: number }
+): RenderedEmail => {
+    const text = `${greeting(input.firstName)}\n\nUse this code to verify your email and finish signing in:\n\n${input.code}\n\nThis code expires in ${input.expiresInMinutes} minutes. If you did not request it, you can ignore this email.`;
+    const body = `<p style="margin:0 0 18px;color:#334155;font-size:15px;line-height:24px">${escapeHtml(greeting(input.firstName))} Use this code to verify your email and finish signing in:</p>
+<p style="margin:24px 0;padding:16px;border:1px solid #dbeafe;border-radius:10px;background:#eff6ff;color:#1d4ed8;font-size:30px;font-weight:700;letter-spacing:.3em;text-align:center">${escapeHtml(input.code)}</p>
+<p style="margin:0;color:#64748b;font-size:13px;line-height:20px">This code expires in ${input.expiresInMinutes} minutes. If you did not request it, you can ignore this email.</p>`;
+    return {
+        subject: `Your ${config.brandName} verification code`,
+        ...renderLayout(config, "Your verification code", body, text),
+    };
+};
+
 export const renderWelcomeEmail = (
     config: EmailTemplateConfig,
     input: { firstName: string }

@@ -59,14 +59,15 @@ export const listEnvelopesSchema = z.strictObject({
     first: z.coerce.number().int().min(1).max(100).default(20),
     after: z.string().max(2048).optional(),
     status: envelopeStatusSchema.optional(),
+    statuses: z.array(envelopeStatusSchema).min(1).max(8).optional(),
     search: z.string().trim().max(100).optional(),
     sort: z.enum(["NEWEST", "OLDEST"]).optional(),
     createdFrom: z.iso.datetime().optional(),
     createdBefore: z.iso.datetime().optional(),
     includeTotal: z.boolean().optional(),
-});
+}).refine(({ status, statuses }) => !status || !statuses, "Provide status or statuses");
 
 export type CreateEnvelopeInput = z.infer<typeof createEnvelopeSchema>;
 export type UpdateEnvelopeInput = z.infer<typeof updateEnvelopeSchema>;
 export type ListEnvelopesInput = z.infer<typeof listEnvelopesSchema>;
-export type EnvelopeListFilters = Pick<ListEnvelopesInput, "status" | "search" | "sort" | "createdFrom" | "createdBefore">;
+export type EnvelopeListFilters = Pick<ListEnvelopesInput, "status" | "statuses" | "search" | "sort" | "createdFrom" | "createdBefore">;

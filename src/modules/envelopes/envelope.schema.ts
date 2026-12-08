@@ -70,11 +70,41 @@ export const envelopeTypeDefs = /* GraphQL */ `
         expectedConfigurationVersion: Int
     }
 
+    input EnvelopeDashboardRange {
+        from: String!
+        through: String!
+    }
+
+    type EnvelopeDashboardStatus {
+        status: EnvelopeStatus!
+        count: Int!
+    }
+
+    type EnvelopeDashboardDay {
+        day: String!
+        created: Int!
+        sent: Int!
+        completed: Int!
+    }
+
+    type EnvelopeDashboard {
+        total: Int!
+        issued: Int!
+        completed: Int!
+        templateCount: Int!
+        durationSamples: Int!
+        averageCompletionHours: Float
+        statuses: [EnvelopeDashboardStatus!]!
+        days: [EnvelopeDashboardDay!]!
+    }
+
     extend type Query {
+        myEnvelopeDashboard(range: EnvelopeDashboardRange!): EnvelopeDashboard!
         myEnvelopes(
             first: Int = 20
             after: String
             status: EnvelopeStatus
+            statuses: [EnvelopeStatus!]
             search: String
             sort: EnvelopeSort
             createdFrom: String

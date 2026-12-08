@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomInt, randomUUID } from "node:crypto";
 import type { Request, Response } from "express";
 
 import { env } from "../../config/env.js";
@@ -6,11 +6,16 @@ import { AppError } from "../../common/errors/app.error.js";
 import { hashPassword, verifyPassword, needsPasswordRehash } from "../../common/security/password.js";
 import { generateAccessToken, generateRefreshToken, hashRefreshToken, getRefreshTokenExpiry } from "../../common/security/token.js";
 import { clearRefreshCookie, setRefreshCookie, getCookie } from "../../common/security/cookie.js";
-import { enforceLoginRateLimit } from "../../common/rate-limit/auth.rate-limit.js";
+import {
+    enforceAuthOtpResendRateLimit,
+    enforceAuthOtpVerificationRateLimit,
+    enforceLoginRateLimit,
+} from "../../common/rate-limit/auth.rate-limit.js";
 import { emailService } from "../../infrastructure/email/email.service.js";
 import { authRepository } from "./auth.repository.js";
-import type { AuthPayload, AuthUser, AuthSessionInfo, AuthIdentityInfo } from "./auth.types.js";
+import type { AuthChallengePayload, AuthPayload, AuthUser, AuthSessionInfo, AuthIdentityInfo } from "./auth.types.js";
 import { dispatchAccountEmail, queueAccountEmails } from "./account-email.js";
+import { hashAuthOtp, isValidAuthOtp } from "./auth-otp.js";
 
 const toAuthUser = (user: {
     id: string; firstName: string; lastName: string | null;
@@ -34,6 +39,36 @@ const absoluteSessionExpiry = (): Date =>
 const securityToken = (): string => randomBytes(32).toString("base64url");
 const hashSecurityToken = (token: string): string =>
     createHash("sha256").update(token).digest("hex");
+
+const generateAuthOtp = (): string => randomInt(0, 1_000_000).toString().padStart(6, "0");
+
+const requestIp = (req: Request): string => {
+    const ip = req.ip || req.socket.remoteAddress;
+    if (!ip) {
+        throw new AppError("Unable to determine client IP for authentication", 503, "SERVICE_UNAVAILABLE");
+    }
+    return ip;
+};
+
+const deliverAuthOtp = async (
+    challengeId: string,
+    user: { email: string; firstName: string },
+    code: string,
+    expiresInMinutes: number,
+    emailJobId: string | null
+): Promise<AuthPayload["emailDeliveryStatus"]> => {
+    if (emailJobId) {
+        await dispatchAccountEmail(emailJobId);
+        return "QUEUED";
+    }
+    return (await emailService.sendAuthOtpEmail(
+        user.email,
+        user.firstName,
+        code,
+        expiresInMinutes,
+        challengeId
+    )).status;
+};
 
 const clientInfo = (req: Request) => ({
     ipAddress: req.ip,
@@ -84,9 +119,13 @@ export const authService = {
         avatarUrl?: string;
         emailVerified: boolean;
     }, req: Request, res: Response): Promise<AuthPayload> {
+        if (!input.emailVerified) {
+            throw new AppError("Sign in with an identity provider that has verified your email address.", 403, "FORBIDDEN");
+        }
         const identity = await authRepository.findProviderIdentity(input.provider, input.providerSubject);
         let user = identity?.user;
         let isNewAccount = false;
+        let newlyVerified = false;
         let welcomeJobId: string | null = null;
 
         if (!user) {
@@ -114,11 +153,17 @@ export const authService = {
         if (user.status !== "ACTIVE") {
             throw new AppError("This account is not active", 403, "FORBIDDEN");
         }
+        if (!user.emailVerifiedAt) {
+            const verified = await authRepository.markOAuthEmailVerified(user.id);
+            user = { ...user, emailVerifiedAt: verified.verifiedAt };
+            welcomeJobId = verified.emailJobId;
+            newlyVerified = true;
+        }
         const newDevice = await isNewDevice(user.id, req);
         await authRepository.updateLastLogin(user.id);
         const issued = await this.issueSession(user, req, res, newDevice);
         const emailStatuses: AuthPayload["emailDeliveryStatus"][] = [];
-        if (isNewAccount && input.emailVerified) {
+        if (isNewAccount || newlyVerified) {
             await dispatchAccountEmail(welcomeJobId);
             emailStatuses.push(welcomeJobId ? "QUEUED" : (await emailService.sendWelcomeEmail(user.email, user.firstName)).status);
         }
@@ -135,32 +180,42 @@ export const authService = {
         password: string;
         firstName: string;
         lastName?: string;
-    }, req: Request, res: Response): Promise<AuthPayload> {
+    }): Promise<AuthChallengePayload> {
         emailService.ensureAvailable();
         const existing = await authRepository.findUserByEmail(input.email);
         if (existing) {
             throw new AppError("A user with this email already exists", 409, "CONFLICT");
         }
         const passwordHash = await hashPassword(input.password);
-        const token = securityToken();
-        const expiresInMinutes = env.EMAIL_VERIFICATION_TOKEN_TTL_MINUTES;
+        const challengeId = randomUUID();
+        const code = generateAuthOtp();
+        const expiresInMinutes = env.AUTH_OTP_TTL_MINUTES;
         const user = await authRepository.createLocalUser({
             email: input.email,
             firstName: input.firstName,
             lastName: input.lastName,
             passwordHash,
-            verification: { kind: "EMAIL_VERIFICATION", token, expiresInMinutes,
-                tokenHash: hashSecurityToken(token), expiresAt: new Date(Date.now() + expiresInMinutes * 60_000) },
+            verification: {
+                id: challengeId,
+                kind: "EMAIL_VERIFICATION",
+                code,
+                expiresInMinutes,
+                tokenHash: hashAuthOtp(challengeId, code),
+                expiresAt: new Date(Date.now() + expiresInMinutes * 60_000),
+            },
         });
-        const issued = await this.issueSession(user, req, res);
-        await dispatchAccountEmail(user.emailJobId);
-        const emailDeliveryStatus = user.emailJobId ? "QUEUED"
-            : (await emailService.sendVerificationEmail(user.email, user.firstName, token, expiresInMinutes)).status;
-
+        if (!user.verificationChallengeId) {
+            throw new AppError("Could not create an email verification challenge", 500, "INTERNAL_SERVER_ERROR");
+        }
         return {
-            accessToken: issued.accessToken,
-            user: toAuthUser(user),
-            emailDeliveryStatus,
+            challengeId: user.verificationChallengeId,
+            emailDeliveryStatus: await deliverAuthOtp(
+                user.verificationChallengeId,
+                user,
+                code,
+                expiresInMinutes,
+                user.emailJobId
+            ),
         };
     },
 
@@ -188,15 +243,8 @@ export const authService = {
         return { accessToken, sessionId: session.id, emailJobId: session.emailJobId };
     },
 
-    async login(input: { email: string; password: string }, req: Request, res: Response): Promise<AuthPayload> {
-        const clientIp = req.ip || req.socket.remoteAddress;
-        if (!clientIp) {
-            throw new AppError(
-                "Unable to determine client IP for login rate limiting",
-                503,
-                "SERVICE_UNAVAILABLE"
-            );
-        }
+    async login(input: { email: string; password: string }, req: Request): Promise<AuthChallengePayload> {
+        const clientIp = requestIp(req);
         await enforceLoginRateLimit(clientIp, input.email);
         const user = await authRepository.findUserByEmail(input.email);
         if (!user) {
@@ -216,16 +264,132 @@ export const authService = {
         if (needsPasswordRehash(identity.password_hash)) {
             await authRepository.updatePasswordHash(user.id, await hashPassword(input.password));
         }
-        const newDevice = await isNewDevice(user.id, req);
-        await authRepository.updateLastLogin(user.id);
-        const issued = await this.issueSession(user, req, res, newDevice);
-        const emailDeliveryStatus = newDevice
-            ? issued.emailJobId ? "QUEUED" : await notifyNewLogin(user, req)
-            : "NOT_SENT";
+        emailService.ensureAvailable();
+        const challengeId = randomUUID();
+        const code = generateAuthOtp();
+        const expiresInMinutes = env.AUTH_OTP_TTL_MINUTES;
+        const challenge = await authRepository.createSecurityToken({
+            id: challengeId,
+            userId: user.id,
+            kind: "EMAIL_VERIFICATION",
+            tokenHash: hashAuthOtp(challengeId, code),
+            expiresAt: new Date(Date.now() + expiresInMinutes * 60_000),
+        }, { code, template: "OTP", expiresInMinutes });
         return {
-            accessToken: issued.accessToken,
-            user: toAuthUser(user),
-            emailDeliveryStatus,
+            challengeId: challenge.id,
+            emailDeliveryStatus: await deliverAuthOtp(
+                challenge.id,
+                user,
+                code,
+                expiresInMinutes,
+                challenge.emailJobId
+            ),
+        };
+    },
+
+    async verifyAuthOtp(challengeId: string, code: string, req: Request, res: Response): Promise<AuthPayload> {
+        await enforceAuthOtpVerificationRateLimit(requestIp(req), challengeId);
+        const challenge = await authRepository.findAuthOtpChallenge(challengeId);
+        if (
+            !challenge ||
+            challenge.kind !== "EMAIL_VERIFICATION" ||
+            challenge.consumedAt ||
+            challenge.expiresAt <= new Date() ||
+            !isValidAuthOtp(challengeId, code, challenge.tokenHash)
+        ) {
+            throw new AppError("Invalid or expired verification code", 400, "BAD_USER_INPUT");
+        }
+        if (challenge.user.status !== "ACTIVE") {
+            throw new AppError("This account is not active", 403, "FORBIDDEN");
+        }
+
+        const newDevice = await isNewDevice(challenge.user.id, req);
+        const refreshToken = generateRefreshToken();
+        const expiresAt = getRefreshTokenExpiry();
+        const info = clientInfo(req);
+        const completed = await authRepository.completeAuthOtpAndCreateSession({
+            challengeId,
+            userId: challenge.user.id,
+            tokenHash: hashAuthOtp(challengeId, code),
+            refreshTokenHash: hashRefreshToken(refreshToken),
+            expiresAt,
+            absoluteExpiresAt: absoluteSessionExpiry(),
+            ...info,
+            ...(newDevice && queueAccountEmails() && info.ipAddress && info.userAgent && {
+                email: {
+                    kind: "LOGIN",
+                    at: new Date().toISOString(),
+                    ipAddress: info.ipAddress,
+                    userAgent: info.userAgent,
+                },
+            }),
+        });
+        if (!completed) {
+            throw new AppError("Invalid or expired verification code", 400, "BAD_USER_INPUT");
+        }
+
+        const accessToken = await generateAccessToken({
+            userId: completed.user.id,
+            sessionId: completed.sessionId,
+        });
+        setRefreshCookie(res, refreshToken, expiresAt);
+        await Promise.all([
+            dispatchAccountEmail(completed.welcomeEmailJobId),
+            dispatchAccountEmail(completed.loginEmailJobId),
+        ]);
+        const statuses: AuthPayload["emailDeliveryStatus"][] = [];
+        if (completed.welcomeEmailJobId) statuses.push("QUEUED");
+        else if (completed.newlyVerified) {
+            statuses.push((await emailService.sendWelcomeEmail(
+                completed.user.email,
+                completed.user.firstName
+            )).status);
+        }
+        if (completed.loginEmailJobId) statuses.push("QUEUED");
+        else if (newDevice) statuses.push(await notifyNewLogin(completed.user, req));
+
+        return {
+            accessToken,
+            user: toAuthUser(completed.user),
+            emailDeliveryStatus: combineEmailStatuses(statuses),
+        };
+    },
+
+    async resendAuthOtp(challengeId: string, req: Request): Promise<AuthChallengePayload> {
+        await enforceAuthOtpResendRateLimit(requestIp(req), challengeId);
+        const challenge = await authRepository.findAuthOtpChallenge(challengeId);
+        if (
+            !challenge ||
+            challenge.kind !== "EMAIL_VERIFICATION" ||
+            challenge.consumedAt
+        ) {
+            throw new AppError("This verification challenge is no longer available", 400, "BAD_USER_INPUT");
+        }
+        if (challenge.user.status !== "ACTIVE") {
+            throw new AppError("This account is not active", 403, "FORBIDDEN");
+        }
+        emailService.ensureAvailable();
+        const code = generateAuthOtp();
+        const expiresInMinutes = env.AUTH_OTP_TTL_MINUTES;
+        const replacement = await authRepository.replaceAuthOtp({
+            challengeId,
+            tokenHash: hashAuthOtp(challengeId, code),
+            code,
+            expiresAt: new Date(Date.now() + expiresInMinutes * 60_000),
+            expiresInMinutes,
+        });
+        if (!replacement) {
+            throw new AppError("This verification challenge is no longer available", 400, "BAD_USER_INPUT");
+        }
+        return {
+            challengeId,
+            emailDeliveryStatus: await deliverAuthOtp(
+                challengeId,
+                challenge.user,
+                code,
+                expiresInMinutes,
+                replacement.emailJobId
+            ),
         };
     },
 
@@ -253,6 +417,11 @@ export const authService = {
         }
         if (result.user.status !== "ACTIVE") {
             throw new AppError("This account is not active", 403, "FORBIDDEN");
+        }
+        if (!result.user.emailVerifiedAt) {
+            await authRepository.revokeSession(result.sessionId!, result.user.id);
+            clearRefreshCookie(res);
+            throw new AppError("Email verification is required before signing in", 401, "UNAUTHENTICATED");
         }
         setRefreshCookie(res, newRefreshToken, expiresAt);
         const accessToken = await generateAccessToken({

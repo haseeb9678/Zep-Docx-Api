@@ -27,6 +27,11 @@ export const authTypeDefs = /* GraphQL */ `
         emailDeliveryStatus: EmailDeliveryStatus!
     }
 
+    type AuthChallengePayload {
+        challengeId: ID!
+        emailDeliveryStatus: EmailDeliveryStatus!
+    }
+
     enum EmailDeliveryStatus {
         QUEUED
         ACCEPTED
@@ -49,8 +54,10 @@ export const authTypeDefs = /* GraphQL */ `
     }
 
     extend type Mutation {
-        register(input: RegisterInput!): AuthPayload!
-        login(input: LoginInput!): AuthPayload!
+        register(input: RegisterInput!): AuthChallengePayload!
+        login(input: LoginInput!): AuthChallengePayload!
+        verifyAuthOtp(challengeId: ID!, code: String!): AuthPayload!
+        resendAuthOtp(challengeId: ID!): AuthChallengePayload!
         refreshToken: AuthPayload!
         verifyEmail(token: String!): Boolean!
         resendVerificationEmail: Boolean!

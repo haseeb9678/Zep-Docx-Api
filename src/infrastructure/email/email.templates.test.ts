@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
     renderNewLoginEmail,
+    renderAuthOtpEmail,
     renderCompletionEmail,
     renderPasswordChangedEmail,
     renderPasswordResetEmail,
@@ -37,6 +38,19 @@ describe("authentication email templates", () => {
         );
         expect(verification.text).toContain("expires in 60 minutes");
         expect(reset.text).toContain("expires in 30 minutes");
+    });
+
+    it("renders a short-lived sign-in code in both HTML and plain text", () => {
+        const email = renderAuthOtpEmail(config, {
+            firstName: "Ada",
+            code: "042681",
+            expiresInMinutes: 10,
+        });
+
+        expect(email.subject).toContain("verification code");
+        expect(email.html).toContain("042681");
+        expect(email.text).toContain("042681");
+        expect(email.text).toContain("expires in 10 minutes");
     });
 
     it("escapes user-controlled names and login details in HTML", () => {

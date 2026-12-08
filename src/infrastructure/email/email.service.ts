@@ -8,6 +8,7 @@ import { OutboxEmailProvider } from "./outbox.provider.js";
 import { ResendEmailProvider } from "./resend.provider.js";
 import {
     renderNewLoginEmail,
+    renderAuthOtpEmail,
     renderPasswordChangedEmail,
     renderPasswordResetEmail,
     renderVerificationEmail,
@@ -148,6 +149,13 @@ export const createEmailService = (
                 to,
                 renderVerificationEmail(config, { firstName, token, expiresInMinutes }),
                 stableIdempotencyKey("verification", token)
+            );
+        },
+        sendAuthOtpEmail(to: string, firstName: string, code: string, expiresInMinutes: number, challengeId: string) {
+            return send(
+                to,
+                renderAuthOtpEmail(config, { firstName, code, expiresInMinutes }),
+                stableIdempotencyKey("auth-otp", `${challengeId}:${code}`)
             );
         },
         sendWelcomeEmail(to: string, firstName: string, key?: string) {

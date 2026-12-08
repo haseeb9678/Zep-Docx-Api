@@ -22,6 +22,36 @@ export const loginAccountRateLimiter = new RateLimitService({
     duration,
 });
 
+export const authOtpIpRateLimiter = new RateLimitService({
+    keyPrefix: "auth:otp:ip",
+    points: env.AUTH_RATE_LIMIT_MAX * 4,
+    duration,
+});
+
+export const authOtpChallengeRateLimiter = new RateLimitService({
+    keyPrefix: "auth:otp:challenge",
+    points: 5,
+    duration,
+});
+
+export const authOtpResendIpRateLimiter = new RateLimitService({
+    keyPrefix: "auth:otp:resend:ip",
+    points: 20,
+    duration: 60 * 60,
+});
+
+export const authOtpResendChallengeRateLimiter = new RateLimitService({
+    keyPrefix: "auth:otp:resend:challenge",
+    points: 5,
+    duration: 60 * 60,
+});
+
+export const authOtpResendCooldownRateLimiter = new RateLimitService({
+    keyPrefix: "auth:otp:resend:cooldown",
+    points: 1,
+    duration: 60,
+});
+
 // Generate a consistent account identifier
 export const getAccountRateLimitKey = (
     email: string
@@ -41,4 +71,21 @@ export const enforceLoginRateLimit = async (
     await loginIpRateLimiter.consume(ip);
 
     await loginAccountRateLimiter.consume(accountKey);
+};
+
+export const enforceAuthOtpVerificationRateLimit = async (
+    ip: string,
+    challengeId: string
+): Promise<void> => {
+    await authOtpIpRateLimiter.consume(ip);
+    await authOtpChallengeRateLimiter.consume(challengeId);
+};
+
+export const enforceAuthOtpResendRateLimit = async (
+    ip: string,
+    challengeId: string
+): Promise<void> => {
+    await authOtpResendIpRateLimiter.consume(ip);
+    await authOtpResendChallengeRateLimiter.consume(challengeId);
+    await authOtpResendCooldownRateLimiter.consume(challengeId);
 };

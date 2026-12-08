@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { registerSchema, loginSchema } from "./auth.validation.js";
+import { authOtpVerificationSchema, registerSchema, loginSchema } from "./auth.validation.js";
 
 describe("authentication validation", () => {
     it("normalizes email and accepts a 15-character password", () => {
@@ -24,6 +24,20 @@ describe("authentication validation", () => {
         expect(() => loginSchema.parse({
             email: "user@example.com",
             password: "",
+        })).toThrow();
+    });
+
+    it("accepts only a six-digit OTP with a UUID challenge ID", () => {
+        expect(authOtpVerificationSchema.parse({
+            challengeId: "e3972bd4-6cb2-4caf-a8cc-e634a9f568a0",
+            code: "042681",
+        })).toEqual({
+            challengeId: "e3972bd4-6cb2-4caf-a8cc-e634a9f568a0",
+            code: "042681",
+        });
+        expect(() => authOtpVerificationSchema.parse({
+            challengeId: "e3972bd4-6cb2-4caf-a8cc-e634a9f568a0",
+            code: "42681",
         })).toThrow();
     });
 });
