@@ -265,6 +265,11 @@ export const envSchema = z.object({
         .number().int().min(5).max(1440).default(30),
     EMAIL_DELIVERY_MODE: z.enum(["none", "console", "resend"]).default("console"),
     RESEND_API_KEY: optionalSecretSchema,
+    NEWSLETTER_RESEND_API_KEY: optionalSecretSchema,
+    NEWSLETTER_RESEND_TOPIC_ID: z.preprocess(
+        (value) => typeof value === "string" ? value.trim() || undefined : value,
+        z.uuid().optional()
+    ),
     EMAIL_FROM: optionalEmailFromSchema,
     EMAIL_REPLY_TO: optionalEmailSchema,
     EMAIL_BRAND_NAME: z.string().trim().min(1).regex(/^[^\r\n]+$/).default("Zep Docx"),

@@ -67,9 +67,13 @@ export const revokeSessionSchema = z.strictObject({
     sessionId: z.uuid({ error: "Invalid session ID" }),
 });
 
-export const changePasswordSchema = z.strictObject({
+export const requestPasswordChangeCodeSchema = z.strictObject({
     currentPassword: z.string().min(1).max(128),
+});
+
+export const changePasswordSchema = requestPasswordChangeCodeSchema.extend({
     newPassword: passwordSchema,
+    ...authOtpVerificationSchema.shape,
 });
 
 export const emailTokenSchema = z.strictObject({

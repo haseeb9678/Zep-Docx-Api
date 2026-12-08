@@ -14,3 +14,8 @@ export const isValidAuthOtp = (challengeId: string, code: string, hash: string):
 };
 
 export { hashAuthOtp };
+
+export type AccountCodePurpose = "reset" | "verify" | "change";
+export const accountCodeKind = (purpose: AccountCodePurpose) => purpose === "verify" ? "EMAIL_VERIFICATION" : "PASSWORD_RESET";
+export const accountCodeDigest = (purpose: AccountCodePurpose, challengeId: string, code: string) =>
+    purpose + "." + hashAuthOtp(challengeId, purpose + ":" + code);

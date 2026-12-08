@@ -7,7 +7,7 @@ import { decryptInvitationPayload, hashInvitationToken } from "../common/securit
 import { emailService } from "../infrastructure/email/email.service.js";
 import type { EmailDeliveryResult } from "../infrastructure/email/email.types.js";
 import { accountEmailSchema } from "../modules/auth/account-email.js";
-import { hashAuthOtp } from "../modules/auth/auth-otp.js";
+import { accountCodeDigest, accountCodeKind, hashAuthOtp } from "../modules/auth/auth-otp.js";
 import { createCompletionAccessToken } from "../modules/finalization/completion-link.js";
 import { revisionService } from "../modules/revisions/revision.service.js";
 
@@ -248,9 +248,11 @@ async function processAccountEmail(event: ClaimedEvent, signal?: AbortSignal): P
     if (!user) return cleanOutboxEvent(event, "SUPPRESSED");
     let result: EmailDeliveryResult;
     if (mail.kind === "OTP") {
+        const digest = mail.purpose ? accountCodeDigest(mail.purpose, mail.tokenId, mail.code) : hashAuthOtp(mail.tokenId, mail.code);
         const token = await prisma.authSecurityToken.findFirst({ where: {
             id: mail.tokenId, userId: event.aggregateId, consumedAt: null, expiresAt: { gt: new Date() },
-            tokenHash: hashAuthOtp(mail.tokenId, mail.code), kind: "EMAIL_VERIFICATION",
+            OR: [{ tokenHash: digest }, { tokenHash: { startsWith: digest + "." } }],
+            kind: mail.purpose ? accountCodeKind(mail.purpose) : "EMAIL_VERIFICATION",
         }, select: { id: true } });
         if (!token) return cleanOutboxEvent(event, "SUPPRESSED");
         signal?.throwIfAborted();
@@ -259,7 +261,8 @@ async function processAccountEmail(event: ClaimedEvent, signal?: AbortSignal): P
             user.firstName,
             mail.code,
             mail.expiresInMinutes,
-            mail.tokenId
+            mail.tokenId,
+            mail.purpose
         );
     } else if (mail.kind === "VERIFY" || mail.kind === "RESET") {
         const token = await prisma.authSecurityToken.findFirst({ where: {

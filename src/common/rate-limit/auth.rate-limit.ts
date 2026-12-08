@@ -61,6 +61,17 @@ export const getAccountRateLimitKey = (
         .digest("hex");
 };
 
+const accountCodeRequestIpLimit = new RateLimitService({ keyPrefix: "auth:code-request:ip", points: 20, duration: 3600 });
+const accountCodeRequestAccountLimit = new RateLimitService({ keyPrefix: "auth:code-request:account", points: 5, duration: 3600 });
+const accountCodeRequestCooldown = new RateLimitService({ keyPrefix: "auth:code-request:cooldown", points: 1, duration: 60 });
+
+export async function enforceAccountCodeRequestLimit(ip: string, account: string, purpose: "reset" | "verify" | "change") {
+    const key = purpose + ":" + getAccountRateLimitKey(account);
+    await accountCodeRequestIpLimit.consume(ip);
+    await accountCodeRequestCooldown.consume(key);
+    await accountCodeRequestAccountLimit.consume(key);
+}
+
 // Enforce login rate limits
 export const enforceLoginRateLimit = async (
     ip: string,

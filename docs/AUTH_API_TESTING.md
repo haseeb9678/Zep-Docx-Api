@@ -140,6 +140,16 @@ Protected; users may revoke only their own sessions.
 
 ### changePassword
 
+First request a code using the authenticated account and its current password.
+
+```graphql
+mutation RequestPasswordChangeCode($currentPassword: String!) {
+  requestPasswordChangeCode(currentPassword: $currentPassword)
+}
+```
+
+Use the returned challenge ID and the code from the account email to submit the password change.
+
 ```graphql
 mutation ChangePassword($input: ChangePasswordInput!) {
   changePassword(input: $input)
@@ -149,10 +159,10 @@ mutation ChangePassword($input: ChangePasswordInput!) {
 Variables:
 
 ```json
-{"input":{"currentPassword":"A-very-long-passphrase-2026","newPassword":"A-new-long-passphrase-2026"}}
+{"input":{"currentPassword":"A-very-long-passphrase-2026","newPassword":"A-new-long-passphrase-2026","challengeId":"<returned-challenge-id>","code":"<received-code>"}}
 ```
 
-Revokes all sessions after success.
+Consumes the code and revokes all sessions after success.
 
 ### unlinkIdentity
 

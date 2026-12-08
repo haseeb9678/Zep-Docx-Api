@@ -2,11 +2,12 @@ import { prisma } from "../../infrastructure/database/prisma.js";
 import type { AuthProvider, AuthTokenKind } from "../../generated/prisma/enums.js";
 import type { Prisma } from "../../generated/prisma/client.js";
 import { stageAccountEmail, type AccountEmail } from "./account-email.js";
+import type { AccountCodePurpose } from "./auth-otp.js";
 
 type SecurityTokenInput = { id?: string; userId: string; kind: AuthTokenKind; tokenHash: string; expiresAt: Date };
 type TokenEmail =
     | { token: string; expiresInMinutes: number; template?: "VERIFY" | "RESET" }
-    | { code: string; expiresInMinutes: number; template: "OTP" };
+    | { code: string; expiresInMinutes: number; template: "OTP"; purpose?: AccountCodePurpose };
 type SessionInput = {
     userId: string;
     refreshTokenHash: string;
@@ -25,7 +26,7 @@ const createSecurityToken = async (tx: Prisma.TransactionClient, input: Security
     const token = await tx.authSecurityToken.create({ data: input });
     const emailJobId = mail
         ? await stageAccountEmail(tx, input.userId, "code" in mail
-            ? { kind: "OTP", code: mail.code, tokenId: token.id, expiresInMinutes: mail.expiresInMinutes }
+            ? { kind: "OTP", code: mail.code, tokenId: token.id, expiresInMinutes: mail.expiresInMinutes, ...(mail.purpose && { purpose: mail.purpose }) }
             : {
                 kind: mail.template ?? (input.kind === "EMAIL_VERIFICATION" ? "VERIFY" : "RESET"),
                 token: mail.token,
@@ -357,6 +358,29 @@ export const authRepository = {
         return prisma.$transaction((tx) => createSecurityToken(tx, input, mail));
     },
 
+    async createAccountCode(input: SecurityTokenInput, mail: Extract<TokenEmail, { template: "OTP" }>) {
+        return prisma.$transaction(async (tx) => {
+            // Serialize sends for this account across API instances.
+            await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${input.userId}, 924073))`;
+            const recent = await tx.authSecurityToken.findMany({
+                where: { userId: input.userId, kind: input.kind, createdAt: { gt: new Date(Date.now() - 3600_000) } },
+                select: { createdAt: true },
+                orderBy: { createdAt: "desc" },
+                take: 5,
+            });
+            if (recent.length >= 5 || (recent[0] && recent[0].createdAt.getTime() > Date.now() - 60_000)) return null;
+            return createSecurityToken(tx, input, mail);
+        });
+    },
+
+    async rotateSecurityToken(id: string, currentHash: string, tokenHash: string, expiresAt?: Date) {
+        const updated = await prisma.authSecurityToken.updateMany({
+            where: { id, tokenHash: currentHash, consumedAt: null, expiresAt: { gt: new Date() } },
+            data: { tokenHash, ...(expiresAt && { expiresAt }) },
+        });
+        return updated.count === 1;
+    },
+
     findAuthOtpChallenge(challengeId: string) {
         return prisma.authSecurityToken.findUnique({
             where: { id: challengeId },
@@ -501,7 +525,7 @@ export const authRepository = {
         });
     },
 
-    completeEmailVerification(tokenId: string, userId: string) {
+    completeEmailVerification(tokenId: string, userId: string, tokenHash?: string) {
         return prisma.$transaction(async (tx) => {
             const now = new Date();
             const consumed = await tx.authSecurityToken.updateMany({
@@ -509,6 +533,7 @@ export const authRepository = {
                     id: tokenId,
                     userId,
                     kind: "EMAIL_VERIFICATION",
+                    ...(tokenHash && { tokenHash }),
                     consumedAt: null,
                     expiresAt: { gt: now },
                 },
@@ -525,12 +550,12 @@ export const authRepository = {
         });
     },
 
-    changePasswordAndRevoke(userId: string, passwordHash: string, resetTokenId?: string) {
+    changePasswordAndRevoke(userId: string, passwordHash: string, resetTokenId?: string, expectedTokenHash?: string) {
         return prisma.$transaction(async (tx) => {
             const now = new Date();
             if (resetTokenId) {
                 const consumed = await tx.authSecurityToken.updateMany({
-                    where: { id: resetTokenId, userId, kind: "PASSWORD_RESET", consumedAt: null, expiresAt: { gt: now } },
+                    where: { id: resetTokenId, userId, kind: "PASSWORD_RESET", consumedAt: null, expiresAt: { gt: now }, ...(expectedTokenHash && { tokenHash: expectedTokenHash }) },
                     data: { consumedAt: now },
                 });
                 if (consumed.count !== 1) return null;

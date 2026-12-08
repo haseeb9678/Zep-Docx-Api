@@ -151,10 +151,10 @@ export const createEmailService = (
                 stableIdempotencyKey("verification", token)
             );
         },
-        sendAuthOtpEmail(to: string, firstName: string, code: string, expiresInMinutes: number, challengeId: string) {
+        sendAuthOtpEmail(to: string, firstName: string, code: string, expiresInMinutes: number, challengeId: string, purpose?: "reset" | "verify" | "change") {
             return send(
                 to,
-                renderAuthOtpEmail(config, { firstName, code, expiresInMinutes }),
+                renderAuthOtpEmail(config, { firstName, code, expiresInMinutes, ...(purpose && { purpose }) }),
                 stableIdempotencyKey("auth-otp", `${challengeId}:${code}`)
             );
         },

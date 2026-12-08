@@ -14,6 +14,8 @@ export const authTypeDefs = /* GraphQL */ `
     input ChangePasswordInput {
         currentPassword: String!
         newPassword: String!
+        challengeId: ID!
+        code: String!
     }
 
     input ResetPasswordInput {
@@ -30,6 +32,11 @@ export const authTypeDefs = /* GraphQL */ `
     type AuthChallengePayload {
         challengeId: ID!
         emailDeliveryStatus: EmailDeliveryStatus!
+    }
+
+    type PasswordSignInResult {
+        session: AuthPayload
+        challenge: AuthChallengePayload
     }
 
     enum EmailDeliveryStatus {
@@ -56,16 +63,22 @@ export const authTypeDefs = /* GraphQL */ `
     extend type Mutation {
         register(input: RegisterInput!): AuthChallengePayload!
         login(input: LoginInput!): AuthChallengePayload!
+        signIn(input: LoginInput!): PasswordSignInResult!
         verifyAuthOtp(challengeId: ID!, code: String!): AuthPayload!
         resendAuthOtp(challengeId: ID!): AuthChallengePayload!
         refreshToken: AuthPayload!
         verifyEmail(token: String!): Boolean!
         resendVerificationEmail: Boolean!
         forgotPassword(email: String!): String!
+        requestPasswordResetCode(email: String!): ID!
+        verifyPasswordResetCode(challengeId: ID!, code: String!): String!
+        requestEmailVerificationCode: ID!
+        verifyEmailCode(challengeId: ID!, code: String!): Boolean!
         resetPassword(input: ResetPasswordInput!): Boolean!
         logout: Boolean!
         logoutAll: Boolean!
         revokeSession(sessionId: ID!): Boolean!
+        requestPasswordChangeCode(currentPassword: String!): ID!
         changePassword(input: ChangePasswordInput!): Boolean!
         unlinkIdentity(provider: String!): Boolean!
     }

@@ -7,13 +7,14 @@ import { hashPassword, verifyPassword, needsPasswordRehash } from "../../common/
 import { generateAccessToken, generateRefreshToken, hashRefreshToken, getRefreshTokenExpiry } from "../../common/security/token.js";
 import { clearRefreshCookie, setRefreshCookie, getCookie } from "../../common/security/cookie.js";
 import {
+    enforceAccountCodeRequestLimit,
     enforceAuthOtpResendRateLimit,
     enforceAuthOtpVerificationRateLimit,
     enforceLoginRateLimit,
 } from "../../common/rate-limit/auth.rate-limit.js";
 import { emailService } from "../../infrastructure/email/email.service.js";
 import { authRepository } from "./auth.repository.js";
-import type { AuthChallengePayload, AuthPayload, AuthUser, AuthSessionInfo, AuthIdentityInfo } from "./auth.types.js";
+import type { AuthChallengePayload, AuthPayload, AuthUser, AuthSessionInfo, AuthIdentityInfo, LoginInput, PasswordSignInResult } from "./auth.types.js";
 import { dispatchAccountEmail, queueAccountEmails } from "./account-email.js";
 import { hashAuthOtp, isValidAuthOtp } from "./auth-otp.js";
 
@@ -42,7 +43,7 @@ const hashSecurityToken = (token: string): string =>
 
 const generateAuthOtp = (): string => randomInt(0, 1_000_000).toString().padStart(6, "0");
 
-const requestIp = (req: Request): string => {
+export const requestIp = (req: Request): string => {
     const ip = req.ip || req.socket.remoteAddress;
     if (!ip) {
         throw new AppError("Unable to determine client IP for authentication", 503, "SERVICE_UNAVAILABLE");
@@ -107,6 +108,54 @@ const combineEmailStatuses = (
     if (statuses.includes("QUEUED")) return "QUEUED";
     if (statuses.includes("FAILED")) return "FAILED";
     return "NOT_SENT";
+};
+
+const validatePasswordLogin = async (input: LoginInput, req: Request) => {
+    const clientIp = requestIp(req);
+    await enforceLoginRateLimit(clientIp, input.email);
+    const user = await authRepository.findUserByEmail(input.email);
+    if (!user) {
+        throw new AppError("Invalid email or password", 401, "UNAUTHENTICATED");
+    }
+    const identity = await authRepository.findLocalIdentity(user.id);
+    if (!identity?.password_hash) {
+        throw new AppError("Invalid email or password", 401, "UNAUTHENTICATED");
+    }
+    const valid = await verifyPassword(input.password, identity.password_hash);
+    if (!valid) {
+        throw new AppError("Invalid email or password", 401, "UNAUTHENTICATED");
+    }
+    if (user.status !== "ACTIVE") {
+        throw new AppError("This account is not active", 403, "FORBIDDEN");
+    }
+    if (needsPasswordRehash(identity.password_hash)) {
+        await authRepository.updatePasswordHash(user.id, await hashPassword(input.password));
+    }
+    return user;
+};
+
+const createLoginChallenge = async (user: { id: string; email: string; firstName: string }): Promise<AuthChallengePayload> => {
+    emailService.ensureAvailable();
+    const challengeId = randomUUID();
+    const code = generateAuthOtp();
+    const expiresInMinutes = env.AUTH_OTP_TTL_MINUTES;
+    const challenge = await authRepository.createSecurityToken({
+        id: challengeId,
+        userId: user.id,
+        kind: "EMAIL_VERIFICATION",
+        tokenHash: hashAuthOtp(challengeId, code),
+        expiresAt: new Date(Date.now() + expiresInMinutes * 60_000),
+    }, { code, template: "OTP", expiresInMinutes });
+    return {
+        challengeId: challenge.id,
+        emailDeliveryStatus: await deliverAuthOtp(
+            challenge.id,
+            user,
+            code,
+            expiresInMinutes,
+            challenge.emailJobId
+        ),
+    };
 };
 
 export const authService = {
@@ -243,49 +292,24 @@ export const authService = {
         return { accessToken, sessionId: session.id, emailJobId: session.emailJobId };
     },
 
-    async login(input: { email: string; password: string }, req: Request): Promise<AuthChallengePayload> {
-        const clientIp = requestIp(req);
-        await enforceLoginRateLimit(clientIp, input.email);
-        const user = await authRepository.findUserByEmail(input.email);
-        if (!user) {
-            throw new AppError("Invalid email or password", 401, "UNAUTHENTICATED");
-        }
-        const identity = await authRepository.findLocalIdentity(user.id);
-        if (!identity?.password_hash) {
-            throw new AppError("Invalid email or password", 401, "UNAUTHENTICATED");
-        }
-        const valid = await verifyPassword(input.password, identity.password_hash);
-        if (!valid) {
-            throw new AppError("Invalid email or password", 401, "UNAUTHENTICATED");
-        }
-        if (user.status !== "ACTIVE") {
-            throw new AppError("This account is not active", 403, "FORBIDDEN");
-        }
-        if (needsPasswordRehash(identity.password_hash)) {
-            await authRepository.updatePasswordHash(user.id, await hashPassword(input.password));
-        }
-        emailService.ensureAvailable();
-        const challengeId = randomUUID();
-        const code = generateAuthOtp();
-        const expiresInMinutes = env.AUTH_OTP_TTL_MINUTES;
-        const challenge = await authRepository.createSecurityToken({
-            id: challengeId,
-            userId: user.id,
-            kind: "EMAIL_VERIFICATION",
-            tokenHash: hashAuthOtp(challengeId, code),
-            expiresAt: new Date(Date.now() + expiresInMinutes * 60_000),
-        }, { code, template: "OTP", expiresInMinutes });
-        return {
-            challengeId: challenge.id,
-            emailDeliveryStatus: await deliverAuthOtp(
-                challenge.id,
-                user,
-                code,
-                expiresInMinutes,
-                challenge.emailJobId
-            ),
-        };
+    async login(input: LoginInput, req: Request): Promise<AuthChallengePayload> {
+        return createLoginChallenge(await validatePasswordLogin(input, req));
     },
+
+    async signIn(input: LoginInput, req: Request, res: Response): Promise<PasswordSignInResult> {
+        const user = await validatePasswordLogin(input, req);
+        if (user.emailVerifiedAt === null) {
+            return { challenge: await createLoginChallenge(user) };
+        }
+
+        const newDevice = await isNewDevice(user.id, req);
+        await authRepository.updateLastLogin(user.id);
+        const issued = await this.issueSession(user, req, res, newDevice);
+        const emailDeliveryStatus = !newDevice ? "NOT_SENT"
+            : issued.emailJobId ? "QUEUED" : await notifyNewLogin(user, req);
+        return { session: { accessToken: issued.accessToken, user: toAuthUser(user), emailDeliveryStatus } };
+    },
+
 
     async verifyAuthOtp(challengeId: string, code: string, req: Request, res: Response): Promise<AuthPayload> {
         await enforceAuthOtpVerificationRateLimit(requestIp(req), challengeId);
@@ -294,13 +318,22 @@ export const authService = {
             !challenge ||
             challenge.kind !== "EMAIL_VERIFICATION" ||
             challenge.consumedAt ||
-            challenge.expiresAt <= new Date() ||
-            !isValidAuthOtp(challengeId, code, challenge.tokenHash)
+            challenge.expiresAt <= new Date()
         ) {
             throw new AppError("Invalid or expired verification code", 400, "BAD_USER_INPUT");
         }
         if (challenge.user.status !== "ACTIVE") {
             throw new AppError("This account is not active", 403, "FORBIDDEN");
+        }
+        const [digest, counter = "0"] = challenge.tokenHash.split(".");
+        const attempts = Number(counter);
+        if (!digest || !/^[a-f0-9]{64}$/.test(digest) || !Number.isInteger(attempts) || attempts < 0 || attempts >= 5) {
+            throw new AppError("Invalid or expired verification code", 400, "BAD_USER_INPUT");
+        }
+        const recordedHash = digest + "." + (attempts + 1);
+        if (!await authRepository.rotateSecurityToken(challengeId, challenge.tokenHash, recordedHash)
+            || !isValidAuthOtp(challengeId, code, digest)) {
+            throw new AppError("Invalid or expired verification code", 400, "BAD_USER_INPUT");
         }
 
         const newDevice = await isNewDevice(challenge.user.id, req);
@@ -310,7 +343,7 @@ export const authService = {
         const completed = await authRepository.completeAuthOtpAndCreateSession({
             challengeId,
             userId: challenge.user.id,
-            tokenHash: hashAuthOtp(challengeId, code),
+            tokenHash: recordedHash,
             refreshTokenHash: hashRefreshToken(refreshToken),
             expiresAt,
             absoluteExpiresAt: absoluteSessionExpiry(),
@@ -361,6 +394,7 @@ export const authService = {
         if (
             !challenge ||
             challenge.kind !== "EMAIL_VERIFICATION" ||
+            !/^[a-f0-9]{64}(\.[1-5])?$/i.test(challenge.tokenHash) ||
             challenge.consumedAt
         ) {
             throw new AppError("This verification challenge is no longer available", 400, "BAD_USER_INPUT");
@@ -369,6 +403,7 @@ export const authService = {
             throw new AppError("This account is not active", 403, "FORBIDDEN");
         }
         emailService.ensureAvailable();
+        await enforceAccountCodeRequestLimit(requestIp(req), challenge.user.email, "verify");
         const code = generateAuthOtp();
         const expiresInMinutes = env.AUTH_OTP_TTL_MINUTES;
         const replacement = await authRepository.replaceAuthOtp({
@@ -558,14 +593,19 @@ export const authService = {
         );
     },
 
-    async changePassword(userId: string, currentPassword: string, newPassword: string, res: Response) {
+    async requireCurrentPassword(userId: string, currentPassword: string) {
         const identity = await authRepository.findLocalIdentity(userId);
         if (!identity?.password_hash || !await verifyPassword(currentPassword, identity.password_hash)) {
             throw new AppError("Current password is incorrect", 400, "BAD_USER_INPUT");
         }
-        const result = await authRepository.changePasswordAndRevoke(userId, await hashPassword(newPassword));
+    },
+
+    async changePassword(userId: string, currentPassword: string, newPassword: string, res: Response, proof: { id: string; hash: string }) {
+        await this.requireCurrentPassword(userId, currentPassword);
+        const result = await authRepository.changePasswordAndRevoke(userId, await hashPassword(newPassword), proof.id, proof.hash);
+        if (!result) throw new AppError("Invalid or expired verification code", 400, "BAD_USER_INPUT");
         clearRefreshCookie(res);
-        if (result?.emailJobId) await dispatchAccountEmail(result.emailJobId);
+        if (result.emailJobId) await dispatchAccountEmail(result.emailJobId);
         else {
             const user = await authRepository.findUserById(userId);
             if (user) await emailService.sendPasswordChangedEmail(user.email, user.firstName);

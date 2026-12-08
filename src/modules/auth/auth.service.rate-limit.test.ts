@@ -11,6 +11,7 @@ vi.mock("./auth.repository.js", () => ({
 
 import { env } from "../../config/env.js";
 import {
+    enforceAccountCodeRequestLimit,
     enforceLoginRateLimit,
     getAccountRateLimitKey,
     loginAccountRateLimiter,
@@ -46,5 +47,24 @@ describe("login rate-limit integration", () => {
             code: "TOO_MANY_REQUESTS",
         });
         expect(repositoryMocks.findUserByEmail).not.toHaveBeenCalled();
+    });
+});
+
+describe("account code request limits", () => {
+    it("enforces the resend cooldown across IPs and normalized email spellings", async () => {
+        await enforceAccountCodeRequestLimit("198.51.100.42", "Reader@example.test", "reset");
+        await expect(enforceAccountCodeRequestLimit("198.51.100.43", " reader@example.test ", "reset"))
+            .rejects.toMatchObject({ statusCode: 429 });
+        await expect(enforceAccountCodeRequestLimit("198.51.100.43", "reader@example.test", "verify"))
+            .resolves.toBeUndefined();
+    });
+
+    it("caps requests from an IP even when every email address is different", async () => {
+        const ip = "198.51.100.44";
+        for (let index = 0; index < 20; index++) {
+            await enforceAccountCodeRequestLimit(ip, `reader-${index}@example.test`, "reset");
+        }
+        await expect(enforceAccountCodeRequestLimit(ip, "another-reader@example.test", "reset"))
+            .rejects.toMatchObject({ statusCode: 429 });
     });
 });

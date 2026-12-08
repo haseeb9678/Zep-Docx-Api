@@ -39,6 +39,7 @@ import { fileRouter } from "./modules/files/file.routes.js";
 import { envelopeRouter } from "./modules/envelopes/envelope.routes.js";
 import { templateRouter } from "./modules/templates/template.routes.js";
 import { signingRouter } from "./modules/signing/signing.routes.js";
+import { newsletterRouter } from "./modules/newsletter/newsletter.routes.js";
 import { outboxCronRouter } from "./modules/outbox/outbox-cron.routes.js";
 import { initializeJobRuntime } from "./infrastructure/jobs/job-runtime.js";
 
@@ -163,6 +164,7 @@ app.use("/health", healthRouter);
 app.use("/api/v1/files", fileRouter);
 app.use("/api/v1/envelopes", envelopeRouter);
 app.use("/api/v1/templates", templateRouter);
+app.use("/api/v1/newsletter", newsletterRouter);
 app.use("/api/v1/signing", (_req, res, next) => {
     res.set("Cache-Control", "private, no-store");
     next();
