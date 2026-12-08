@@ -1,0 +1,1117 @@
+type Query {
+  _empty: String
+  health: Health!
+
+  """Retrieve the authenticated user's profile."""
+  me: User!
+  mySessions: [AuthSession!]!
+  myAuthIdentities: [AuthIdentity!]!
+  fileAsset(id: ID!): FileAsset!
+  myEnvelopes(first: Int = 20, after: String, status: EnvelopeStatus, search: String, sort: EnvelopeSort, createdFrom: String, createdBefore: String, includeTotal: Boolean): EnvelopePage!
+  envelope(id: ID!): Envelope!
+  document(envelopeId: ID!): EnvelopeDocument
+  recipients(envelopeId: ID!): [EnvelopeRecipient!]!
+  recipient(envelopeId: ID!, recipientId: ID!): EnvelopeRecipient!
+  fields(envelopeId: ID!): [DocumentField!]!
+  field(envelopeId: ID!, fieldId: ID!): DocumentField!
+  envelopeRevisions(envelopeId: ID!, first: Int = 20, after: String): EnvelopeRevisionPage!
+  envelopeRevision(envelopeId: ID!, revisionId: ID!): EnvelopeRevisionDetail!
+  creatorSigningPreview(envelopeId: ID!, revisionId: ID!): CreatorSigningPreview!
+  myTemplates(first: Int = 20, after: String, status: TemplateStatus, search: String): TemplatePage!
+  template(id: ID!): Template!
+  signingContext(signingCredential: String!): SigningContextView!
+  signingFields(signingCredential: String!): [SigningFieldView!]!
+  signingDocumentDownloadUrl(signingCredential: String!): SigningDocumentDownloadView!
+  validateSigningSubmission(signingCredential: String!): SigningValidationView!
+  finalizationStatus(envelopeId: ID!, revisionId: ID!): FinalizationStatusView!
+  envelopeArtifacts(envelopeId: ID!, revisionId: ID!): [FinalizationArtifactView!]!
+  signedDocumentDownloadUrl(envelopeId: ID!, revisionId: ID!, attachment: Boolean = false): ArtifactDownloadView!
+  auditCertificateDownloadUrl(envelopeId: ID!, revisionId: ID!, attachment: Boolean = false): ArtifactDownloadView!
+  verifyDocumentIntegrity(envelopeId: ID!, revisionId: ID!, artifactType: FinalizationArtifactType!, sha256: String!): IntegrityView!
+  completionLinkInfo(accessToken: String!): CompletionLinkInfoView!
+  completionArtifactDownloadUrl(accessToken: String!, artifactType: FinalizationArtifactType!, attachment: Boolean = true): ArtifactDownloadView!
+  envelopeActivity(envelopeId: ID!, first: Int = 20, after: String, filter: EnvelopeActivityFilter): EnvelopeActivityPage!
+}
+
+type Mutation {
+  _empty: String
+
+  """Update the authenticated user's profile."""
+  updateMyProfile(input: UpdateUserProfileInput!): User!
+  register(input: RegisterInput!): AuthPayload!
+  login(input: LoginInput!): AuthPayload!
+  refreshToken: AuthPayload!
+  verifyEmail(token: String!): Boolean!
+  resendVerificationEmail: Boolean!
+  forgotPassword(email: String!): String!
+  resetPassword(input: ResetPasswordInput!): Boolean!
+  logout: Boolean!
+  logoutAll: Boolean!
+  revokeSession(sessionId: ID!): Boolean!
+  changePassword(input: ChangePasswordInput!): Boolean!
+  unlinkIdentity(provider: String!): Boolean!
+  requestFileUpload(input: RequestFileUploadInput!): FileUploadRequest!
+  confirmFileUpload(assetId: ID!): FileAsset!
+  requestFileDownload(assetId: ID!): FileDownloadRequest!
+  cancelFileUpload(assetId: ID!): Boolean!
+  createEnvelope(input: CreateEnvelopeInput!, idempotencyKey: String!): Envelope!
+  updateEnvelope(id: ID!, input: UpdateEnvelopeInput!): Envelope!
+  deleteEnvelope(id: ID!): Boolean!
+  addDocument(envelopeId: ID!, input: AddDocumentInput!, idempotencyKey: String!): DocumentMutationResult!
+  updateDocument(envelopeId: ID!, input: UpdateDocumentInput!): DocumentMutationResult!
+  replaceDocument(envelopeId: ID!, input: ReplaceDocumentInput!): DocumentMutationResult!
+  removeDocument(envelopeId: ID!, input: RemoveDocumentInput): DocumentMutationResult!
+  addRecipient(envelopeId: ID!, input: AddRecipientInput!, idempotencyKey: String!): RecipientMutationResult!
+  updateRecipient(envelopeId: ID!, recipientId: ID!, input: UpdateRecipientInput!): RecipientMutationResult!
+  removeRecipient(envelopeId: ID!, recipientId: ID!, input: RemoveRecipientInput): RecipientMutationResult!
+  updateSigningOrder(envelopeId: ID!, input: UpdateSigningOrderInput!): SigningOrderResult!
+  addField(envelopeId: ID!, input: DocumentFieldInput!, idempotencyKey: String!): FieldMutationResult!
+  updateField(envelopeId: ID!, fieldId: ID!, input: UpdateDocumentFieldInput!): FieldMutationResult!
+  removeField(envelopeId: ID!, fieldId: ID!): FieldMutationResult!
+  saveFields(envelopeId: ID!, input: SaveDocumentFieldsInput!, idempotencyKey: String!): FieldMutationResult!
+  validateEnvelope(envelopeId: ID!): EnvelopeValidationResult!
+  sendEnvelope(envelopeId: ID!, input: SendEnvelopeInput!, idempotencyKey: String!): EnvelopeIssuanceResult!
+  reissueEnvelope(envelopeId: ID!, input: ReissueEnvelopeInput!, idempotencyKey: String!): EnvelopeIssuanceResult!
+  resendInvitation(envelopeId: ID!, recipientId: ID!, idempotencyKey: String!): EnvelopeIssuanceResult!
+  voidEnvelope(envelopeId: ID!, input: VoidEnvelopeInput!, idempotencyKey: String!): EnvelopeIssuanceResult!
+  createTemplate(input: CreateTemplateInput!, idempotencyKey: String!): Template!
+  updateTemplate(id: ID!, input: UpdateTemplateInput!): Template!
+  deleteTemplate(id: ID!): Boolean!
+  duplicateTemplate(id: ID!, input: DuplicateTemplateInput, idempotencyKey: String!): Template!
+  validateTemplate(id: ID!): TemplateValidationResult!
+  createEnvelopeFromTemplate(templateId: ID!, input: CreateEnvelopeFromTemplateInput!, idempotencyKey: String!): EnvelopeFromTemplateResult!
+  saveEnvelopeAsTemplate(input: SaveEnvelopeAsTemplateInput!, idempotencyKey: String!): Template!
+  exchangeSigningInvitation(input: ExchangeSigningInvitationInput!): SigningExchangeResult!
+  acceptElectronicConsent(input: AcceptElectronicConsentInput!, idempotencyKey: String): ConsentAcceptanceView!
+  requestSigningAssetUpload(input: RequestSigningAssetUploadInput!): SigningAssetUploadResult!
+  confirmSigningAssetUpload(input: ConfirmSigningAssetUploadInput!): VerifiedSigningAssetView!
+  createSignature(input: CreateSignatureArtifactInput!, idempotencyKey: String!): SignatureArtifactView!
+  saveSigningFields(input: SaveSigningFieldsInput!, idempotencyKey: String!): [SigningFieldSaveView!]!
+  submitSignature(input: SubmitSignatureInput!, idempotencyKey: String!): SigningSubmissionView!
+  approveEnvelope(input: ApproveEnvelopeInput!, idempotencyKey: String!): ApprovalView!
+  declineEnvelope(input: DeclineEnvelopeInput!, idempotencyKey: String!): JSON!
+  endSigningSession(signingCredential: String!): JSON!
+  retryFinalization(envelopeId: ID!, revisionId: ID!, idempotencyKey: String!): RetryFinalizationView!
+}
+
+type Health {
+  success: Boolean!
+  message: String!
+  uptime: Float!
+  timestamp: String!
+}
+
+"""Available application-level user roles."""
+enum UserRole {
+  USER
+  ADMIN
+  SUPER_ADMIN
+}
+
+"""Current account status."""
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  DEACTIVATED
+}
+
+"""Represents a registered Zep Docx user."""
+type User {
+  id: ID!
+  email: String!
+  firstName: String!
+  lastName: String
+  avatarUrl: String
+  role: UserRole!
+  status: UserStatus!
+  emailVerifiedAt: String
+  lastLoginAt: String
+  createdAt: String!
+  updatedAt: String!
+}
+
+"""Allowed fields for updating a user profile."""
+input UpdateUserProfileInput {
+  firstName: String
+  lastName: String
+  avatarUrl: String
+}
+
+input RegisterInput {
+  email: String!
+  password: String!
+  firstName: String!
+  lastName: String
+}
+
+input LoginInput {
+  email: String!
+  password: String!
+}
+
+input ChangePasswordInput {
+  currentPassword: String!
+  newPassword: String!
+}
+
+input ResetPasswordInput {
+  token: String!
+  newPassword: String!
+}
+
+type AuthPayload {
+  accessToken: String!
+  user: User!
+  emailDeliveryStatus: EmailDeliveryStatus!
+}
+
+enum EmailDeliveryStatus {
+  ACCEPTED
+  FAILED
+  NOT_SENT
+}
+
+type AuthSession {
+  id: ID!
+  ipAddress: String
+  userAgent: String
+  createdAt: String!
+  expiresAt: String!
+}
+
+type AuthIdentity {
+  id: ID!
+  provider: String!
+  createdAt: String!
+}
+
+enum FilePurpose {
+  SOURCE_PDF
+}
+
+enum FileStatus {
+  PENDING
+  UPLOADED
+  READY
+  FAILED
+  DELETED
+}
+
+type FileAsset {
+  id: ID!
+  ownerId: ID!
+  originalFilename: String!
+  mimeType: String!
+  sizeBytes: String!
+  checksum: String
+  pageCount: Int
+  purpose: FilePurpose!
+  status: FileStatus!
+  verifiedAt: String
+  uploadExpiresAt: String
+  createdAt: String!
+}
+
+input RequestFileUploadInput {
+  filename: String!
+  mimeType: String!
+  sizeBytes: Int!
+  purpose: FilePurpose!
+}
+
+type FileRequestHeader {
+  name: String!
+  value: String!
+}
+
+type FileUploadRequest {
+  asset: FileAsset!
+  uploadUrl: String!
+  method: String!
+  requiredHeaders: [FileRequestHeader!]!
+  expiresAt: String!
+}
+
+type FileDownloadRequest {
+  downloadUrl: String!
+  expiresAt: String!
+}
+
+enum EnvelopeStatus {
+  DRAFT
+  SENT
+  IN_PROGRESS
+  FINALIZING
+  COMPLETED
+  DECLINED
+  VOIDED
+  EXPIRED
+}
+
+enum EnvelopeSigningMode {
+  SEQUENTIAL
+  PARALLEL
+}
+
+enum EnvelopeSort {
+  NEWEST
+  OLDEST
+}
+
+type Envelope {
+  id: ID!
+  creatorId: ID!
+  title: String!
+  subject: String!
+  message: String
+  status: EnvelopeStatus!
+  signingMode: EnvelopeSigningMode!
+  configurationVersion: Int!
+  structuralVersion: Int!
+  issuedConfigurationVersion: Int
+  currentRevisionId: ID
+  workingConfigurationDiffersFromIssuedRevision: Boolean!
+  expiresAt: String
+  sentAt: String
+  completedAt: String
+  voidedAt: String
+  createdAt: String!
+  updatedAt: String!
+  document: EnvelopeDocument
+  recipients: [EnvelopeRecipient!]!
+}
+
+type EnvelopePageInfo {
+  hasNextPage: Boolean!
+  endCursor: String
+}
+
+type EnvelopePage {
+  items: [Envelope!]!
+  pageInfo: EnvelopePageInfo!
+  totalCount: Int
+}
+
+input CreateEnvelopeInput {
+  title: String!
+  subject: String!
+  message: String
+  signingMode: EnvelopeSigningMode
+}
+
+input UpdateEnvelopeInput {
+  title: String
+  subject: String
+  message: String
+  signingMode: EnvelopeSigningMode
+  expiresAt: String
+  expectedConfigurationVersion: Int
+}
+
+type DocumentSourceAsset {
+  id: ID!
+  originalFilename: String!
+  mimeType: String!
+  sizeBytes: String!
+  checksum: String!
+  verifiedAt: String!
+}
+
+type EnvelopeDocument {
+  id: ID!
+  envelopeId: ID!
+  sourceAssetId: ID!
+  name: String!
+  pageCount: Int!
+  sourceAsset: DocumentSourceAsset!
+  fields: [DocumentField!]!
+  createdAt: String!
+  updatedAt: String!
+}
+
+type DocumentMutationResult {
+  document: EnvelopeDocument
+  configurationVersion: Int!
+}
+
+input AddDocumentInput {
+  assetId: ID!
+  name: String!
+}
+
+input UpdateDocumentInput {
+  name: String!
+}
+
+input ReplaceDocumentInput {
+  assetId: ID!
+  expectedConfigurationVersion: Int!
+  clearExistingFields: Boolean = false
+}
+
+input RemoveDocumentInput {
+  clearExistingFields: Boolean = false
+}
+
+enum RecipientRole {
+  SIGNER
+  APPROVER
+  CC
+}
+
+enum RecipientStatus {
+  PENDING
+  SENT
+  VIEWED
+  SIGNED
+  APPROVED
+  DECLINED
+}
+
+type EnvelopeRecipient {
+  id: ID!
+  envelopeId: ID!
+  name: String!
+  email: String!
+  phone: String
+  company: String
+  jobTitle: String
+  role: RecipientRole!
+  signingOrder: Int!
+  status: RecipientStatus!
+  viewedAt: String
+  signedAt: String
+  declinedAt: String
+  createdAt: String!
+  updatedAt: String!
+}
+
+type RecipientMutationResult {
+  recipient: EnvelopeRecipient
+  configurationVersion: Int!
+}
+
+type SigningOrderResult {
+  signingMode: EnvelopeSigningMode!
+  configurationVersion: Int!
+  recipients: [EnvelopeRecipient!]!
+}
+
+input AddRecipientInput {
+  name: String!
+  email: String!
+  role: RecipientRole!
+  phone: String
+  company: String
+  jobTitle: String
+}
+
+input UpdateRecipientInput {
+  name: String
+  email: String
+  phone: String
+  company: String
+  jobTitle: String
+  role: RecipientRole
+  expectedConfigurationVersion: Int
+  clearAssignedFields: Boolean = false
+}
+
+input RemoveRecipientInput {
+  clearAssignedFields: Boolean = false
+}
+
+input UpdateSigningOrderInput {
+  signingMode: EnvelopeSigningMode!
+  recipientIds: [ID!]
+  expectedConfigurationVersion: Int!
+}
+
+enum DocumentFieldType {
+  SIGNATURE
+  INITIALS
+  TEXT
+  FULL_NAME
+  EMAIL
+  DATE_SIGNED
+  TEXTAREA
+  NUMBER
+  DATE
+  CHECKBOX
+  RADIO
+  DROPDOWN
+  ATTACHMENT
+}
+
+enum DocumentFieldValueSource {
+  MANUAL
+  PREFILLED
+  SYSTEM
+}
+
+scalar JSON
+
+type DocumentField {
+  id: ID!
+  envelopeId: ID!
+  documentId: ID!
+  recipientId: ID!
+  type: DocumentFieldType!
+  label: String
+  placeholder: String
+  pageNumber: Int!
+  x: Float!
+  y: Float!
+  width: Float!
+  height: Float!
+  required: Boolean!
+  readOnly: Boolean!
+  valueSource: DocumentFieldValueSource!
+  configuration: JSON
+  radioGroupId: String
+  createdAt: String!
+  updatedAt: String!
+}
+
+type FieldMutationResult {
+  fields: [DocumentField!]!
+  structuralVersion: Int!
+}
+
+input DocumentFieldInput {
+  recipientId: ID!
+  type: DocumentFieldType!
+  label: String
+  placeholder: String
+  pageNumber: Int!
+  x: Float!
+  y: Float!
+  width: Float!
+  height: Float!
+  required: Boolean = true
+  readOnly: Boolean = false
+  valueSource: DocumentFieldValueSource = MANUAL
+  configuration: JSON
+  radioGroupId: String
+}
+
+input UpdateDocumentFieldInput {
+  recipientId: ID
+  type: DocumentFieldType
+  label: String
+  placeholder: String
+  pageNumber: Int
+  x: Float
+  y: Float
+  width: Float
+  height: Float
+  required: Boolean
+  readOnly: Boolean
+  valueSource: DocumentFieldValueSource
+  configuration: JSON
+  radioGroupId: String
+}
+
+input SaveDocumentFieldsInput {
+  expectedStructuralVersion: Int!
+  operations: [JSON!]!
+}
+
+enum RevisionWorkflowStatus {
+  PENDING
+  ACCEPTED
+  IN_PROGRESS
+  COMPLETED
+  DECLINED
+  VOIDED
+  EXPIRED
+  SUPERSEDED
+}
+
+enum RevisionRecipientStatus {
+  WAITING
+  ELIGIBLE
+  INVITED
+  VIEWED
+  COMPLETED
+  DECLINED
+  VOIDED
+  EXPIRED
+  SUPERSEDED
+}
+
+enum InvitationEmailStatus {
+  NOT_SENT
+  QUEUED
+  SENDING
+  SENT
+  ACCEPTED
+  WAITING
+  RETRY_SCHEDULED
+  REVOKED
+  FAILED
+  SUPPRESSED
+}
+
+type EnvelopeValidationIssue {
+  code: String!
+  message: String!
+  recipientId: ID
+  fieldId: ID
+}
+
+type EnvelopeValidationResult {
+  valid: Boolean!
+  configurationVersion: Int!
+  structuralVersion: Int!
+  errors: [EnvelopeValidationIssue!]!
+  warnings: [EnvelopeValidationIssue!]!
+}
+
+type EnvelopeIssuanceResult {
+  success: Boolean!
+  envelopeId: ID!
+  revisionId: ID!
+  revisionNumber: Int!
+  status: EnvelopeStatus!
+  configurationVersion: Int!
+  invitationStatus: String!
+  eligibleRecipientCount: Int!
+  issuedAt: String!
+}
+
+type RevisionRecipientSummary {
+  id: ID!
+  recipientId: ID!
+  name: String!
+  email: String!
+  role: RecipientRole!
+  signingOrder: Int!
+  status: RevisionRecipientStatus!
+  invitationEmailStatus: InvitationEmailStatus!
+  invitationEmailAcceptedAt: String
+  invitationEmailRetryAt: String
+  invitedAt: String
+  viewedAt: String
+  completedAt: String
+  declinedAt: String
+}
+
+type EnvelopeRevisionSummary {
+  id: ID!
+  revisionNumber: Int!
+  configurationVersion: Int!
+  issuedAt: String!
+  contentHash: String!
+  snapshotHash: String!
+  createdById: ID!
+  workflowStatus: RevisionWorkflowStatus!
+  isCurrent: Boolean!
+}
+
+type EnvelopeRevisionPageInfo {
+  hasNextPage: Boolean!
+  endCursor: String
+}
+
+type EnvelopeRevisionPage {
+  items: [EnvelopeRevisionSummary!]!
+  pageInfo: EnvelopeRevisionPageInfo!
+}
+
+type EnvelopeRevisionDetail {
+  id: ID!
+  envelopeId: ID!
+  revisionNumber: Int!
+  configurationVersion: Int!
+  issuedAt: String!
+  reason: String
+  contentHash: String!
+  snapshotHash: String!
+  snapshot: JSON
+  workflowStatus: RevisionWorkflowStatus!
+  recipients: [RevisionRecipientSummary!]!
+}
+
+type CreatorSigningPreviewRecipient {
+  recipientId: ID!
+  name: String!
+  role: RecipientRole!
+  status: RevisionRecipientStatus!
+  completedAt: String
+}
+
+type CreatorSigningPreviewField {
+  fieldId: ID!
+  recipientId: ID!
+  type: DocumentFieldType!
+  label: String
+  pageNumber: Int!
+  x: Float!
+  y: Float!
+  width: Float!
+  height: Float!
+  required: Boolean!
+  configuration: JSON
+  radioGroupId: String
+  value: JSON
+  submittedAt: String
+  signatureMethod: SignatureArtifactMethod
+  signatureText: String
+  signatureStyleId: String
+  signaturePreviewUrl: String
+}
+
+type CreatorSigningPreview {
+  revisionId: ID!
+  revisionNumber: Int!
+  sourceAssetId: ID
+  envelopeStatus: EnvelopeStatus!
+  recipients: [CreatorSigningPreviewRecipient!]!
+  fields: [CreatorSigningPreviewField!]!
+}
+
+input SendEnvelopeInput {
+  expectedConfigurationVersion: Int!
+}
+
+input ReissueEnvelopeInput {
+  expectedConfigurationVersion: Int!
+  expectedCurrentRevisionId: ID!
+  reason: String!
+  confirmReissue: Boolean!
+}
+
+input VoidEnvelopeInput {
+  expectedCurrentRevisionId: ID!
+  reason: String!
+}
+
+enum TemplateStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+
+type Template {
+  id: ID!
+  name: String!
+  description: String
+  subject: String!
+  message: String
+  signingMode: EnvelopeSigningMode!
+  status: TemplateStatus!
+  configurationVersion: Int!
+  structuralVersion: Int!
+  createdAt: String!
+  updatedAt: String!
+}
+
+type TemplatePageInfo {
+  hasNextPage: Boolean!
+  endCursor: String
+}
+
+type TemplatePage {
+  items: [Template!]!
+  pageInfo: TemplatePageInfo!
+}
+
+type TemplateValidationIssue {
+  code: String!
+  message: String!
+  recipientId: ID
+  fieldId: ID
+}
+
+type TemplateValidationResult {
+  valid: Boolean!
+  configurationVersion: Int!
+  structuralVersion: Int!
+  errors: [TemplateValidationIssue!]!
+  warnings: [TemplateValidationIssue!]!
+}
+
+type EnvelopeFromTemplateResult {
+  envelopeId: ID!
+  configurationVersion: Int!
+}
+
+input CreateTemplateInput {
+  name: String!
+  description: String
+  subject: String!
+  message: String
+  signingMode: EnvelopeSigningMode = SEQUENTIAL
+}
+
+input UpdateTemplateInput {
+  name: String
+  description: String
+  subject: String
+  message: String
+  signingMode: EnvelopeSigningMode
+  status: TemplateStatus
+  expectedConfigurationVersion: Int
+}
+
+input DuplicateTemplateInput {
+  name: String
+}
+
+input TemplateRecipientAssignmentInput {
+  templateRecipientId: ID!
+  name: String!
+  email: String!
+}
+
+input CreateEnvelopeFromTemplateInput {
+  expectedConfigurationVersion: Int!
+  title: String!
+  subject: String
+  message: String
+  recipientAssignments: [TemplateRecipientAssignmentInput!] = []
+}
+
+input SaveEnvelopeAsTemplateInput {
+  envelopeId: ID!
+  name: String!
+  description: String
+}
+
+enum SignatureArtifactMethod {
+  TYPED
+  DRAWN
+  UPLOADED
+}
+
+type SigningExchangeResult {
+  signingCredential: String!
+  credentialExpiresAt: String
+  revisionId: ID!
+  revisionRecipientId: ID!
+}
+
+type SigningRecipientView {
+  name: String!
+  email: String!
+  role: RecipientRole!
+  status: String!
+}
+
+type SigningDocumentView {
+  name: String!
+  pageCount: Int!
+}
+
+type SigningDocumentDownloadView {
+  downloadUrl: String!
+  expiresAt: String!
+}
+
+type SigningAssetUploadResult {
+  assetId: ID!
+  uploadUrl: String!
+  method: String!
+  requiredHeaders: [FileRequestHeader!]!
+  expiresAt: String!
+  maxSizeBytes: Int!
+}
+
+type VerifiedSigningAssetView {
+  assetId: ID!
+  checksum: String!
+  mimeType: String!
+  sizeBytes: Int!
+}
+
+type SigningPermissions {
+  canView: Boolean!
+  canEditDraftFields: Boolean!
+  canSubmit: Boolean!
+  canDecline: Boolean!
+  canApprove: Boolean!
+}
+
+type SigningProgressView {
+  requiredFields: Int!
+  completedRequiredFields: Int!
+}
+
+type SigningContextView {
+  revisionId: ID!
+  revisionNumber: Int!
+  title: String!
+  senderName: String
+  recipient: SigningRecipientView!
+  document: SigningDocumentView!
+  consentRequired: Boolean!
+  consentAccepted: Boolean!
+  consentPolicyVersion: String!
+  consentText: String!
+  permissions: SigningPermissions!
+  progress: SigningProgressView!
+}
+
+type SigningFieldView {
+  fieldId: ID!
+  recipientId: ID!
+  assignedToViewer: Boolean!
+  type: DocumentFieldType!
+  label: String
+  placeholder: String
+  pageNumber: Int!
+  x: Float!
+  y: Float!
+  width: Float!
+  height: Float!
+  required: Boolean!
+  readOnly: Boolean!
+  valueSource: DocumentFieldValueSource!
+  configuration: JSON
+  radioGroupId: String
+  value: JSON
+  status: String!
+  signatureArtifactId: ID
+  signatureMethod: SignatureArtifactMethod
+  signatureText: String
+  signatureStyleId: String
+  signaturePreviewUrl: String
+}
+
+type ConsentAcceptanceView {
+  accepted: Boolean!
+  policyVersion: String!
+  acceptedAt: String!
+  idempotentReplay: Boolean!
+}
+
+type SignatureArtifactView {
+  artifactId: ID!
+  checksum: String!
+  method: SignatureArtifactMethod!
+}
+
+type SigningFieldSaveView {
+  fieldId: ID!
+  value: JSON
+  status: String!
+}
+
+type SigningValidationIssue {
+  code: String!
+  fieldId: ID
+  pageNumber: Int
+  message: String!
+}
+
+type SigningValidationView {
+  valid: Boolean!
+  requiredFieldCount: Int!
+  completedRequiredFieldCount: Int!
+  errors: [SigningValidationIssue!]!
+}
+
+type SigningSubmissionView {
+  envelopeId: ID!
+  revisionId: ID!
+  status: String!
+  completedAt: String!
+  completionAccessToken: String
+}
+
+type ApprovalView {
+  envelopeId: ID!
+  revisionId: ID!
+  approvedAt: String!
+  status: String
+  completionAccessToken: String
+}
+
+input ExchangeSigningInvitationInput {
+  invitationToken: String!
+}
+
+input AcceptElectronicConsentInput {
+  signingCredential: String!
+  confirmElectronicConsent: Boolean!
+}
+
+input CreateSignatureArtifactInput {
+  signingCredential: String!
+  method: SignatureArtifactMethod!
+  fieldId: ID
+  adoptedText: String
+  styleId: String
+  assetId: ID
+}
+
+input RequestSigningAssetUploadInput {
+  signingCredential: String!
+  fieldId: ID!
+  sizeBytes: Int!
+}
+
+input ConfirmSigningAssetUploadInput {
+  signingCredential: String!
+  fieldId: ID!
+  assetId: ID!
+}
+
+input SigningFieldUpdateInput {
+  fieldId: ID!
+  value: JSON
+  signatureArtifactId: ID
+}
+
+input SaveSigningFieldsInput {
+  signingCredential: String!
+  updates: [SigningFieldUpdateInput!]!
+}
+
+input SubmitSignatureInput {
+  signingCredential: String!
+  revisionId: ID!
+  confirmSigningIntent: Boolean!
+}
+
+input ApproveEnvelopeInput {
+  signingCredential: String!
+  revisionId: ID!
+  confirmApproval: Boolean!
+}
+
+input DeclineEnvelopeInput {
+  signingCredential: String!
+  revisionId: ID!
+  confirmDecline: Boolean!
+  reason: String
+}
+
+enum FinalizationStatus {
+  NOT_REQUIRED
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum FinalizationArtifactType {
+  SIGNED_PDF
+  AUDIT_CERTIFICATE
+  COMBINED_PACKAGE
+}
+
+type FinalizationStatusView {
+  revisionId: ID!
+  signingStatus: String!
+  finalizationStatus: FinalizationStatus!
+  requiredRecipientCount: Int!
+  completedRecipientCount: Int!
+  signedDocumentAvailable: Boolean!
+  auditCertificateAvailable: Boolean!
+  progressPercent: Int!
+  processingStage: String!
+  processingMessage: String!
+  attemptCount: Int!
+  startedAt: String
+  updatedAt: String
+  canRetry: Boolean!
+  errorCode: String
+}
+
+type FinalizationArtifactView {
+  artifactType: FinalizationArtifactType!
+  filename: String!
+  mimeType: String!
+  sizeBytes: String!
+  pageCount: Int
+  checksumSha256: String!
+  renderingVersion: Int!
+  publishedAt: String!
+}
+
+type ArtifactDownloadView {
+  url: String!
+  filename: String!
+  mimeType: String!
+  expiresAt: String!
+}
+
+type CompletionLinkInfoView {
+  title: String!
+  revisionNumber: Int!
+  canDownloadAuditCertificate: Boolean!
+  signedDocumentAvailable: Boolean!
+  auditCertificateAvailable: Boolean!
+  finalizationStatus: FinalizationStatus!
+  requiredRecipientCount: Int!
+  completedRecipientCount: Int!
+  progressPercent: Int!
+  processingStage: String!
+  processingMessage: String!
+  attemptCount: Int!
+  startedAt: String
+  updatedAt: String
+}
+
+type IntegrityView {
+  matches: Boolean!
+  algorithm: String!
+  artifactType: FinalizationArtifactType!
+  revisionNumber: Int!
+}
+
+type RetryFinalizationView {
+  revisionId: ID!
+  status: JobStatus!
+}
+
+enum JobStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum ActivityOrder {
+  NEWEST_FIRST
+  OLDEST_FIRST
+}
+
+input EnvelopeActivityFilter {
+  eventTypes: [String!]
+  recipientId: ID
+  revisionId: ID
+  from: String
+  to: String
+  order: ActivityOrder = NEWEST_FIRST
+}
+
+type EnvelopeActivityItem {
+  id: ID!
+  envelopeId: ID!
+  eventType: String!
+  actorType: String!
+  actorName: String!
+  createdAt: String!
+  revisionId: ID
+  revisionNumber: Int
+  recipientId: ID
+  recipientName: String
+  entityType: String
+  entityId: ID
+  metadata: JSON!
+  ipAddress: String
+  userAgent: String
+}
+
+type EnvelopeActivityPageInfo {
+  hasNextPage: Boolean!
+  endCursor: String
+}
+
+type EnvelopeActivityPage {
+  items: [EnvelopeActivityItem!]!
+  pageInfo: EnvelopeActivityPageInfo!
+}

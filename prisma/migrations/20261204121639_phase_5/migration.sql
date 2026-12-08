@@ -1,0 +1,3 @@
+-- The original statements depended on objects created by later migrations.
+-- Their guarded, correctly ordered equivalent is in
+-- 20261204193300_phase_five_migration_order_repair.

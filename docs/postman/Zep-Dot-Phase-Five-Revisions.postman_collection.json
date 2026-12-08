@@ -1,0 +1,101 @@
+{
+  "info": {
+    "_postman_id": "f53dbd7e-3eb7-49cb-a91d-e4fc8822a416",
+    "name": "Zep Dot - Phase Five Revisions",
+    "description": "Validation, send, reissue, void, resend and revision history APIs.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:5000/api/v1" },
+    { "key": "accessToken", "value": "" },
+    { "key": "envelopeId", "value": "" },
+    { "key": "revisionId", "value": "" },
+    { "key": "recipientId", "value": "" },
+    { "key": "configurationVersion", "value": "1" }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [{ "key": "token", "value": "{{accessToken}}", "type": "string" }]
+  },
+  "item": [
+    {
+      "name": "Validate envelope",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": "{{baseUrl}}/envelopes/{{envelopeId}}/validate"
+      }
+    },
+    {
+      "name": "Send envelope",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Idempotency-Key", "value": "send-envelope-001" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"expectedConfigurationVersion\": {{configurationVersion}}\n}"
+        },
+        "url": "{{baseUrl}}/envelopes/{{envelopeId}}/send"
+      }
+    },
+    {
+      "name": "Reissue envelope",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Idempotency-Key", "value": "reissue-envelope-001" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"expectedConfigurationVersion\": {{configurationVersion}},\n  \"expectedCurrentRevisionId\": \"{{revisionId}}\",\n  \"reason\": \"Updated agreement terms\",\n  \"confirmReissue\": true\n}"
+        },
+        "url": "{{baseUrl}}/envelopes/{{envelopeId}}/reissue"
+      }
+    },
+    {
+      "name": "List revisions",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/envelopes/{{envelopeId}}/revisions?first=20"
+      }
+    },
+    {
+      "name": "Get revision",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/envelopes/{{envelopeId}}/revisions/{{revisionId}}"
+      }
+    },
+    {
+      "name": "Resend invitation",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Idempotency-Key", "value": "resend-invitation-001" }
+        ],
+        "url": "{{baseUrl}}/envelopes/{{envelopeId}}/recipients/{{recipientId}}/resend"
+      }
+    },
+    {
+      "name": "Void envelope",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Idempotency-Key", "value": "void-envelope-001" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"expectedCurrentRevisionId\": \"{{revisionId}}\",\n  \"reason\": \"Agreement no longer required\"\n}"
+        },
+        "url": "{{baseUrl}}/envelopes/{{envelopeId}}/void"
+      }
+    }
+  ]
+}

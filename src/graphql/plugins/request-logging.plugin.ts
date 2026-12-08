@@ -64,6 +64,14 @@ export const requestLoggingPlugin:
                             {
                                 requestId: contextValue.req.id,
 
+                                operationName: requestContext.operationName,
+                                path: error.path,
+                                databaseErrorCode:
+                                    typeof originalError === "object" && originalError !== null &&
+                                    "code" in originalError && typeof originalError.code === "string" &&
+                                    /^P\d{4}$/.test(originalError.code)
+                                        ? originalError.code
+                                        : undefined,
                                 code: normalizedError.code,
 
                                 statusCode:

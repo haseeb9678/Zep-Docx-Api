@@ -37,6 +37,148 @@ enum AuthTokenKind {
   PASSWORD_RESET
 }
 
+enum EnvelopeStatus {
+  DRAFT
+  SENT
+  IN_PROGRESS
+  FINALIZING
+  COMPLETED
+  DECLINED
+  VOIDED
+  EXPIRED
+}
+
+enum SigningMode {
+  SEQUENTIAL
+  PARALLEL
+}
+
+enum RecipientRole {
+  SIGNER
+  APPROVER
+  CC
+}
+
+enum RecipientStatus {
+  PENDING
+  SENT
+  VIEWED
+  SIGNED
+  APPROVED
+  DECLINED
+}
+
+enum FieldType {
+  SIGNATURE
+  INITIALS
+  TEXT
+  FULL_NAME
+  EMAIL
+  DATE_SIGNED
+  TEXTAREA
+  NUMBER
+  DATE
+  CHECKBOX
+  RADIO
+  DROPDOWN
+  ATTACHMENT
+}
+
+enum FieldValueSource {
+  MANUAL
+  PREFILLED
+  SYSTEM
+}
+
+enum FieldValueStatus {
+  DRAFT
+  SUBMITTED
+}
+
+enum TemplateStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+
+enum StorageProvider {
+  NEON
+  AWS_S3
+}
+
+enum FilePurpose {
+  ORIGINAL_DOCUMENT
+  SOURCE_PDF
+  SIGNATURE
+  INITIALS
+  ATTACHMENT
+  SIGNED_PDF
+  AUDIT_CERTIFICATE
+}
+
+enum FileStatus {
+  PENDING
+  UPLOADED
+  READY
+  FAILED
+  DELETED
+}
+
+enum AuditActorType {
+  USER
+  RECIPIENT
+  SYSTEM
+}
+
+enum IdempotencyStatus {
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum JobStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum PdfProcessingStage {
+  QUEUED
+  REVISION_VALIDATED
+  ASSETS_LOADED
+  SIGNED_PDF_RENDERED
+  CERTIFICATE_RENDERED
+  ARTIFACTS_UPLOADED
+  ARTIFACTS_VERIFIED
+  PUBLISHED
+}
+
+enum FinalizationArtifactType {
+  SIGNED_PDF
+  AUDIT_CERTIFICATE
+  COMBINED_PACKAGE
+}
+
+enum OutboxStatus {
+  PENDING
+  PROCESSING
+  PROCESSED
+  FAILED
+}
+
+enum RevisionRecipientStatus {
+  WAITING
+  ELIGIBLE
+  INVITED
+  VIEWED
+  COMPLETED
+  DECLINED
+  VOIDED
+  EXPIRED
+  SUPERSEDED
+}
+
 model AuthSession {
   id                  String    @id @default(uuid()) @db.Uuid
   userId              String    @db.Uuid
@@ -110,9 +252,16 @@ model User {
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   // Relationships
-  authIdentities AuthIdentity[]
-  sessions       AuthSession[]
-  securityTokens AuthSecurityToken[]
+  authIdentities    AuthIdentity[]
+  sessions          AuthSession[]
+  securityTokens    AuthSecurityToken[]
+  envelopesCreated  Envelope[]          @relation("EnvelopeCreator")
+  templatesCreated  Template[]          @relation("TemplateCreator")
+  revisionsCreated  EnvelopeRevision[]  @relation("RevisionCreator")
+  ownedFileAssets   FileAsset[]         @relation("FileAssetOwner")
+  recipientProfiles Recipient[]         @relation("RecipientUser")
+  idempotencyKeys   IdempotencyKey[]
+  auditEvents       AuditEvent[]        @relation("AuditActorUser")
 
   @@map("users")
 }
@@ -133,4 +282,598 @@ model AuthIdentity {
   @@unique([provider, provider_subject])
   @@index([userId])
   @@map("auth_identities")
+}
+
+model Envelope {
+  id                         String         @id @default(uuid()) @db.Uuid
+  creatorId                  String         @map("creator_id") @db.Uuid
+  templateId                 String?        @map("template_id") @db.Uuid
+  title                      String         @db.VarChar(255)
+  subject                    String         @db.VarChar(255)
+  message                    String?        @db.Text
+  status                     EnvelopeStatus @default(DRAFT)
+  signingMode                SigningMode    @default(SEQUENTIAL) @map("signing_mode")
+  currentRevisionId          String?        @map("current_revision_id") @db.Uuid
+  configurationVersion       Int            @default(1) @map("configuration_version")
+  structuralVersion          Int            @default(1) @map("structural_version")
+  issuedConfigurationVersion Int?           @map("issued_configuration_version")
+  expiresAt                  DateTime?      @map("expires_at") @db.Timestamptz(3)
+  sentAt                     DateTime?      @map("sent_at") @db.Timestamptz(3)
+  completedAt                DateTime?      @map("completed_at") @db.Timestamptz(3)
+  voidedAt                   DateTime?      @map("voided_at") @db.Timestamptz(3)
+  createdAt                  DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                  DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt                  DateTime?      @map("deleted_at") @db.Timestamptz(3)
+
+  creator         User               @relation("EnvelopeCreator", fields: [creatorId], references: [id], onDelete: Restrict)
+  template        Template?          @relation(fields: [templateId], references: [id], onDelete: SetNull)
+  currentRevision EnvelopeRevision?  @relation("CurrentEnvelopeRevision", fields: [currentRevisionId, id], references: [id, envelopeId], onDelete: Restrict)
+  revisions       EnvelopeRevision[] @relation("EnvelopeRevisions")
+  document        Document?
+  recipients      Recipient[]
+  auditEvents     AuditEvent[]
+  outboxEvents    OutboxEvent[]
+
+  @@unique([currentRevisionId, id])
+  @@index([creatorId, status, createdAt, id])
+  @@index([creatorId, createdAt, id])
+  @@index([templateId])
+  @@map("envelopes")
+}
+
+model FileAsset {
+  id                 String          @id @default(uuid()) @db.Uuid
+  ownerId            String?         @map("owner_id") @db.Uuid
+  provider           StorageProvider
+  bucket             String          @db.VarChar(255)
+  objectKey          String          @map("object_key") @db.VarChar(1024)
+  temporaryObjectKey String?         @map("temporary_object_key") @db.VarChar(1024)
+  pdfPageCount       Int?            @map("pdf_page_count")
+  originalFilename   String          @map("original_filename") @db.VarChar(255)
+  mimeType           String          @map("mime_type") @db.VarChar(255)
+  sizeBytes          BigInt          @map("size_bytes")
+  checksum           String?         @db.Char(64)
+  purpose            FilePurpose
+  status             FileStatus      @default(PENDING)
+  verifiedAt         DateTime?       @map("verified_at") @db.Timestamptz(3)
+  uploadExpiresAt    DateTime?       @map("upload_expires_at") @db.Timestamptz(3)
+  createdAt          DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt          DateTime?       @map("deleted_at") @db.Timestamptz(3)
+  temporaryCleanedAt DateTime?       @map("temporary_cleaned_at") @db.Timestamptz(3)
+
+  owner                     User?                  @relation("FileAssetOwner", fields: [ownerId], references: [id], onDelete: SetNull)
+  sourceDocuments           Document[]             @relation("DocumentSourceAsset")
+  originalDocuments         Document[]             @relation("DocumentOriginalAsset")
+  sourceTemplateDocuments   TemplateDocument[]     @relation("TemplateDocumentSourceAsset")
+  originalTemplateDocuments TemplateDocument[]     @relation("TemplateDocumentOriginalAsset")
+  fieldValues               FieldValue[]
+  signedDocuments           SignedDocument[]
+  finalizationArtifacts     FinalizationArtifact[]
+  signatureArtifacts        SignatureArtifact[]
+
+  @@unique([provider, bucket, objectKey])
+  @@index([ownerId, createdAt, id])
+  @@index([status, uploadExpiresAt])
+  @@map("file_assets")
+}
+
+model Document {
+  id              String    @id @default(uuid()) @db.Uuid
+  envelopeId      String    @map("envelope_id") @db.Uuid
+  sourceAssetId   String    @map("source_asset_id") @db.Uuid
+  originalAssetId String?   @map("original_asset_id") @db.Uuid
+  name            String    @db.VarChar(255)
+  pageCount       Int       @map("page_count")
+  sortOrder       Int       @map("sort_order")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt       DateTime? @map("deleted_at") @db.Timestamptz(3)
+
+  envelope        Envelope         @relation(fields: [envelopeId], references: [id], onDelete: Restrict)
+  sourceAsset     FileAsset        @relation("DocumentSourceAsset", fields: [sourceAssetId], references: [id], onDelete: Restrict)
+  originalAsset   FileAsset?       @relation("DocumentOriginalAsset", fields: [originalAssetId], references: [id], onDelete: Restrict)
+  fields          DocumentField[]
+  signedDocuments SignedDocument[]
+
+  @@unique([id, envelopeId])
+  @@unique([envelopeId])
+  @@index([sourceAssetId])
+  @@index([originalAssetId])
+  @@map("documents")
+}
+
+model Recipient {
+  id            String          @id @default(uuid()) @db.Uuid
+  envelopeId    String          @map("envelope_id") @db.Uuid
+  userId        String?         @map("user_id") @db.Uuid
+  name          String          @db.VarChar(200)
+  email         String          @db.VarChar(254)
+  phone         String?         @db.VarChar(32)
+  company       String?         @db.VarChar(255)
+  jobTitle      String?         @map("job_title") @db.VarChar(255)
+  role          RecipientRole
+  signingOrder  Int             @map("signing_order")
+  status        RecipientStatus @default(PENDING)
+  viewedAt      DateTime?       @map("viewed_at") @db.Timestamptz(3)
+  signedAt      DateTime?       @map("signed_at") @db.Timestamptz(3)
+  declinedAt    DateTime?       @map("declined_at") @db.Timestamptz(3)
+  declineReason String?         @map("decline_reason") @db.Text
+  createdAt     DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt     DateTime?       @map("deleted_at") @db.Timestamptz(3)
+
+  envelope           Envelope            @relation(fields: [envelopeId], references: [id], onDelete: Restrict)
+  user               User?               @relation("RecipientUser", fields: [userId], references: [id], onDelete: SetNull)
+  fields             DocumentField[]
+  fieldValues        FieldValue[]
+  signingSessions    SigningSession[]
+  revisionRecipients RevisionRecipient[]
+  auditEvents        AuditEvent[]        @relation("AuditActorRecipient")
+
+  @@unique([id, envelopeId])
+  @@index([envelopeId, signingOrder, id])
+  @@index([envelopeId, status, signingOrder])
+  @@index([userId])
+  @@map("recipients")
+}
+
+model DocumentField {
+  id            String           @id @default(uuid()) @db.Uuid
+  envelopeId    String           @map("envelope_id") @db.Uuid
+  documentId    String           @map("document_id") @db.Uuid
+  recipientId   String           @map("recipient_id") @db.Uuid
+  type          FieldType
+  label         String?          @db.VarChar(255)
+  placeholder   String?          @db.VarChar(255)
+  pageNumber    Int              @map("page_number")
+  x             Float
+  y             Float
+  width         Float
+  height        Float
+  required      Boolean          @default(true)
+  readOnly      Boolean          @default(false) @map("read_only")
+  valueSource   FieldValueSource @default(MANUAL) @map("value_source")
+  configuration Json?            @db.JsonB
+  radioGroupId  String?          @map("radio_group_id") @db.VarChar(100)
+  createdAt     DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt     DateTime?        @map("deleted_at") @db.Timestamptz(3)
+
+  document  Document     @relation(fields: [documentId, envelopeId], references: [id, envelopeId], onDelete: Restrict)
+  recipient Recipient    @relation(fields: [recipientId, envelopeId], references: [id, envelopeId], onDelete: Restrict)
+  values    FieldValue[]
+
+  @@unique([id, recipientId, envelopeId])
+  @@index([documentId, pageNumber, id])
+  @@index([documentId, radioGroupId])
+  @@index([recipientId, envelopeId, id])
+  @@map("document_fields")
+}
+
+model FieldValue {
+  id                  String           @id @default(uuid()) @db.Uuid
+  envelopeId          String           @map("envelope_id") @db.Uuid
+  fieldId             String           @map("field_id") @db.Uuid
+  recipientId         String           @map("recipient_id") @db.Uuid
+  envelopeRevisionId  String           @map("envelope_revision_id") @db.Uuid
+  revisionRecipientId String?          @map("revision_recipient_id") @db.Uuid
+  value               Json?            @db.JsonB
+  assetId             String?          @map("asset_id") @db.Uuid
+  signatureArtifactId String?          @map("signature_artifact_id") @db.Uuid
+  status              FieldValueStatus @default(DRAFT)
+  submittedAt         DateTime?        @map("submitted_at") @db.Timestamptz(3)
+  createdAt           DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  field             DocumentField      @relation(fields: [fieldId, recipientId, envelopeId], references: [id, recipientId, envelopeId], onDelete: Restrict)
+  recipient         Recipient          @relation(fields: [recipientId, envelopeId], references: [id, envelopeId], onDelete: Restrict)
+  revision          EnvelopeRevision   @relation(fields: [envelopeRevisionId, envelopeId], references: [id, envelopeId], onDelete: Restrict)
+  revisionRecipient RevisionRecipient? @relation(fields: [revisionRecipientId], references: [id], onDelete: Restrict)
+  signatureArtifact SignatureArtifact? @relation(fields: [signatureArtifactId], references: [id], onDelete: Restrict)
+  asset             FileAsset?         @relation(fields: [assetId], references: [id], onDelete: Restrict)
+
+  @@unique([fieldId, recipientId, envelopeRevisionId])
+  @@index([recipientId, envelopeRevisionId])
+  @@index([envelopeRevisionId, fieldId])
+  @@index([assetId])
+  @@index([revisionRecipientId, envelopeRevisionId])
+  @@index([fieldId, envelopeRevisionId])
+  @@map("field_values")
+}
+
+model EnvelopeRevision {
+  id                    String   @id @default(uuid()) @db.Uuid
+  envelopeId            String   @map("envelope_id") @db.Uuid
+  revisionNumber        Int      @map("revision_number")
+  createdById           String   @map("created_by_id") @db.Uuid
+  configurationVersion  Int      @default(1) @map("configuration_version")
+  contentHash           String   @default("0000000000000000000000000000000000000000000000000000000000000000") @map("content_hash") @db.Char(64)
+  issuedAt              DateTime @default(now()) @map("issued_at") @db.Timestamptz(3)
+  reason                String?  @db.Text
+  snapshot              Json     @db.JsonB
+  snapshotChecksum      String   @map("snapshot_checksum") @db.Char(64)
+  snapshotSchemaVersion Int      @default(1) @map("snapshot_schema_version")
+  createdAt             DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  envelope              Envelope               @relation("EnvelopeRevisions", fields: [envelopeId], references: [id], onDelete: Restrict)
+  createdBy             User                   @relation("RevisionCreator", fields: [createdById], references: [id], onDelete: Restrict)
+  currentFor            Envelope?              @relation("CurrentEnvelopeRevision")
+  fieldValues           FieldValue[]
+  signingSessions       SigningSession[]
+  recipients            RevisionRecipient[]
+  pdfGenerationJob      PdfGenerationJob?
+  finalizationArtifacts FinalizationArtifact[]
+  auditEvents           AuditEvent[]
+
+  @@unique([envelopeId, revisionNumber])
+  @@unique([id, envelopeId])
+  @@index([envelopeId, createdAt, id])
+  @@index([createdById])
+  @@map("envelope_revisions")
+}
+
+model Template {
+  id                   String         @id @default(uuid()) @db.Uuid
+  creatorId            String         @map("creator_id") @db.Uuid
+  name                 String         @db.VarChar(255)
+  description          String?        @db.Text
+  subject              String         @db.VarChar(255)
+  message              String?        @db.Text
+  signingMode          SigningMode    @default(SEQUENTIAL) @map("signing_mode")
+  status               TemplateStatus @default(DRAFT)
+  configurationVersion Int            @default(1) @map("configuration_version")
+  structuralVersion    Int            @default(1) @map("structural_version")
+  createdAt            DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt            DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt            DateTime?      @map("deleted_at") @db.Timestamptz(3)
+
+  creator     User                @relation("TemplateCreator", fields: [creatorId], references: [id], onDelete: Restrict)
+  envelopes   Envelope[]
+  document    TemplateDocument?
+  recipients  TemplateRecipient[]
+  auditEvents AuditEvent[]
+
+  @@index([creatorId, status, createdAt, id])
+  @@index([creatorId, createdAt, id])
+  @@map("templates")
+}
+
+model TemplateDocument {
+  id              String    @id @default(uuid()) @db.Uuid
+  templateId      String    @map("template_id") @db.Uuid
+  sourceAssetId   String    @map("source_asset_id") @db.Uuid
+  originalAssetId String?   @map("original_asset_id") @db.Uuid
+  name            String    @db.VarChar(255)
+  pageCount       Int       @map("page_count")
+  sortOrder       Int       @map("sort_order")
+  createdAt       DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt       DateTime? @map("deleted_at") @db.Timestamptz(3)
+
+  template      Template        @relation(fields: [templateId], references: [id], onDelete: Restrict)
+  sourceAsset   FileAsset       @relation("TemplateDocumentSourceAsset", fields: [sourceAssetId], references: [id], onDelete: Restrict)
+  originalAsset FileAsset?      @relation("TemplateDocumentOriginalAsset", fields: [originalAssetId], references: [id], onDelete: Restrict)
+  fields        TemplateField[]
+
+  @@unique([id, templateId])
+  @@unique([templateId])
+  @@index([sourceAssetId])
+  @@index([originalAssetId])
+  @@map("template_documents")
+}
+
+model TemplateRecipient {
+  id           String        @id @default(uuid()) @db.Uuid
+  templateId   String        @map("template_id") @db.Uuid
+  roleName     String        @map("role_name") @db.VarChar(100)
+  role         RecipientRole
+  defaultName  String?       @map("default_name") @db.VarChar(200)
+  defaultEmail String?       @map("default_email") @db.VarChar(254)
+  signingOrder Int           @map("signing_order")
+  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt    DateTime?     @map("deleted_at") @db.Timestamptz(3)
+
+  template Template        @relation(fields: [templateId], references: [id], onDelete: Restrict)
+  fields   TemplateField[]
+
+  @@unique([id, templateId])
+  @@index([templateId, signingOrder, id])
+  @@map("template_recipients")
+}
+
+model TemplateField {
+  id                  String           @id @default(uuid()) @db.Uuid
+  templateId          String           @map("template_id") @db.Uuid
+  templateDocumentId  String           @map("template_document_id") @db.Uuid
+  templateRecipientId String           @map("template_recipient_id") @db.Uuid
+  type                FieldType
+  label               String?          @db.VarChar(255)
+  placeholder         String?          @db.VarChar(255)
+  pageNumber          Int              @map("page_number")
+  x                   Float
+  y                   Float
+  width               Float
+  height              Float
+  required            Boolean          @default(true)
+  readOnly            Boolean          @default(false) @map("read_only")
+  valueSource         FieldValueSource @default(MANUAL) @map("value_source")
+  configuration       Json?            @db.JsonB
+  radioGroupId        String?          @map("radio_group_id") @db.VarChar(100)
+  createdAt           DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime         @updatedAt @map("updated_at") @db.Timestamptz(3)
+  deletedAt           DateTime?        @map("deleted_at") @db.Timestamptz(3)
+
+  document  TemplateDocument  @relation(fields: [templateDocumentId, templateId], references: [id, templateId], onDelete: Restrict)
+  recipient TemplateRecipient @relation(fields: [templateRecipientId, templateId], references: [id, templateId], onDelete: Restrict)
+
+  @@index([templateDocumentId, pageNumber, id])
+  @@index([templateRecipientId, templateId, id])
+  @@map("template_fields")
+}
+
+model RevisionRecipient {
+  id                 String                  @id @default(uuid()) @db.Uuid
+  envelopeId         String                  @map("envelope_id") @db.Uuid
+  envelopeRevisionId String                  @map("envelope_revision_id") @db.Uuid
+  recipientId        String                  @map("recipient_id") @db.Uuid
+  name               String                  @db.VarChar(200)
+  email              String                  @db.VarChar(254)
+  role               RecipientRole
+  signingOrder       Int                     @map("signing_order")
+  status             RevisionRecipientStatus @default(WAITING)
+  invitedAt          DateTime?               @map("invited_at") @db.Timestamptz(3)
+  viewedAt           DateTime?               @map("viewed_at") @db.Timestamptz(3)
+  completedAt        DateTime?               @map("completed_at") @db.Timestamptz(3)
+  declinedAt         DateTime?               @map("declined_at") @db.Timestamptz(3)
+  voidedAt           DateTime?               @map("voided_at") @db.Timestamptz(3)
+  expiredAt          DateTime?               @map("expired_at") @db.Timestamptz(3)
+  supersededAt       DateTime?               @map("superseded_at") @db.Timestamptz(3)
+  createdAt          DateTime                @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime                @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  revision           EnvelopeRevision    @relation(fields: [envelopeRevisionId, envelopeId], references: [id, envelopeId], onDelete: Restrict)
+  recipient          Recipient           @relation(fields: [recipientId, envelopeId], references: [id, envelopeId], onDelete: Restrict)
+  signingSessions    SigningSession[]
+  fieldValues        FieldValue[]
+  consents           ElectronicConsent[]
+  signatureArtifacts SignatureArtifact[]
+
+  @@unique([envelopeRevisionId, recipientId])
+  @@unique([id, envelopeRevisionId, envelopeId])
+  @@index([envelopeRevisionId, signingOrder, id])
+  @@index([recipientId, envelopeRevisionId])
+  @@index([status, signingOrder])
+  @@map("revision_recipients")
+}
+
+model ElectronicConsent {
+  id                  String   @id @default(uuid()) @db.Uuid
+  envelopeId          String   @map("envelope_id") @db.Uuid
+  envelopeRevisionId  String   @map("envelope_revision_id") @db.Uuid
+  revisionRecipientId String   @map("revision_recipient_id") @db.Uuid
+  signingSessionId    String   @map("signing_session_id") @db.Uuid
+  policyVersion       String   @map("policy_version") @db.VarChar(100)
+  consentTextHash     String   @map("consent_text_hash") @db.Char(64)
+  acceptedAt          DateTime @default(now()) @map("accepted_at") @db.Timestamptz(3)
+  ipAddress           String?  @map("ip_address") @db.VarChar(45)
+  userAgent           String?  @map("user_agent") @db.Text
+
+  revisionRecipient RevisionRecipient @relation(fields: [revisionRecipientId], references: [id], onDelete: Restrict)
+
+  @@unique([revisionRecipientId, envelopeRevisionId, policyVersion])
+  @@index([envelopeRevisionId, revisionRecipientId])
+  @@map("electronic_consents")
+}
+
+enum SignatureArtifactType {
+  TYPED
+  DRAWN
+  UPLOADED
+}
+
+model SignatureArtifact {
+  id                  String                @id @default(uuid()) @db.Uuid
+  envelopeId          String                @map("envelope_id") @db.Uuid
+  envelopeRevisionId  String                @map("envelope_revision_id") @db.Uuid
+  revisionRecipientId String                @map("revision_recipient_id") @db.Uuid
+  type                SignatureArtifactType
+  assetId             String?               @map("asset_id") @db.Uuid
+  adoptedText         String?               @map("adopted_text") @db.VarChar(200)
+  styleId             String?               @map("style_id") @db.VarChar(100)
+  renderingVersion    Int                   @default(1) @map("rendering_version")
+  checksum            String                @db.Char(64)
+  createdAt           DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  revisionRecipient RevisionRecipient @relation(fields: [revisionRecipientId], references: [id], onDelete: Restrict)
+  asset             FileAsset?        @relation(fields: [assetId], references: [id], onDelete: Restrict)
+  fieldValues       FieldValue[]
+
+  @@unique([revisionRecipientId, envelopeRevisionId, checksum])
+  @@index([envelopeRevisionId, revisionRecipientId])
+  @@map("signature_artifacts")
+}
+
+model SigningSession {
+  id                  String    @id @default(uuid()) @db.Uuid
+  envelopeId          String    @map("envelope_id") @db.Uuid
+  recipientId         String    @map("recipient_id") @db.Uuid
+  revisionRecipientId String?   @map("revision_recipient_id") @db.Uuid
+  envelopeRevisionId  String    @map("envelope_revision_id") @db.Uuid
+  purpose             String    @default("SIGNING") @db.VarChar(50)
+  tokenHash           String    @unique @map("token_hash") @db.Char(64)
+  expiresAt           DateTime  @map("expires_at") @db.Timestamptz(3)
+  lastAccessedAt      DateTime? @map("last_accessed_at") @db.Timestamptz(3)
+  completedAt         DateTime? @map("completed_at") @db.Timestamptz(3)
+  revokedAt           DateTime? @map("revoked_at") @db.Timestamptz(3)
+  credentialHash      String?   @unique @map("credential_hash") @db.Char(64)
+  credentialExpiresAt DateTime? @map("credential_expires_at") @db.Timestamptz(3)
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  recipient         Recipient          @relation(fields: [recipientId, envelopeId], references: [id, envelopeId], onDelete: Restrict)
+  revisionRecipient RevisionRecipient? @relation(fields: [revisionRecipientId], references: [id], onDelete: Restrict)
+  revision          EnvelopeRevision   @relation(fields: [envelopeRevisionId, envelopeId], references: [id, envelopeId], onDelete: Restrict)
+
+  @@index([recipientId, envelopeRevisionId])
+  @@index([expiresAt])
+  @@index([revisionRecipientId, expiresAt])
+  @@map("signing_sessions")
+}
+
+model AuditEvent {
+  id                 String         @id @default(uuid()) @db.Uuid
+  envelopeId         String?        @map("envelope_id") @db.Uuid
+  templateId         String?        @map("template_id") @db.Uuid
+  envelopeRevisionId String?        @map("envelope_revision_id") @db.Uuid
+  actorUserId        String?        @map("actor_user_id") @db.Uuid
+  actorRecipientId   String?        @map("actor_recipient_id") @db.Uuid
+  actorType          AuditActorType @map("actor_type")
+  eventType          String         @map("event_type") @db.VarChar(100)
+  entityType         String?        @map("entity_type") @db.VarChar(100)
+  entityId           String?        @map("entity_id") @db.Uuid
+  metadata           Json?          @db.JsonB
+  ipAddress          String?        @map("ip_address") @db.VarChar(45)
+  userAgent          String?        @map("user_agent") @db.Text
+  requestId          String?        @map("request_id") @db.VarChar(128)
+  createdAt          DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  envelope       Envelope?         @relation(fields: [envelopeId], references: [id], onDelete: Restrict)
+  template       Template?         @relation(fields: [templateId], references: [id], onDelete: Restrict)
+  revision       EnvelopeRevision? @relation(fields: [envelopeRevisionId], references: [id], onDelete: Restrict)
+  actorUser      User?             @relation("AuditActorUser", fields: [actorUserId], references: [id], onDelete: Restrict)
+  actorRecipient Recipient?        @relation("AuditActorRecipient", fields: [actorRecipientId], references: [id], onDelete: Restrict)
+
+  @@index([envelopeId, createdAt, id])
+  @@index([templateId, createdAt, id])
+  @@index([envelopeRevisionId])
+  @@index([actorUserId])
+  @@index([actorRecipientId])
+  @@map("audit_events")
+}
+
+model IdempotencyKey {
+  id               String            @id @default(uuid()) @db.Uuid
+  userId           String?           @map("user_id") @db.Uuid
+  recipientActorId String?           @map("recipient_actor_id") @db.Uuid
+  key              String            @db.VarChar(255)
+  operation        String            @db.VarChar(100)
+  requestHash      String            @map("request_hash") @db.Char(64)
+  status           IdempotencyStatus @default(PROCESSING)
+  resourceId       String?           @map("resource_id") @db.Uuid
+  responseStatus   Int?              @map("response_status")
+  responseBody     Json?             @map("response_body") @db.JsonB
+  expiresAt        DateTime          @map("expires_at") @db.Timestamptz(3)
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime          @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User? @relation(fields: [userId], references: [id], onDelete: Restrict)
+
+  @@unique([userId, operation, key])
+  @@unique([recipientActorId, operation, key])
+  @@index([expiresAt])
+  @@map("idempotency_keys")
+}
+
+model PdfGenerationJob {
+  id                 String    @id @default(uuid()) @db.Uuid
+  envelopeRevisionId String    @unique @map("envelope_revision_id") @db.Uuid
+  envelopeId         String    @map("envelope_id") @db.Uuid
+  status             JobStatus @default(PENDING)
+  attempts           Int       @default(0)
+  maxAttempts        Int       @default(5) @map("max_attempts")
+  availableAt        DateTime  @default(now()) @map("available_at") @db.Timestamptz(3)
+  lockedAt           DateTime? @map("locked_at") @db.Timestamptz(3)
+  lockExpiresAt      DateTime? @map("lock_expires_at") @db.Timestamptz(3)
+  lockToken          String?   @map("lock_token") @db.Uuid
+  claimVersion       Int       @default(0) @map("claim_version")
+  processingStage    PdfProcessingStage @default(QUEUED) @map("processing_stage")
+  signedCheckpoint   Json?     @map("signed_checkpoint") @db.JsonB
+  startedAt          DateTime? @map("started_at") @db.Timestamptz(3)
+  completedAt        DateTime? @map("completed_at") @db.Timestamptz(3)
+  lastErrorCode      String?   @map("last_error_code") @db.VarChar(100)
+  lastError          String?   @map("last_error") @db.Text
+  createdAt          DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt          DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  revision        EnvelopeRevision       @relation(fields: [envelopeRevisionId, envelopeId], references: [id, envelopeId], onDelete: Restrict)
+  signedDocuments SignedDocument[]
+  artifacts       FinalizationArtifact[]
+
+  @@unique([id, envelopeId])
+  @@unique([envelopeRevisionId, envelopeId])
+  @@index([status, availableAt, createdAt, id])
+  @@index([lockExpiresAt])
+  @@map("pdf_generation_jobs")
+}
+
+model SignedDocument {
+  id         String   @id @default(uuid()) @db.Uuid
+  envelopeId String   @map("envelope_id") @db.Uuid
+  jobId      String   @map("job_id") @db.Uuid
+  documentId String   @map("document_id") @db.Uuid
+  assetId    String   @map("asset_id") @db.Uuid
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  job      PdfGenerationJob @relation(fields: [jobId, envelopeId], references: [id, envelopeId], onDelete: Restrict)
+  document Document         @relation(fields: [documentId, envelopeId], references: [id, envelopeId], onDelete: Restrict)
+  asset    FileAsset        @relation(fields: [assetId], references: [id], onDelete: Restrict)
+
+  @@unique([jobId])
+  @@index([documentId])
+  @@index([assetId])
+  @@map("signed_documents")
+}
+
+model FinalizationArtifact {
+  id                 String                   @id @default(uuid()) @db.Uuid
+  envelopeId         String                   @map("envelope_id") @db.Uuid
+  envelopeRevisionId String                   @map("envelope_revision_id") @db.Uuid
+  jobId              String                   @map("job_id") @db.Uuid
+  assetId            String                   @map("asset_id") @db.Uuid
+  artifactType       FinalizationArtifactType @map("artifact_type")
+  filename           String                   @db.VarChar(255)
+  mimeType           String                   @map("mime_type") @db.VarChar(100)
+  sizeBytes          BigInt                   @map("size_bytes")
+  pageCount          Int?                     @map("page_count")
+  checksumSha256     String                   @map("checksum_sha256") @db.Char(64)
+  renderingVersion   Int                      @default(1) @map("rendering_version")
+  generatedAt        DateTime                 @default(now()) @map("generated_at") @db.Timestamptz(3)
+  publishedAt        DateTime                 @map("published_at") @db.Timestamptz(3)
+
+  job              PdfGenerationJob @relation(fields: [jobId, envelopeId], references: [id, envelopeId], onDelete: Restrict)
+  envelopeRevision EnvelopeRevision @relation(fields: [envelopeRevisionId, envelopeId], references: [id, envelopeId], onDelete: Restrict)
+  asset            FileAsset        @relation(fields: [assetId], references: [id], onDelete: Restrict)
+
+  @@unique([jobId, artifactType])
+  @@index([envelopeId, envelopeRevisionId, artifactType])
+  @@index([assetId])
+  @@map("finalization_artifacts")
+}
+
+model OutboxEvent {
+  id            String       @id @default(uuid()) @db.Uuid
+  envelopeId    String?      @map("envelope_id") @db.Uuid
+  eventType     String       @map("event_type") @db.VarChar(100)
+  aggregateType String       @map("aggregate_type") @db.VarChar(100)
+  aggregateId   String       @map("aggregate_id") @db.Uuid
+  payload       Json         @db.JsonB
+  status        OutboxStatus @default(PENDING)
+  attempts      Int          @default(0)
+  availableAt   DateTime     @default(now()) @map("available_at") @db.Timestamptz(3)
+  lockedAt      DateTime?    @map("locked_at") @db.Timestamptz(3)
+  lockExpiresAt DateTime?    @map("lock_expires_at") @db.Timestamptz(3)
+  lockToken     String?      @map("lock_token") @db.Uuid
+  processedAt   DateTime?    @map("processed_at") @db.Timestamptz(3)
+  lastError     String?      @map("last_error") @db.Text
+  createdAt     DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt     DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  envelope Envelope? @relation(fields: [envelopeId], references: [id], onDelete: SetNull)
+
+  @@index([status, availableAt, createdAt, id])
+  @@index([envelopeId, createdAt, id])
+  @@index([aggregateType, aggregateId, createdAt])
+  @@index([lockExpiresAt])
+  @@map("outbox_events")
 }

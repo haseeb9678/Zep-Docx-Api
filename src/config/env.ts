@@ -20,8 +20,16 @@ const optionalSecretSchema = z.preprocess(
     (value) => typeof value === "string" && value.trim() === "" ? undefined : value,
     z.string().trim().min(1).optional()
 );
+const optionalStorageEndpointSchema = z.preprocess(
+    (value) => typeof value === "string" && value.trim() === "" ? undefined : value,
+    z.url({ protocol: /^https$/ }).optional()
+);
+const optionalStorageStringSchema = z.preprocess(
+    (value) => typeof value === "string" && value.trim() === "" ? undefined : value,
+    z.string().trim().min(1).optional()
+);
 
-const envSchema = z.object({
+export const envSchema = z.object({
     // Application configuration
     NODE_ENV: z
         .enum(["development", "production", "test"])
@@ -75,6 +83,67 @@ const envSchema = z.object({
         .min(1)
         .max(50)
         .default(process.env.NODE_ENV === "production" ? 1 : 5),
+
+    // Object storage configuration (disabled unless explicitly enabled)
+    STORAGE_ENABLED: z.enum(["true", "false"])
+        .default("false")
+        .transform((value) => value === "true"),
+    STORAGE_PROVIDER: z.enum(["NEON", "AWS_S3"]).default("NEON"),
+    STORAGE_ENDPOINT: optionalStorageEndpointSchema,
+    STORAGE_REGION: optionalStorageStringSchema,
+    STORAGE_BUCKET: z.preprocess(
+        (value) => typeof value === "string" && value.trim() === "" ? undefined : value,
+        z.string().trim().min(3).max(63)
+            .regex(/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])$/)
+            .optional()
+    ),
+    STORAGE_ACCESS_KEY_ID: optionalStorageStringSchema,
+    STORAGE_SECRET_ACCESS_KEY: optionalSecretSchema,
+    STORAGE_FORCE_PATH_STYLE: z.enum(["true", "false"])
+        .default("true")
+        .transform((value) => value === "true"),
+    STORAGE_MAX_FILE_SIZE_MB: z.coerce.number().int().min(1).max(50).default(25),
+    STORAGE_UPLOAD_URL_TTL_SECONDS: z.coerce.number().int().min(30).max(900).default(300),
+    STORAGE_DOWNLOAD_URL_TTL_SECONDS: z.coerce.number().int().min(30).max(900).default(300),
+    STORAGE_PENDING_UPLOAD_TTL_SECONDS: z.coerce.number().int().min(300).max(86_400).default(3600),
+    STORAGE_MAX_PENDING_UPLOADS: z.coerce.number().int().min(1).max(25).default(5),
+    STORAGE_MAX_DAILY_UPLOAD_MB: z.coerce.number().int().min(25).max(5_000).default(100),
+    SIGNING_FRONTEND_URL: z.preprocess(
+        (value) => typeof value === "string" && value.trim() === "" ? undefined : value,
+        z.url({ protocol: /^https?$/ }).optional()
+    ),
+    INVITATION_ENCRYPTION_KEY: optionalSecretSchema
+        .refine(
+            (value) => value === undefined || /^[a-fA-F0-9]{64}$/.test(value),
+            "INVITATION_ENCRYPTION_KEY must be 64 hexadecimal characters"
+        ),
+    SIGNING_INVITATION_TTL_DAYS: z.coerce.number().int().min(1).max(30).default(7),
+    INVITATION_RESEND_COOLDOWN_SECONDS: z.coerce.number().int().min(1).max(3600).default(60),
+    INVITATION_RESEND_LIMIT_PER_HOUR: z.coerce.number().int().min(1).max(20).default(5),
+    OUTBOX_WORKER_BATCH_SIZE: z.coerce.number().int().min(1).max(100).default(20),
+    OUTBOX_WORKER_CONCURRENT: z.coerce.number().int().min(1).max(20).default(5),
+    OUTBOX_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(20).default(5),
+    OUTBOX_CLAIM_LEASE_SECONDS: z.coerce.number().int().min(30).max(3600).default(120),
+    CRON_SECRET: optionalSecretSchema,
+    MAX_REVISION_SNAPSHOT_BYTES: z.coerce.number().int().min(1024).max(2_097_152).default(2_097_152),
+    SIGNING_SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(24).default(8),
+    SIGNING_CONSENT_POLICY_VERSION: z.string().trim().min(1).max(100).default("ELECTRONIC_CONSENT_V1"),
+    SIGNING_CONSENT_TEXT: z.string().trim().min(1).max(20_000).default(
+        "I consent to use electronic records and electronic signatures for this agreement."
+    ),
+    MAX_RECIPIENTS_PER_ENVELOPE: z.coerce.number().int().min(1).max(100).default(50),
+    MAX_FIELDS_PER_ENVELOPE: z.coerce.number().int().min(1).max(1000).default(500),
+    MAX_FIELD_BATCH_OPERATIONS: z.coerce.number().int().min(1).max(100).default(100),
+    MAX_FIELD_OPTIONS: z.coerce.number().int().min(2).max(100).default(50),
+    MAX_FIELD_LABEL_LENGTH: z.coerce.number().int().min(1).max(255).default(200),
+    MAX_FIELD_PLACEHOLDER_LENGTH: z.coerce.number().int().min(1).max(255).default(250),
+    MAX_FIELD_CONFIGURATION_BYTES: z.coerce.number().int().min(1024).max(65536).default(16384),
+    PDF_MAX_SOURCE_BYTES: z.coerce.number().int().min(1_048_576).max(100_000_000).default(25_000_000),
+    PDF_MAX_OUTPUT_BYTES: z.coerce.number().int().min(1_048_576).max(100_000_000).default(50_000_000),
+    PDF_MAX_PAGES: z.coerce.number().int().min(1).max(1000).default(100),
+    PDF_WORKER_CONCURRENT: z.coerce.number().int().min(1).max(10).default(2),
+    PDF_CLAIM_LEASE_SECONDS: z.coerce.number().int().min(30).max(3600).default(600),
+    PDF_WORKER_POLL_INTERVAL_MS: z.coerce.number().int().min(250).max(60_000).default(2_000),
 
     // API rate limiting
     RATE_LIMIT_WINDOW_MS: z.coerce
@@ -198,6 +267,23 @@ const envSchema = z.object({
     GITHUB_REDIRECT_URI: z.url().optional(),
     TRUSTED_FRONTEND_ORIGINS: z.string().optional(),
 }).superRefine((config, context) => {
+    if (
+        config.NODE_ENV === "production" &&
+        config.SIGNING_FRONTEND_URL?.startsWith("http://")
+    ) {
+        context.addIssue({
+            code: "custom",
+            path: ["SIGNING_FRONTEND_URL"],
+            message: "SIGNING_FRONTEND_URL must use HTTPS in production",
+        });
+    }
+    if (config.NODE_ENV !== "test" && !config.INVITATION_ENCRYPTION_KEY) {
+        context.addIssue({
+            code: "custom",
+            path: ["INVITATION_ENCRYPTION_KEY"],
+            message: "INVITATION_ENCRYPTION_KEY is required outside test environments",
+        });
+    }
     if (config.NODE_ENV === "production" && config.CLIENT_URL.startsWith("http://")) {
         context.addIssue({
             code: "custom",
@@ -210,6 +296,17 @@ const envSchema = z.object({
             code: "custom",
             path: ["EMAIL_DELIVERY_MODE"],
             message: "The console email outbox is only available in development",
+        });
+    }
+    if (
+        config.NODE_ENV === "production" &&
+        process.env.VERCEL === "1" &&
+        !config.CRON_SECRET
+    ) {
+        context.addIssue({
+            code: "custom",
+            path: ["CRON_SECRET"],
+            message: "CRON_SECRET is required for processing the outbox on Vercel",
         });
     }
     if (config.EMAIL_DELIVERY_MODE === "resend") {
@@ -225,6 +322,69 @@ const envSchema = z.object({
                 code: "custom",
                 path: ["EMAIL_FROM"],
                 message: "EMAIL_FROM is required when EMAIL_DELIVERY_MODE=resend",
+            });
+        }
+    }
+    if (config.STORAGE_ENABLED) {
+        if (
+            config.STORAGE_PENDING_UPLOAD_TTL_SECONDS <
+            config.STORAGE_UPLOAD_URL_TTL_SECONDS
+        ) {
+            context.addIssue({
+                code: "custom",
+                path: ["STORAGE_PENDING_UPLOAD_TTL_SECONDS"],
+                message: "Pending upload expiration must not be shorter than the upload URL expiration",
+            });
+        }
+        if (!config.STORAGE_BUCKET) {
+            context.addIssue({
+                code: "custom",
+                path: ["STORAGE_BUCKET"],
+                message: "STORAGE_BUCKET is required when STORAGE_ENABLED=true",
+            });
+        }
+        if (!config.STORAGE_REGION) {
+            context.addIssue({
+                code: "custom",
+                path: ["STORAGE_REGION"],
+                message: "STORAGE_REGION is required when STORAGE_ENABLED=true",
+            });
+        }
+        if (config.STORAGE_PROVIDER === "NEON") {
+            if (!config.STORAGE_ENDPOINT) {
+                context.addIssue({
+                    code: "custom",
+                    path: ["STORAGE_ENDPOINT"],
+                    message: "STORAGE_ENDPOINT is required for Neon Object Storage",
+                });
+            }
+            if (!config.STORAGE_ACCESS_KEY_ID) {
+                context.addIssue({
+                    code: "custom",
+                    path: ["STORAGE_ACCESS_KEY_ID"],
+                    message: "STORAGE_ACCESS_KEY_ID is required for Neon Object Storage",
+                });
+            }
+            if (!config.STORAGE_SECRET_ACCESS_KEY) {
+                context.addIssue({
+                    code: "custom",
+                    path: ["STORAGE_SECRET_ACCESS_KEY"],
+                    message: "STORAGE_SECRET_ACCESS_KEY is required for Neon Object Storage",
+                });
+            }
+            if (!config.STORAGE_FORCE_PATH_STYLE) {
+                context.addIssue({
+                    code: "custom",
+                    path: ["STORAGE_FORCE_PATH_STYLE"],
+                    message: "Neon Object Storage requires path-style addressing",
+                });
+            }
+        }
+        if (Boolean(config.STORAGE_ACCESS_KEY_ID) !== Boolean(config.STORAGE_SECRET_ACCESS_KEY)) {
+            context.addIssue({
+                code: "custom",
+                path: ["STORAGE_SECRET_ACCESS_KEY"],
+                message: "Provide both storage access keys or neither",
             });
         }
     }

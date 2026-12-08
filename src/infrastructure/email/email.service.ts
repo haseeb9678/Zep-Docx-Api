@@ -12,6 +12,9 @@ import {
     renderPasswordResetEmail,
     renderVerificationEmail,
     renderWelcomeEmail,
+    renderSigningInvitationEmail,
+    renderCompletionEmail,
+    renderRecipientActionEmail,
 } from "./email.templates.js";
 import type {
     EmailDeliveryResult,
@@ -28,6 +31,9 @@ export interface EmailLogger {
 const resendErrorCategories = new Set([
     "invalid_idempotency_key",
     "validation_error",
+    "testing_recipient_not_allowed",
+    "sender_domain_not_verified",
+    "inbox_plan_limit",
     "missing_api_key",
     "restricted_api_key",
     "invalid_api_key",
@@ -165,6 +171,38 @@ export const createEmailService = (
             userAgent?: string;
         }) {
             return send(to, renderNewLoginEmail(config, input));
+        },
+        sendSigningInvitationEmail(to: string, input: {
+            recipientName: string;
+            envelopeTitle: string;
+            envelopeSubject: string;
+            creatorName?: string | null;
+            creatorMessage?: string | null;
+            signingLink: string;
+            expiresAt: string;
+        }, invitationSeed: string) {
+            return send(
+                to,
+                renderSigningInvitationEmail(config, input),
+                stableIdempotencyKey("signing-invitation", invitationSeed)
+            );
+        },
+        sendCompletionEmail(to: string, input: {
+            recipientName: string;
+            envelopeTitle: string;
+            revisionNumber: number;
+            completedAt: string;
+            linkExpiresAt: string;
+            completedDocumentLink: string;
+        }, deliverySeed: string) {
+            return send(
+                to,
+                renderCompletionEmail(config, input),
+                stableIdempotencyKey("completion", deliverySeed)
+            );
+        },
+        sendRecipientActionEmail(to: string, input: Parameters<typeof renderRecipientActionEmail>[1], deliverySeed: string) {
+            return send(to, renderRecipientActionEmail(config, input), stableIdempotencyKey("recipient-action", deliverySeed));
         },
     };
 };

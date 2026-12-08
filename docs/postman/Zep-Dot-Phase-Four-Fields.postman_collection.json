@@ -1,0 +1,92 @@
+{
+  "info": {
+    "_postman_id": "c0d0a592-3ec4-4f07-8f6c-1926e2a2a170",
+    "name": "Zep Dot - Phase Four Fields",
+    "description": "Authenticated field CRUD and transactional batch operations. Configure baseUrl, accessToken, envelopeId, fieldId, and idempotencyKey locally.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "baseUrl", "value": "http://localhost:5000/api/v1" },
+    { "key": "accessToken", "value": "" },
+    { "key": "envelopeId", "value": "" },
+    { "key": "fieldId", "value": "" },
+    { "key": "idempotencyKey", "value": "field-operation-001" },
+    { "key": "structuralVersion", "value": "1" }
+  ],
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      { "key": "token", "value": "{{accessToken}}", "type": "string" }
+    ]
+  },
+  "item": [
+    {
+      "name": "List fields",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/envelopes/{{envelopeId}}/fields"
+      }
+    },
+    {
+      "name": "Add field",
+      "request": {
+        "method": "POST",
+        "header": [
+          { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"recipientId\": \"82c3d20e-f51f-4565-8529-6da4c145bc47\",\n  \"type\": \"TEXT\",\n  \"label\": \"Department\",\n  \"pageNumber\": 1,\n  \"x\": 0.1,\n  \"y\": 0.2,\n  \"width\": 0.3,\n  \"height\": 0.05,\n  \"required\": true,\n  \"readOnly\": false,\n  \"valueSource\": \"MANUAL\"\n}"
+        },
+        "url": "{{baseUrl}}/envelopes/{{envelopeId}}/fields"
+      }
+    },
+    {
+      "name": "Get field",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": "{{baseUrl}}/envelopes/{{envelopeId}}/fields/{{fieldId}}"
+      }
+    },
+    {
+      "name": "Save fields batch",
+      "request": {
+        "method": "PUT",
+        "header": [
+          { "key": "Idempotency-Key", "value": "{{idempotencyKey}}" },
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"expectedStructuralVersion\": {{structuralVersion}},\n  \"operations\": [\n    {\n      \"operation\": \"CREATE\",\n      \"field\": {\n        \"recipientId\": \"82c3d20e-f51f-4565-8529-6da4c145bc47\",\n        \"type\": \"TEXT\",\n        \"label\": \"Department\",\n        \"pageNumber\": 1,\n        \"x\": 0.1,\n        \"y\": 0.2,\n        \"width\": 0.3,\n        \"height\": 0.05,\n        \"required\": true,\n        \"readOnly\": false,\n        \"valueSource\": \"MANUAL\"\n      }\n    }\n  ]\n}"
+        },
+        "url": "{{baseUrl}}/envelopes/{{envelopeId}}/fields/batch"
+      }
+    },
+    {
+      "name": "Patch field configuration",
+      "request": {
+        "method": "PATCH",
+        "header": [
+          { "key": "Content-Type", "value": "application/json" }
+        ],
+        "body": {
+          "mode": "raw",
+          "raw": "{\n  \"recipientId\": \"82c3d20e-f51f-4565-8529-6da4c145bc47\",\n  \"type\": \"TEXT\",\n  \"label\": \"Department\",\n  \"pageNumber\": 1,\n  \"x\": 0.1,\n  \"y\": 0.2,\n  \"width\": 0.3,\n  \"height\": 0.05,\n  \"required\": true,\n  \"readOnly\": false,\n  \"valueSource\": \"MANUAL\"\n}"
+        },
+        "url": "{{baseUrl}}/envelopes/{{envelopeId}}/fields/{{fieldId}}"
+      }
+    },
+    {
+      "name": "Soft-delete field",
+      "request": {
+        "method": "DELETE",
+        "header": [],
+        "url": "{{baseUrl}}/envelopes/{{envelopeId}}/fields/{{fieldId}}"
+      }
+    }
+  ]
+}

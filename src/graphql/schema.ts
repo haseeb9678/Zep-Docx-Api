@@ -8,6 +8,16 @@ import {
     userTypeDefs,
 } from "../modules/users/user.schema.js";
 import { authTypeDefs } from "../modules/auth/auth.schema.js";
+import { fileTypeDefs } from "../modules/files/file.schema.js";
+import { envelopeTypeDefs } from "../modules/envelopes/envelope.schema.js";
+import { documentTypeDefs } from "../modules/documents/document.schema.js";
+import { recipientTypeDefs } from "../modules/recipients/recipient.schema.js";
+import { fieldTypeDefs } from "../modules/fields/field.schema.js";
+import { revisionTypeDefs } from "../modules/revisions/revision.schema.js";
+import { templateTypeDefs } from "../modules/templates/template.schema.js";
+import { signingTypeDefs } from "../modules/signing/signing.schema.js";
+import { finalizationTypeDefs } from "../modules/finalization/finalization.schema.js";
+import { activityTypeDefs } from "../modules/activity/activity.schema.js";
 
 // Base GraphQL schema
 const baseTypeDefs = /* GraphQL */ `
@@ -26,4 +36,14 @@ export const typeDefs = mergeTypeDefs([
     healthTypeDefs,
     userTypeDefs,
     authTypeDefs,
+    envelopeTypeDefs,
+    documentTypeDefs,
+    recipientTypeDefs,
+    fieldTypeDefs,
+    revisionTypeDefs,
+    templateTypeDefs,
+    signingTypeDefs,
+    finalizationTypeDefs,
+    fileTypeDefs,
+    activityTypeDefs,
 ]);

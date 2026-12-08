@@ -54,6 +54,28 @@ describe("email service", () => {
         expect(send.mock.calls[0][0].html).toContain("opaque-token");
     });
 
+    it("uses a stable completion-email idempotency key for retryable recipient delivery", async () => {
+        const send = vi.fn<EmailProvider["send"]>().mockResolvedValue({});
+        const service = createEmailService({ name: "test", send }, config, {
+            warn: vi.fn(),
+        });
+        const input = {
+            recipientName: "Ada",
+            envelopeTitle: "Service agreement",
+            revisionNumber: 2,
+            completedAt: "2026-12-07T12:00:00.000Z",
+            linkExpiresAt: "2026-12-14T12:00:00.000Z",
+            completedDocumentLink: "https://app.example.test/completed?token=opaque",
+        };
+
+        await service.sendCompletionEmail("ada@example.test", input, "revision:recipient");
+        await service.sendCompletionEmail("ada@example.test", input, "revision:recipient");
+
+        expect(send.mock.calls[0][0].idempotencyKey)
+            .toBe(send.mock.calls[1][0].idempotencyKey);
+        expect(send.mock.calls[0][0].text).toContain("opaque");
+    });
+
     it("returns an explicit failure without logging provider error contents", async () => {
         const send = vi.fn<EmailProvider["send"]>()
             .mockRejectedValue(new Error("secret-bearing provider response"));
@@ -117,5 +139,35 @@ describe("email service", () => {
             category: "invalid_api_key",
             statusCode: 401,
         });
+    });
+
+    it.each([
+        [
+            "You can only send testing emails to your own email address (owner@example.test).",
+            "testing_recipient_not_allowed",
+        ],
+        [
+            "The example.test domain is not verified. Please add and verify your domain.",
+            "sender_domain_not_verified",
+        ],
+    ])("logs a safe category for Resend 403 validation failures", async (providerMessage, category) => {
+        mockResend.send.mockResolvedValue({
+            data: null,
+            error: { name: "validation_error", message: providerMessage, statusCode: 403 },
+        });
+        const provider = new ResendEmailProvider(
+            "re_test_key",
+            "Zep Docx <noreply@example.test>"
+        );
+        const warn = vi.fn();
+        const service = createEmailService(provider, config, { warn });
+
+        await expect(service.sendWelcomeEmail("ada@example.test", "Ada"))
+            .resolves.toMatchObject({ status: "FAILED", provider: "resend" });
+        expect(warn).toHaveBeenCalledWith(
+            { provider: "resend", category, statusCode: 403 },
+            "Email provider rejected or failed to accept a message"
+        );
+        expect(JSON.stringify(warn.mock.calls)).not.toContain("example.test");
     });
 });

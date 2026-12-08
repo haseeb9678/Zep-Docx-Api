@@ -1,0 +1,687 @@
+// Phase 1-4 e-signature schema plus the existing User table.
+// PostgreSQL-only checks, triggers, and partial indexes are documented in database-foundation.md.
+
+Enum UserRole {
+  USER
+  ADMIN
+  SUPER_ADMIN
+}
+
+Enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  DEACTIVATED
+}
+
+Enum AuthProvider {
+  LOCAL
+  GOOGLE
+  GITHUB
+  MICROSOFT
+  COGNITO
+}
+
+Enum AuthTokenKind {
+  EMAIL_VERIFICATION
+  PASSWORD_RESET
+}
+
+Enum EnvelopeStatus {
+  DRAFT
+  SENT
+  IN_PROGRESS
+  FINALIZING
+  COMPLETED
+  DECLINED
+  VOIDED
+  EXPIRED
+}
+
+Enum SigningMode {
+  SEQUENTIAL
+  PARALLEL
+}
+
+Enum RecipientRole {
+  SIGNER
+  APPROVER
+  CC
+}
+
+Enum RecipientStatus {
+  PENDING
+  SENT
+  VIEWED
+  SIGNED
+  APPROVED
+  DECLINED
+}
+
+Enum FieldType {
+  SIGNATURE
+  INITIALS
+  TEXT
+  FULL_NAME
+  EMAIL
+  DATE_SIGNED
+  TEXTAREA
+  NUMBER
+  DATE
+  CHECKBOX
+  RADIO
+  DROPDOWN
+  ATTACHMENT
+}
+
+Enum FieldValueSource {
+  MANUAL
+  PREFILLED
+  SYSTEM
+}
+
+Enum FieldValueStatus {
+  DRAFT
+  SUBMITTED
+}
+
+Enum TemplateStatus {
+  DRAFT
+  ACTIVE
+  ARCHIVED
+}
+
+Enum StorageProvider {
+  NEON
+  AWS_S3
+}
+
+Enum FilePurpose {
+  ORIGINAL_DOCUMENT
+  SOURCE_PDF
+  SIGNATURE
+  INITIALS
+  ATTACHMENT
+  SIGNED_PDF
+}
+
+Enum FileStatus {
+  PENDING
+  UPLOADED
+  READY
+  FAILED
+  DELETED
+}
+
+Enum AuditActorType {
+  USER
+  RECIPIENT
+  SYSTEM
+}
+
+Enum IdempotencyStatus {
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+Enum JobStatus {
+  PENDING
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+Enum OutboxStatus {
+  PENDING
+  PROCESSING
+  PROCESSED
+  FAILED
+}
+
+Enum RevisionRecipientStatus {
+  WAITING
+  ELIGIBLE
+  INVITED
+  VIEWED
+  COMPLETED
+  DECLINED
+  VOIDED
+  EXPIRED
+  SUPERSEDED
+}
+
+Table users {
+  id uuid [pk]
+  email varchar(254) [not null, unique]
+  first_name varchar(100) [not null]
+  last_name varchar(100)
+  avatar_url text
+  role UserRole [not null, default: 'USER']
+  status UserStatus [not null, default: 'ACTIVE']
+  email_verified_at timestamptz
+  last_login_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null]
+}
+
+Table auth_identities {
+  id uuid [pk]
+  userId uuid [not null]
+  provider AuthProvider [not null]
+  provider_subject text [not null]
+  password_hash text
+  created_at timestamp [not null, default: `now()`]
+  updated_at timestamp [not null]
+
+  indexes {
+    (provider, provider_subject) [unique]
+    (userId)
+  }
+}
+
+Table auth_sessions {
+  id uuid [pk]
+  userId uuid [not null]
+  refresh_token_hash text [not null, unique]
+  expires_at timestamp [not null]
+  absolute_expires_at timestamp [not null]
+  revoked_at timestamp
+  ip_address text
+  user_agent text
+  created_at timestamp [not null, default: `now()`]
+  updated_at timestamp [not null]
+
+  indexes {
+    (userId)
+    (expires_at)
+  }
+}
+
+Table auth_refresh_tokens {
+  id uuid [pk]
+  sessionId uuid [not null]
+  token_hash text [not null, unique]
+  expires_at timestamp [not null]
+  consumed_at timestamp
+  revoked_at timestamp
+  replaced_by_hash text
+  created_at timestamp [not null, default: `now()`]
+
+  indexes {
+    (sessionId)
+    (expires_at)
+  }
+}
+
+Table auth_security_tokens {
+  id uuid [pk]
+  userId uuid [not null]
+  kind AuthTokenKind [not null]
+  token_hash text [not null, unique]
+  expires_at timestamp [not null]
+  consumed_at timestamp
+  created_at timestamp [not null, default: `now()`]
+
+  indexes {
+    (userId, kind)
+    (expires_at)
+  }
+}
+
+Table envelopes {
+  id uuid [pk]
+  creator_id uuid [not null]
+  template_id uuid
+  title varchar(255) [not null]
+  subject varchar(255) [not null]
+  message text
+  status EnvelopeStatus [not null, default: 'DRAFT']
+  signing_mode SigningMode [not null, default: 'SEQUENTIAL']
+  current_revision_id uuid
+  configuration_version int [not null, default: 1]
+  structural_version int [not null, default: 1]
+  expires_at timestamptz
+  sent_at timestamptz
+  completed_at timestamptz
+  voided_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null]
+  deleted_at timestamptz
+
+  indexes {
+    (creator_id, status, created_at, id)
+    (creator_id, created_at, id)
+    (template_id)
+    (current_revision_id, id) [unique]
+  }
+}
+
+Table file_assets {
+  id uuid [pk]
+  owner_id uuid
+  provider StorageProvider [not null]
+  bucket varchar(255) [not null]
+  object_key varchar(1024) [not null]
+  original_filename varchar(255) [not null]
+  mime_type varchar(255) [not null]
+  size_bytes bigint [not null]
+  pdf_page_count int
+  checksum char(64)
+  purpose FilePurpose [not null]
+  status FileStatus [not null, default: 'PENDING']
+  verified_at timestamptz
+  upload_expires_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null]
+  deleted_at timestamptz
+
+  indexes {
+    (provider, bucket, object_key) [unique]
+    (owner_id, created_at, id)
+    (status, upload_expires_at)
+  }
+}
+
+Table documents {
+  id uuid [pk]
+  envelope_id uuid [not null]
+  source_asset_id uuid [not null]
+  original_asset_id uuid
+  name varchar(255) [not null]
+  page_count int [not null]
+  sort_order int [not null]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null]
+  deleted_at timestamptz
+
+  indexes {
+    (id, envelope_id) [unique]
+    (envelope_id) [unique]
+    (source_asset_id)
+    (original_asset_id)
+  }
+}
+
+Table recipients {
+  id uuid [pk]
+  envelope_id uuid [not null]
+  user_id uuid
+  name varchar(200) [not null]
+  email varchar(254) [not null]
+  phone varchar(32)
+  company varchar(255)
+  job_title varchar(255)
+  role RecipientRole [not null]
+  signing_order int [not null]
+  status RecipientStatus [not null, default: 'PENDING']
+  viewed_at timestamptz
+  signed_at timestamptz
+  declined_at timestamptz
+  decline_reason text
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null]
+  deleted_at timestamptz
+
+  indexes {
+    (id, envelope_id) [unique]
+    (envelope_id, signing_order, id)
+    (envelope_id, status, signing_order)
+    (user_id)
+  }
+}
+
+Table document_fields {
+  id uuid [pk]
+  envelope_id uuid [not null]
+  document_id uuid [not null]
+  recipient_id uuid [not null]
+  type FieldType [not null]
+  label varchar(255)
+  placeholder varchar(255)
+  page_number int [not null]
+  x double [not null]
+  y double [not null]
+  width double [not null]
+  height double [not null]
+  required boolean [not null, default: true]
+  read_only boolean [not null, default: false]
+  value_source FieldValueSource [not null, default: 'MANUAL']
+  configuration jsonb
+  radio_group_id varchar(100)
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null]
+  deleted_at timestamptz
+
+  indexes {
+    (id, recipient_id, envelope_id) [unique]
+    (document_id, page_number, id)
+    (document_id, radio_group_id)
+    (recipient_id, envelope_id, id)
+  }
+}
+
+Table field_values {
+  id uuid [pk]
+  envelope_id uuid [not null]
+  field_id uuid [not null]
+  recipient_id uuid [not null]
+  envelope_revision_id uuid [not null]
+  value jsonb
+  asset_id uuid
+  status FieldValueStatus [not null, default: 'DRAFT']
+  submitted_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null]
+
+  indexes {
+    (field_id, recipient_id, envelope_revision_id) [unique]
+    (recipient_id, envelope_revision_id)
+    (envelope_revision_id, field_id)
+    (asset_id)
+  }
+}
+
+Table envelope_revisions {
+  id uuid [pk]
+  envelope_id uuid [not null]
+  revision_number int [not null]
+  created_by_id uuid [not null]
+  configuration_version int [not null, default: 1]
+  content_hash char(64) [not null]
+  issued_at timestamptz [not null]
+  reason text
+  snapshot jsonb [not null]
+  snapshot_checksum char(64) [not null]
+  snapshot_schema_version int [not null, default: 1]
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (envelope_id, revision_number) [unique]
+    (id, envelope_id) [unique]
+    (envelope_id, created_at, id)
+    (created_by_id)
+  }
+}
+
+Table templates {
+  id uuid [pk]
+  creator_id uuid [not null]
+  name varchar(255) [not null]
+  description text
+  subject varchar(255) [not null]
+  message text
+  signing_mode SigningMode [not null, default: 'SEQUENTIAL']
+  status TemplateStatus [not null, default: 'DRAFT']
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null]
+  deleted_at timestamptz
+
+  indexes {
+    (creator_id, status, created_at, id)
+    (creator_id, created_at, id)
+  }
+}
+
+Table template_documents {
+  id uuid [pk]
+  template_id uuid [not null]
+  source_asset_id uuid [not null]
+  original_asset_id uuid
+  name varchar(255) [not null]
+  page_count int [not null]
+  sort_order int [not null]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null]
+
+  indexes {
+    (id, template_id) [unique]
+    (template_id) [unique]
+    (source_asset_id)
+    (original_asset_id)
+  }
+}
+
+Table template_recipients {
+  id uuid [pk]
+  template_id uuid [not null]
+  role_name varchar(100) [not null]
+  role RecipientRole [not null]
+  default_name varchar(200)
+  default_email varchar(254)
+  signing_order int [not null]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null]
+
+  indexes {
+    (id, template_id) [unique]
+    (template_id, signing_order, id)
+  }
+}
+
+Table template_fields {
+  id uuid [pk]
+  template_id uuid [not null]
+  template_document_id uuid [not null]
+  template_recipient_id uuid [not null]
+  type FieldType [not null]
+  label varchar(255)
+  placeholder varchar(255)
+  page_number int [not null]
+  x double [not null]
+  y double [not null]
+  width double [not null]
+  height double [not null]
+  required boolean [not null, default: true]
+  read_only boolean [not null, default: false]
+  value_source FieldValueSource [not null, default: 'MANUAL']
+  configuration jsonb
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null]
+
+  indexes {
+    (template_document_id, page_number, id)
+    (template_recipient_id, template_id, id)
+  }
+}
+
+Table revision_recipients {
+  id uuid [pk]
+  envelope_id uuid [not null]
+  envelope_revision_id uuid [not null]
+  recipient_id uuid [not null]
+  name varchar(200) [not null]
+  email varchar(254) [not null]
+  role RecipientRole [not null]
+  signing_order int [not null]
+  status RevisionRecipientStatus [not null, default: 'WAITING']
+  invited_at timestamptz
+  viewed_at timestamptz
+  completed_at timestamptz
+  declined_at timestamptz
+  voided_at timestamptz
+  expired_at timestamptz
+  superseded_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null]
+
+  indexes {
+    (envelope_revision_id, recipient_id) [unique]
+    (envelope_revision_id, signing_order, id)
+    (recipient_id, envelope_revision_id)
+    (status, signing_order)
+  }
+}
+
+Table signing_sessions {
+  id uuid [pk]
+  envelope_id uuid [not null]
+  recipient_id uuid [not null]
+  revision_recipient_id uuid
+  envelope_revision_id uuid [not null]
+  purpose varchar(50) [not null, default: 'SIGNING']
+  token_hash char(64) [not null, unique]
+  expires_at timestamptz [not null]
+  last_accessed_at timestamptz
+  completed_at timestamptz
+  revoked_at timestamptz
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (recipient_id, envelope_revision_id)
+    (expires_at)
+  }
+}
+
+Table audit_events {
+  id uuid [pk]
+  envelope_id uuid
+  template_id uuid
+  envelope_revision_id uuid
+  actor_user_id uuid
+  actor_recipient_id uuid
+  actor_type AuditActorType [not null]
+  event_type varchar(100) [not null]
+  entity_type varchar(100)
+  entity_id uuid
+  metadata jsonb
+  ip_address varchar(45)
+  user_agent text
+  request_id varchar(128)
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (envelope_id, created_at, id)
+    (template_id, created_at, id)
+    (envelope_revision_id)
+    (actor_user_id)
+    (actor_recipient_id)
+  }
+}
+
+Table idempotency_keys {
+  id uuid [pk]
+  user_id uuid [not null]
+  key varchar(255) [not null]
+  operation varchar(100) [not null]
+  request_hash char(64) [not null]
+  status IdempotencyStatus [not null, default: 'PROCESSING']
+  resource_id uuid
+  response_status int
+  response_body jsonb
+  expires_at timestamptz [not null]
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null]
+
+  indexes {
+    (user_id, operation, key) [unique]
+    (expires_at)
+  }
+}
+
+Table pdf_generation_jobs {
+  id uuid [pk]
+  envelope_revision_id uuid [not null, unique]
+  envelope_id uuid [not null]
+  status JobStatus [not null, default: 'PENDING']
+  attempts int [not null, default: 0]
+  max_attempts int [not null, default: 5]
+  available_at timestamptz [not null, default: `now()`]
+  locked_at timestamptz
+  lock_expires_at timestamptz
+  lock_token uuid
+  started_at timestamptz
+  completed_at timestamptz
+  last_error text
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null]
+
+  indexes {
+    (id, envelope_id) [unique]
+    (envelope_revision_id, envelope_id) [unique]
+    (status, available_at, created_at, id)
+    (lock_expires_at)
+  }
+}
+
+Table signed_documents {
+  id uuid [pk]
+  envelope_id uuid [not null]
+  job_id uuid [not null]
+  document_id uuid [not null]
+  asset_id uuid [not null]
+  created_at timestamptz [not null, default: `now()`]
+
+  indexes {
+    (job_id) [unique]
+    (document_id)
+    (asset_id)
+  }
+}
+
+Table outbox_events {
+  id uuid [pk]
+  envelope_id uuid
+  event_type varchar(100) [not null]
+  aggregate_type varchar(100) [not null]
+  aggregate_id uuid [not null]
+  payload jsonb [not null]
+  status OutboxStatus [not null, default: 'PENDING']
+  attempts int [not null, default: 0]
+  available_at timestamptz [not null, default: `now()`]
+  locked_at timestamptz
+  lock_expires_at timestamptz
+  lock_token uuid
+  processed_at timestamptz
+  last_error text
+  created_at timestamptz [not null, default: `now()`]
+  updated_at timestamptz [not null]
+
+  indexes {
+    (status, available_at, created_at, id)
+    (envelope_id, created_at, id)
+    (aggregate_type, aggregate_id, created_at)
+    (lock_expires_at)
+  }
+}
+
+Ref: auth_identities.userId > users.id
+Ref: auth_sessions.userId > users.id
+Ref: auth_refresh_tokens.sessionId > auth_sessions.id
+Ref: auth_security_tokens.userId > users.id
+Ref: envelopes.creator_id > users.id
+Ref: envelopes.template_id > templates.id
+Ref: envelopes.(current_revision_id, id) > envelope_revisions.(id, envelope_id)
+Ref: file_assets.owner_id > users.id
+Ref: documents.envelope_id > envelopes.id
+Ref: documents.source_asset_id > file_assets.id
+Ref: documents.original_asset_id > file_assets.id
+Ref: recipients.envelope_id > envelopes.id
+Ref: recipients.user_id > users.id
+Ref: document_fields.(document_id, envelope_id) > documents.(id, envelope_id)
+Ref: document_fields.(recipient_id, envelope_id) > recipients.(id, envelope_id)
+Ref: field_values.(field_id, recipient_id, envelope_id) > document_fields.(id, recipient_id, envelope_id)
+Ref: field_values.(recipient_id, envelope_id) > recipients.(id, envelope_id)
+Ref: field_values.(envelope_revision_id, envelope_id) > envelope_revisions.(id, envelope_id)
+Ref: field_values.asset_id > file_assets.id
+Ref: envelope_revisions.envelope_id > envelopes.id
+Ref: envelope_revisions.created_by_id > users.id
+Ref: templates.creator_id > users.id
+Ref: template_documents.template_id > templates.id
+Ref: template_documents.source_asset_id > file_assets.id
+Ref: template_documents.original_asset_id > file_assets.id
+Ref: template_recipients.template_id > templates.id
+Ref: template_fields.(template_document_id, template_id) > template_documents.(id, template_id)
+Ref: template_fields.(template_recipient_id, template_id) > template_recipients.(id, template_id)
+Ref: signing_sessions.(recipient_id, envelope_id) > recipients.(id, envelope_id)
+Ref: signing_sessions.(envelope_revision_id, envelope_id) > envelope_revisions.(id, envelope_id)
+Ref: audit_events.envelope_id > envelopes.id
+Ref: audit_events.template_id > templates.id
+Ref: audit_events.envelope_revision_id > envelope_revisions.id
+Ref: audit_events.actor_user_id > users.id
+Ref: audit_events.actor_recipient_id > recipients.id
+Ref: idempotency_keys.user_id > users.id
+Ref: pdf_generation_jobs.(envelope_revision_id, envelope_id) > envelope_revisions.(id, envelope_id)
+Ref: signed_documents.(job_id, envelope_id) > pdf_generation_jobs.(id, envelope_id)
+Ref: signed_documents.(document_id, envelope_id) > documents.(id, envelope_id)
+Ref: signed_documents.asset_id > file_assets.id
+Ref: outbox_events.envelope_id > envelopes.id

@@ -159,6 +159,83 @@ export const renderNewLoginEmail = (
     };
 };
 
+export const renderSigningInvitationEmail = (
+    config: EmailTemplateConfig,
+    input: {
+        recipientName: string;
+        envelopeTitle: string;
+        envelopeSubject: string;
+        creatorName?: string | null;
+        creatorMessage?: string | null;
+        signingLink: string;
+        expiresAt: string;
+    }
+): RenderedEmail => {
+    const recipient = greeting(input.recipientName);
+    const creator = input.creatorName
+        ? `${escapeHtml(input.creatorName)} has invited you`
+        : "You have been invited";
+    const subjectLine = input.envelopeSubject.trim() || `Please review and sign: ${input.envelopeTitle}`;
+    const message = input.creatorMessage?.trim();
+    const body = `<p style="margin:0 0 18px;color:#334155;font-size:15px;line-height:24px">${escapeHtml(recipient)} ${creator} to review and sign <strong>${escapeHtml(input.envelopeTitle)}</strong>.</p>
+${subjectLine ? `<p style="margin:0 0 18px;color:#334155;font-size:15px;line-height:24px">${escapeHtml(subjectLine)}</p>` : ""}
+${message ? `<blockquote style="margin:18px 0;padding:12px 16px;border-left:3px solid #2563eb;background:#eff6ff;color:#334155">${escapeHtml(message)}</blockquote>` : ""}
+${actionContent("Review and sign", input.signingLink, `This secure invitation expires at ${escapeHtml(input.expiresAt)} (UTC).`)}
+<p style="margin:18px 0 0;color:#64748b;font-size:13px;line-height:20px">Do not forward this invitation. It is restricted to the intended recipient and issued agreement.</p>`;
+    const text = `${recipient}\n\n${input.creatorName ? `${input.creatorName} has invited you` : "You have been invited"} to review and sign "${input.envelopeTitle}".\n\n${subjectLine}\n${message ? `\n${message}\n` : ""}\nReview and sign: ${input.signingLink}\n\nThis invitation expires at ${input.expiresAt} (UTC).`;
+    return {
+        subject: subjectLine.slice(0, 200),
+        ...renderLayout(config, "Review and sign", body, text),
+    };
+};
+
+export const renderCompletionEmail = (
+    config: EmailTemplateConfig,
+    input: {
+        recipientName: string;
+        envelopeTitle: string;
+        revisionNumber: number;
+        completedAt: string;
+        linkExpiresAt: string;
+        completedDocumentLink: string;
+    }
+): RenderedEmail => {
+    const recipient = greeting(input.recipientName);
+    const body = `<p style="margin:0 0 18px;color:#334155;font-size:15px;line-height:24px">${escapeHtml(recipient)} Everyone required has completed <strong>${escapeHtml(input.envelopeTitle)}</strong> (revision ${input.revisionNumber}).</p>
+<p style="margin:0 0 18px;color:#334155;font-size:15px;line-height:24px">The signed document is ready. This private link is assigned to you and expires at ${escapeHtml(input.linkExpiresAt)} (UTC).</p>
+${actionContent("View completed document", input.completedDocumentLink, `Signing completed at ${escapeHtml(input.completedAt)} (UTC).`) }
+<p style="margin:18px 0 0;color:#64748b;font-size:13px;line-height:20px">Do not forward this link. It grants access to the completed agreement.</p>`;
+    const text = `${recipient}\n\nEveryone required has completed "${input.envelopeTitle}" (revision ${input.revisionNumber}).\n\nView the signed document: ${input.completedDocumentLink}\n\nSigning completed at ${input.completedAt} (UTC). This private link expires at ${input.linkExpiresAt} (UTC). Do not forward it.`;
+    return {
+        subject: `Completed: ${input.envelopeTitle.replace(/[\r\n]+/g, " ").trim()}`.slice(0, 200),
+        ...renderLayout(config, "Agreement completed", body, text),
+    };
+};
+
+export const renderRecipientActionEmail = (
+    config: EmailTemplateConfig,
+    input: {
+        name: string;
+        signerName: string;
+        documentTitle: string;
+        action: "signed" | "approved";
+        creatorNotice: boolean;
+        completedAt: string;
+    },
+): RenderedEmail => {
+    const title = input.documentTitle.replace(/[\r\n]+/g, " ").trim();
+    const summary = input.creatorNotice
+        ? `${input.signerName} ${input.action} “${title}”.`
+        : `We recorded that you ${input.action} “${title}”.`;
+    const details = `Recorded at ${input.completedAt} (UTC). The completed PDF is shared separately once all required actions and document processing are complete.`;
+    return {
+        subject: `${input.creatorNotice ? "Recipient activity" : "Your signing receipt"} · ${title}`.slice(0, 200),
+        ...renderLayout(config, input.creatorNotice ? "Recipient activity" : "Your signing receipt",
+            `<p>${escapeHtml(greeting(input.name))} ${escapeHtml(summary)}</p><p>${escapeHtml(details)}</p>`,
+            `${greeting(input.name)}\n\n${summary}\n\n${details}`),
+    };
+};
+
 export const emailTemplateRenderers = {
     verification: renderVerificationEmail,
     welcome: renderWelcomeEmail,

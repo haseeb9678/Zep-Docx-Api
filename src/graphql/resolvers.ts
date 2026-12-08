@@ -8,10 +8,30 @@ import {
     userResolvers,
 } from "../modules/users/user.resolver.js";
 import { authResolvers } from "../modules/auth/auth.resolver.js";
+import { fileResolvers } from "../modules/files/file.resolvers.js";
+import { envelopeResolvers } from "../modules/envelopes/envelope.resolvers.js";
+import { documentResolvers } from "../modules/documents/document.resolvers.js";
+import { recipientResolvers } from "../modules/recipients/recipient.resolvers.js";
+import { fieldResolvers } from "../modules/fields/field.resolvers.js";
+import { revisionResolvers } from "../modules/revisions/revision.resolvers.js";
+import { templateResolvers } from "../modules/templates/template.resolvers.js";
+import { signingResolvers } from "../modules/signing/signing.resolvers.js";
+import { finalizationResolvers } from "../modules/finalization/finalization.resolvers.js";
+import { activityResolvers } from "../modules/activity/activity.resolvers.js";
 
 // Merge feature resolvers
 export const resolvers = mergeResolvers([
     healthResolvers,
     userResolvers,
     authResolvers,
+    envelopeResolvers,
+    documentResolvers,
+    recipientResolvers,
+    fieldResolvers,
+    revisionResolvers,
+    templateResolvers,
+    signingResolvers,
+    finalizationResolvers,
+    fileResolvers,
+    activityResolvers,
 ]);

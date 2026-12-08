@@ -1,0 +1,4328 @@
+{
+  "info": {
+    "name": "Zep docx REST API",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Source-derived contracts. Import the Local environment. Run the internship workflow folder on isolated test data. Run reference and negative requests individually. Messaging and workflow cron requests require allowSend=true."
+  },
+  "item": [
+    {
+      "name": "1. Authenticate (GraphQL)",
+      "item": [
+        {
+          "name": "Register",
+          "request": {
+            "method": "POST",
+            "url": "{{graphqlUrl}}",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"mutation Register($input: RegisterInput!) {\\n  register(input: $input) {\\n    accessToken\\n    user {\\n      id\\n      email\\n      firstName\\n      lastName\\n      avatarUrl\\n      role\\n      status\\n      emailVerifiedAt\\n      lastLoginAt\\n      createdAt\\n      updatedAt\\n    }\\n    emailDeliveryStatus\\n  }\\n}\",\n  \"operationName\": \"Register\",\n  \"variables\": {\n    \"input\": {\n      \"firstName\": \"{{creatorFirstName}}\",\n      \"lastName\": \"{{creatorLastName}}\",\n      \"email\": \"{{creatorEmail}}\",\n      \"password\": \"{{creatorPassword}}\"\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Implements mutation register. See the corresponding API reference entry for prerequisites and errors."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.environment.get(\"allowSend\") !== \"true\") { console.warn(\"Request skipped. Set allowSend=true only in an authorized isolated mail-sink environment.\"); pm.execution.skipRequest(); }"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"No GraphQL errors\", () => pm.expect(body.errors).to.be.undefined);",
+                  "const data = body.data?.[\"register\"];",
+                  "const accessToken = data?.[\"accessToken\"];",
+                  "if (accessToken !== undefined && accessToken !== null) pm.environment.set(\"accessToken\", String(accessToken));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Login",
+          "request": {
+            "method": "POST",
+            "url": "{{graphqlUrl}}",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"mutation Login($input: LoginInput!) {\\n  login(input: $input) {\\n    accessToken\\n    user {\\n      id\\n      email\\n      firstName\\n      lastName\\n      avatarUrl\\n      role\\n      status\\n      emailVerifiedAt\\n      lastLoginAt\\n      createdAt\\n      updatedAt\\n    }\\n    emailDeliveryStatus\\n  }\\n}\",\n  \"operationName\": \"Login\",\n  \"variables\": {\n    \"input\": {\n      \"email\": \"{{creatorEmail}}\",\n      \"password\": \"{{creatorPassword}}\"\n    }\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Implements mutation login. See the corresponding API reference entry for prerequisites and errors."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"No GraphQL errors\", () => pm.expect(body.errors).to.be.undefined);",
+                  "const data = body.data?.[\"login\"];",
+                  "const accessToken = data?.[\"accessToken\"];",
+                  "if (accessToken !== undefined && accessToken !== null) pm.environment.set(\"accessToken\", String(accessToken));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Me",
+          "request": {
+            "method": "POST",
+            "url": "{{graphqlUrl}}",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"query Me {\\n  me {\\n    id\\n    email\\n    firstName\\n    lastName\\n    avatarUrl\\n    role\\n    status\\n    emailVerifiedAt\\n    lastLoginAt\\n    createdAt\\n    updatedAt\\n  }\\n}\",\n  \"operationName\": \"Me\",\n  \"variables\": {}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Implements query me. See the corresponding API reference entry for prerequisites and errors."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"No GraphQL errors\", () => pm.expect(body.errors).to.be.undefined);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Refresh Token",
+          "request": {
+            "method": "POST",
+            "url": "{{graphqlUrl}}",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"mutation RefreshToken {\\n  refreshToken {\\n    accessToken\\n    user {\\n      id\\n      email\\n      firstName\\n      lastName\\n      avatarUrl\\n      role\\n      status\\n      emailVerifiedAt\\n      lastLoginAt\\n      createdAt\\n      updatedAt\\n    }\\n    emailDeliveryStatus\\n  }\\n}\",\n  \"operationName\": \"RefreshToken\",\n  \"variables\": {}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Implements mutation refreshToken. See the corresponding API reference entry for prerequisites and errors."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"No GraphQL errors\", () => pm.expect(body.errors).to.be.undefined);",
+                  "const data = body.data?.[\"refreshToken\"];",
+                  "const accessToken = data?.[\"accessToken\"];",
+                  "if (accessToken !== undefined && accessToken !== null) pm.environment.set(\"accessToken\", String(accessToken));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Verify Email",
+          "request": {
+            "method": "POST",
+            "url": "{{graphqlUrl}}",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"query\": \"mutation VerifyEmail($token: String!) {\\n  verifyEmail(token: $token)\\n}\",\n  \"operationName\": \"VerifyEmail\",\n  \"variables\": {\n    \"token\": \"{{verificationToken}}\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "description": "Implements mutation verifyEmail. See the corresponding API reference entry for prerequisites and errors."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"No GraphQL errors\", () => pm.expect(body.errors).to.be.undefined);"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "description": "Existing accounts can start at Login. Register and Verify Email are optional for an active account. Use Postman’s cookie jar for Refresh Token."
+    },
+    {
+      "name": "2. Internship Agreement workflow",
+      "item": [
+        {
+          "name": "Create Envelope",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/envelopes",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}",
+                "type": "text"
+              }
+            ],
+            "description": "POST /api/v1/envelopes. See the API reference for prerequisites and errors.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Internship Agreement\",\n  \"subject\": \"Please sign the internship agreement\",\n  \"message\": \"Maya and Eli, please review and sign the attached agreement.\",\n  \"signingMode\": \"SEQUENTIAL\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"idempotencyKey\", pm.environment.get(\"idempotencyKey\") || pm.variables.replaceIn(\"{{$guid}}\"));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));",
+                  "const data = body.data;",
+                  "const envelopeId = data?.[\"id\"];",
+                  "if (envelopeId !== undefined && envelopeId !== null) pm.environment.set(\"envelopeId\", String(envelopeId));",
+                  "const configurationVersion = data?.[\"configurationVersion\"];",
+                  "if (configurationVersion !== undefined && configurationVersion !== null) pm.environment.set(\"configurationVersion\", String(configurationVersion));",
+                  "const structuralVersion = data?.[\"structuralVersion\"];",
+                  "if (structuralVersion !== undefined && structuralVersion !== null) pm.environment.set(\"structuralVersion\", String(structuralVersion));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Request File Upload",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/files/uploads",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "description": "POST /api/v1/files/uploads. See the API reference for prerequisites and errors.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"filename\": \"{{pdfName}}\",\n  \"mimeType\": \"application/pdf\",\n  \"sizeBytes\": {{pdfSizeBytes}},\n  \"purpose\": \"SOURCE_PDF\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));",
+                  "const data = body.data;",
+                  "const assetId = data?.[\"asset\"]?.[\"id\"];",
+                  "if (assetId !== undefined && assetId !== null) pm.environment.set(\"assetId\", String(assetId));",
+                  "const uploadUrl = data?.[\"uploadUrl\"];",
+                  "if (uploadUrl !== undefined && uploadUrl !== null) pm.environment.set(\"uploadUrl\", String(uploadUrl));",
+                  "const uploadContentType = Object.entries(data?.requiredHeaders || {}).find(([h]) => h.toLowerCase() === \"content-type\")?.[1];",
+                  "if (uploadContentType !== undefined && uploadContentType !== null) pm.environment.set(\"uploadContentType\", String(uploadContentType));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Upload fixture bytes to object storage",
+          "request": {
+            "method": "PUT",
+            "url": "{{uploadUrl}}",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "{{uploadContentType}}",
+                "type": "text"
+              }
+            ],
+            "body": {
+              "mode": "file",
+              "file": {
+                "src": ""
+              }
+            },
+            "description": "Select the PDF or PNG fixture as a binary file. Use the presigned method and every required header exactly as returned. Never forward the API bearer token."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Confirm File Upload",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/files/{{assetId}}/confirm",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "description": "POST /api/v1/files/:id/confirm. See the API reference for prerequisites and errors."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "File Asset",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/files/{{assetId}}",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "description": "GET /api/v1/files/:id. See the API reference for prerequisites and errors."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Add Document",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/document",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}",
+                "type": "text"
+              }
+            ],
+            "description": "POST /api/v1/envelopes/:id/document. See the API reference for prerequisites and errors.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"assetId\": \"{{assetId}}\",\n  \"name\": \"{{pdfName}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"idempotencyKey\", pm.environment.get(\"idempotencyKey\") || pm.variables.replaceIn(\"{{$guid}}\"));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));",
+                  "const data = body.data;",
+                  "const documentId = data?.[\"document\"]?.[\"id\"];",
+                  "if (documentId !== undefined && documentId !== null) pm.environment.set(\"documentId\", String(documentId));",
+                  "const configurationVersion = data?.[\"configurationVersion\"];",
+                  "if (configurationVersion !== undefined && configurationVersion !== null) pm.environment.set(\"configurationVersion\", String(configurationVersion));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Document",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/document",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "description": "GET /api/v1/envelopes/:id/document. See the API reference for prerequisites and errors."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Request File Download",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/files/{{assetId}}/download",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "description": "POST /api/v1/files/:id/download. See the API reference for prerequisites and errors."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));",
+                  "const data = body.data;",
+                  "const downloadUrl = data?.[\"downloadUrl\"];",
+                  "if (downloadUrl !== undefined && downloadUrl !== null) pm.environment.set(\"downloadUrl\", String(downloadUrl));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Download source PDF from object storage",
+          "request": {
+            "method": "GET",
+            "url": "{{downloadUrl}}",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [],
+            "description": "Use the returned signed URL before it expires. The URL itself authorizes the fetch."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Add Maya Chen (creator as signer)",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/recipients",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}",
+                "type": "text"
+              }
+            ],
+            "description": "POST /api/v1/envelopes/:id/recipients. See the API reference for prerequisites and errors.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Maya Chen\",\n  \"email\": \"{{recipientEmail1}}\",\n  \"role\": \"SIGNER\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"idempotencyKey\", pm.environment.get(\"idempotencyKey\") || pm.variables.replaceIn(\"{{$guid}}\"));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));",
+                  "const data = body.data;",
+                  "const recipientId1 = data?.[\"recipient\"]?.[\"id\"];",
+                  "if (recipientId1 !== undefined && recipientId1 !== null) pm.environment.set(\"recipientId1\", String(recipientId1));",
+                  "const configurationVersion = data?.[\"configurationVersion\"];",
+                  "if (configurationVersion !== undefined && configurationVersion !== null) pm.environment.set(\"configurationVersion\", String(configurationVersion));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Add Eli Morgan",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/recipients",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}",
+                "type": "text"
+              }
+            ],
+            "description": "POST /api/v1/envelopes/:id/recipients. See the API reference for prerequisites and errors.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Eli Morgan\",\n  \"email\": \"{{recipientEmail2}}\",\n  \"role\": \"SIGNER\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"idempotencyKey\", pm.environment.get(\"idempotencyKey\") || pm.variables.replaceIn(\"{{$guid}}\"));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));",
+                  "const data = body.data;",
+                  "const recipientId2 = data?.[\"recipient\"]?.[\"id\"];",
+                  "if (recipientId2 !== undefined && recipientId2 !== null) pm.environment.set(\"recipientId2\", String(recipientId2));",
+                  "const configurationVersion = data?.[\"configurationVersion\"];",
+                  "if (configurationVersion !== undefined && configurationVersion !== null) pm.environment.set(\"configurationVersion\", String(configurationVersion));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Recipients",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/recipients",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "description": "GET /api/v1/envelopes/:id/recipients. See the API reference for prerequisites and errors."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Update Signing Order",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/recipients/order",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "description": "PATCH /api/v1/envelopes/:id/recipients/order. See the API reference for prerequisites and errors.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"signingMode\": \"SEQUENTIAL\",\n  \"recipientIds\": [\n    \"{{recipientId1}}\",\n    \"{{recipientId2}}\"\n  ],\n  \"expectedConfigurationVersion\": {{configurationVersion}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));",
+                  "const data = body.data;",
+                  "const configurationVersion = data?.[\"configurationVersion\"];",
+                  "if (configurationVersion !== undefined && configurationVersion !== null) pm.environment.set(\"configurationVersion\", String(configurationVersion));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Read latest structural version",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "description": "GET /api/v1/envelopes/:id. See the API reference for prerequisites and errors."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));",
+                  "const data = body.data;",
+                  "const configurationVersion = data?.[\"configurationVersion\"];",
+                  "if (configurationVersion !== undefined && configurationVersion !== null) pm.environment.set(\"configurationVersion\", String(configurationVersion));",
+                  "const structuralVersion = data?.[\"structuralVersion\"];",
+                  "if (structuralVersion !== undefined && structuralVersion !== null) pm.environment.set(\"structuralVersion\", String(structuralVersion));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Add Maya’s signature field",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/fields",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}",
+                "type": "text"
+              }
+            ],
+            "description": "POST /api/v1/envelopes/:id/fields. See the API reference for prerequisites and errors.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"recipientId\": \"{{recipientId1}}\",\n  \"type\": \"SIGNATURE\",\n  \"label\": \"HR signature\",\n  \"pageNumber\": 1,\n  \"x\": 0.1,\n  \"y\": 0.55,\n  \"width\": 0.3,\n  \"height\": 0.08,\n  \"required\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"idempotencyKey\", pm.environment.get(\"idempotencyKey\") || pm.variables.replaceIn(\"{{$guid}}\"));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));",
+                  "const data = body.data;",
+                  "const fieldId1 = data?.[\"fields\"]?.[\"0\"]?.[\"id\"];",
+                  "if (fieldId1 !== undefined && fieldId1 !== null) pm.environment.set(\"fieldId1\", String(fieldId1));",
+                  "const structuralVersion = data?.[\"structuralVersion\"];",
+                  "if (structuralVersion !== undefined && structuralVersion !== null) pm.environment.set(\"structuralVersion\", String(structuralVersion));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Add Eli’s signature field",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/fields",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}",
+                "type": "text"
+              }
+            ],
+            "description": "POST /api/v1/envelopes/:id/fields. See the API reference for prerequisites and errors.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"recipientId\": \"{{recipientId2}}\",\n  \"type\": \"SIGNATURE\",\n  \"label\": \"Intern signature\",\n  \"pageNumber\": 1,\n  \"x\": 0.1,\n  \"y\": 0.72,\n  \"width\": 0.3,\n  \"height\": 0.08,\n  \"required\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"idempotencyKey\", pm.environment.get(\"idempotencyKey\") || pm.variables.replaceIn(\"{{$guid}}\"));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));",
+                  "const data = body.data;",
+                  "const fieldId2 = data?.[\"fields\"]?.[\"0\"]?.[\"id\"];",
+                  "if (fieldId2 !== undefined && fieldId2 !== null) pm.environment.set(\"fieldId2\", String(fieldId2));",
+                  "const structuralVersion = data?.[\"structuralVersion\"];",
+                  "if (structuralVersion !== undefined && structuralVersion !== null) pm.environment.set(\"structuralVersion\", String(structuralVersion));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Move signatures and add name and date as one batch",
+          "request": {
+            "method": "PUT",
+            "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/fields/batch",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}",
+                "type": "text"
+              }
+            ],
+            "description": "PUT /api/v1/envelopes/:id/fields/batch. See the API reference for prerequisites and errors.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedStructuralVersion\": {{structuralVersion}},\n  \"operations\": [\n    {\n      \"operation\": \"UPDATE\",\n      \"field\": {\n        \"recipientId\": \"{{recipientId1}}\",\n        \"type\": \"SIGNATURE\",\n        \"label\": \"HR signature\",\n        \"pageNumber\": 1,\n        \"x\": 0.1,\n        \"y\": 0.57,\n        \"width\": 0.3,\n        \"height\": 0.08,\n        \"required\": true,\n        \"id\": \"{{fieldId1}}\"\n      }\n    },\n    {\n      \"operation\": \"UPDATE\",\n      \"field\": {\n        \"recipientId\": \"{{recipientId2}}\",\n        \"type\": \"SIGNATURE\",\n        \"label\": \"Intern signature\",\n        \"pageNumber\": 1,\n        \"x\": 0.1,\n        \"y\": 0.74,\n        \"width\": 0.3,\n        \"height\": 0.08,\n        \"required\": true,\n        \"id\": \"{{fieldId2}}\"\n      }\n    },\n    {\n      \"operation\": \"CREATE\",\n      \"field\": {\n        \"recipientId\": \"{{recipientId2}}\",\n        \"type\": \"FULL_NAME\",\n        \"label\": \"Intern full name\",\n        \"pageNumber\": 1,\n        \"x\": 0.1,\n        \"y\": 0.34,\n        \"width\": 0.3,\n        \"height\": 0.08,\n        \"required\": true\n      }\n    },\n    {\n      \"operation\": \"CREATE\",\n      \"field\": {\n        \"recipientId\": \"{{recipientId2}}\",\n        \"type\": \"DATE_SIGNED\",\n        \"label\": \"Intern signing date\",\n        \"pageNumber\": 1,\n        \"x\": 0.1,\n        \"y\": 0.84,\n        \"width\": 0.3,\n        \"height\": 0.08,\n        \"required\": true,\n        \"readOnly\": true,\n        \"valueSource\": \"SYSTEM\"\n      }\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"idempotencyKey\", pm.environment.get(\"idempotencyKey\") || pm.variables.replaceIn(\"{{$guid}}\"));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));",
+                  "const data = body.data;",
+                  "const structuralVersion = data?.[\"structuralVersion\"];",
+                  "if (structuralVersion !== undefined && structuralVersion !== null) pm.environment.set(\"structuralVersion\", String(structuralVersion));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Fields",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/fields",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "description": "GET /api/v1/envelopes/:id/fields. See the API reference for prerequisites and errors."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Set invitation message and expiration",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "description": "PATCH /api/v1/envelopes/:id. See the API reference for prerequisites and errors.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedConfigurationVersion\": {{configurationVersion}},\n  \"expiresAt\": \"{{expirationAt}}\",\n  \"message\": \"Maya and Eli, please review and sign the attached agreement.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));",
+                  "const data = body.data;",
+                  "const configurationVersion = data?.[\"configurationVersion\"];",
+                  "if (configurationVersion !== undefined && configurationVersion !== null) pm.environment.set(\"configurationVersion\", String(configurationVersion));",
+                  "const structuralVersion = data?.[\"structuralVersion\"];",
+                  "if (structuralVersion !== undefined && structuralVersion !== null) pm.environment.set(\"structuralVersion\", String(structuralVersion));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Review envelope",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "description": "GET /api/v1/envelopes/:id. See the API reference for prerequisites and errors."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));",
+                  "const data = body.data;",
+                  "const configurationVersion = data?.[\"configurationVersion\"];",
+                  "if (configurationVersion !== undefined && configurationVersion !== null) pm.environment.set(\"configurationVersion\", String(configurationVersion));",
+                  "const structuralVersion = data?.[\"structuralVersion\"];",
+                  "if (structuralVersion !== undefined && structuralVersion !== null) pm.environment.set(\"structuralVersion\", String(structuralVersion));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Validate Envelope",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/validate",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "description": "POST /api/v1/envelopes/:id/validate. See the API reference for prerequisites and errors."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));",
+                  "const data = body.data;",
+                  "const configurationVersion = data?.[\"configurationVersion\"];",
+                  "if (configurationVersion !== undefined && configurationVersion !== null) pm.environment.set(\"configurationVersion\", String(configurationVersion));",
+                  "const structuralVersion = data?.[\"structuralVersion\"];",
+                  "if (structuralVersion !== undefined && structuralVersion !== null) pm.environment.set(\"structuralVersion\", String(structuralVersion));",
+                  "pm.test(\"Envelope validation passes\", () => pm.expect(body.data?.valid).to.equal(true));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Send Envelope",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/send",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}",
+                "type": "text"
+              }
+            ],
+            "description": "POST /api/v1/envelopes/:id/send. See the API reference for prerequisites and errors.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedConfigurationVersion\": {{configurationVersion}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.environment.get(\"allowSend\") !== \"true\") { console.warn(\"Request skipped. Set allowSend=true only in an authorized isolated mail-sink environment.\"); pm.execution.skipRequest(); }",
+                  "pm.variables.set(\"idempotencyKey\", pm.environment.get(\"idempotencyKey\") || pm.variables.replaceIn(\"{{$guid}}\"));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));",
+                  "const data = body.data;",
+                  "const revisionId = data?.[\"revisionId\"];",
+                  "if (revisionId !== undefined && revisionId !== null) pm.environment.set(\"revisionId\", String(revisionId));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Verify sent state",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "description": "GET /api/v1/envelopes/:id. See the API reference for prerequisites and errors."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));",
+                  "const data = body.data;",
+                  "const configurationVersion = data?.[\"configurationVersion\"];",
+                  "if (configurationVersion !== undefined && configurationVersion !== null) pm.environment.set(\"configurationVersion\", String(configurationVersion));",
+                  "const structuralVersion = data?.[\"structuralVersion\"];",
+                  "if (structuralVersion !== undefined && structuralVersion !== null) pm.environment.set(\"structuralVersion\", String(structuralVersion));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Verify revision recipients and invitation progress",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/revisions/{{revisionId}}",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "description": "GET /api/v1/envelopes/:id/revisions/:revisionId. See the API reference for prerequisites and errors."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      "description": "Set pdfSizeBytes to the actual fixture size, choose the binary PDF in the PUT, and set expirationAt to a future ISO timestamp. Set allowSend=true only if email delivery is authorized. Use a fresh environment or clear stored IDs before repeating."
+    },
+    {
+      "name": "3. Reference requests (run individually)",
+      "item": [
+        {
+          "name": "Finalization",
+          "item": [
+            {
+              "name": "Finalization Status",
+              "request": {
+                "method": "GET",
+                "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/revisions/{{revisionId}}/finalization",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [],
+                "description": "GET /api/v1/envelopes/:id/revisions/:revisionId/finalization. See the API reference for prerequisites and errors."
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Envelope Artifacts",
+              "request": {
+                "method": "GET",
+                "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/revisions/{{revisionId}}/artifacts",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [],
+                "description": "GET /api/v1/envelopes/:id/revisions/:revisionId/artifacts. See the API reference for prerequisites and errors."
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Signed Document Download Url",
+              "request": {
+                "method": "GET",
+                "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/revisions/{{revisionId}}/signed-document",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [],
+                "description": "GET /api/v1/envelopes/:id/revisions/:revisionId/signed-document. See the API reference for prerequisites and errors."
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Audit Certificate Download Url",
+              "request": {
+                "method": "GET",
+                "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/revisions/{{revisionId}}/audit-certificate",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [],
+                "description": "GET /api/v1/envelopes/:id/revisions/:revisionId/audit-certificate. See the API reference for prerequisites and errors."
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Retry Finalization",
+              "request": {
+                "method": "POST",
+                "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/revisions/{{revisionId}}/finalization/retry",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{idempotencyKey}}",
+                    "type": "text"
+                  }
+                ],
+                "description": "POST /api/v1/envelopes/:id/revisions/:revisionId/finalization/retry. See the API reference for prerequisites and errors."
+              },
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.variables.set(\"idempotencyKey\", pm.environment.get(\"idempotencyKey\") || pm.variables.replaceIn(\"{{$guid}}\"));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "description": "Reference operations. Run each with its applicable fixture and permission."
+        },
+        {
+          "name": "Templates",
+          "item": [
+            {
+              "name": "Save Envelope As Template",
+              "request": {
+                "method": "POST",
+                "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/save-as-template",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{idempotencyKey}}",
+                    "type": "text"
+                  }
+                ],
+                "description": "POST /api/v1/envelopes/:id/save-as-template. See the API reference for prerequisites and errors.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Internship template\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.variables.set(\"idempotencyKey\", pm.environment.get(\"idempotencyKey\") || pm.variables.replaceIn(\"{{$guid}}\"));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "My Templates",
+              "request": {
+                "method": "GET",
+                "url": "{{baseUrl}}/api/v1/templates?first=20",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [],
+                "description": "GET /api/v1/templates. See the API reference for prerequisites and errors."
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Create Template",
+              "request": {
+                "method": "POST",
+                "url": "{{baseUrl}}/api/v1/templates",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{idempotencyKey}}",
+                    "type": "text"
+                  }
+                ],
+                "description": "POST /api/v1/templates. See the API reference for prerequisites and errors.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Internship template\",\n  \"subject\": \"Please sign the internship agreement\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.variables.set(\"idempotencyKey\", pm.environment.get(\"idempotencyKey\") || pm.variables.replaceIn(\"{{$guid}}\"));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));",
+                      "const data = body.data;",
+                      "const templateId = data?.[\"id\"];",
+                      "if (templateId !== undefined && templateId !== null) pm.environment.set(\"templateId\", String(templateId));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Template",
+              "request": {
+                "method": "GET",
+                "url": "{{baseUrl}}/api/v1/templates/{{templateId}}",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [],
+                "description": "GET /api/v1/templates/:id. See the API reference for prerequisites and errors."
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Update Template",
+              "request": {
+                "method": "PATCH",
+                "url": "{{baseUrl}}/api/v1/templates/{{templateId}}",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "description": "PATCH /api/v1/templates/:id. See the API reference for prerequisites and errors.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"description\": \"Internship program\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Delete Template",
+              "request": {
+                "method": "DELETE",
+                "url": "{{baseUrl}}/api/v1/templates/{{templateId}}",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [],
+                "description": "DELETE /api/v1/templates/:id. See the API reference for prerequisites and errors."
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 204\", () => pm.response.to.have.status(204));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Duplicate Template",
+              "request": {
+                "method": "POST",
+                "url": "{{baseUrl}}/api/v1/templates/{{templateId}}/duplicate",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{idempotencyKey}}",
+                    "type": "text"
+                  }
+                ],
+                "description": "POST /api/v1/templates/:id/duplicate. See the API reference for prerequisites and errors.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Internship template copy\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.variables.set(\"idempotencyKey\", pm.environment.get(\"idempotencyKey\") || pm.variables.replaceIn(\"{{$guid}}\"));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Validate Template",
+              "request": {
+                "method": "POST",
+                "url": "{{baseUrl}}/api/v1/templates/{{templateId}}/validate",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [],
+                "description": "POST /api/v1/templates/:id/validate. See the API reference for prerequisites and errors."
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Create Envelope From Template",
+              "request": {
+                "method": "POST",
+                "url": "{{baseUrl}}/api/v1/templates/{{templateId}}/envelopes",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{idempotencyKey}}",
+                    "type": "text"
+                  }
+                ],
+                "description": "POST /api/v1/templates/:id/envelopes. See the API reference for prerequisites and errors.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"expectedConfigurationVersion\": {{configurationVersion}},\n  \"title\": \"Internship Agreement\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.variables.set(\"idempotencyKey\", pm.environment.get(\"idempotencyKey\") || pm.variables.replaceIn(\"{{$guid}}\"));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "description": "Reference operations. Run each with its applicable fixture and permission."
+        },
+        {
+          "name": "Revisions",
+          "item": [
+            {
+              "name": "Reissue Envelope",
+              "request": {
+                "method": "POST",
+                "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/reissue",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{idempotencyKey}}",
+                    "type": "text"
+                  }
+                ],
+                "description": "POST /api/v1/envelopes/:id/reissue. See the API reference for prerequisites and errors.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"expectedConfigurationVersion\": {{configurationVersion}},\n  \"expectedCurrentRevisionId\": \"{{revisionId}}\",\n  \"reason\": \"Corrected agreement terms\",\n  \"confirmReissue\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.environment.get(\"allowSend\") !== \"true\") { console.warn(\"Request skipped. Set allowSend=true only in an authorized isolated mail-sink environment.\"); pm.execution.skipRequest(); }",
+                      "pm.variables.set(\"idempotencyKey\", pm.environment.get(\"idempotencyKey\") || pm.variables.replaceIn(\"{{$guid}}\"));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));",
+                      "const data = body.data;",
+                      "const revisionId = data?.[\"revisionId\"];",
+                      "if (revisionId !== undefined && revisionId !== null) pm.environment.set(\"revisionId\", String(revisionId));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Envelope Revisions",
+              "request": {
+                "method": "GET",
+                "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/revisions?first=20",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [],
+                "description": "GET /api/v1/envelopes/:id/revisions. See the API reference for prerequisites and errors."
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Resend Invitation",
+              "request": {
+                "method": "POST",
+                "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/recipients/{{recipientId1}}/resend",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{idempotencyKey}}",
+                    "type": "text"
+                  }
+                ],
+                "description": "POST /api/v1/envelopes/:id/recipients/:recipientId/resend. See the API reference for prerequisites and errors."
+              },
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.environment.get(\"allowSend\") !== \"true\") { console.warn(\"Request skipped. Set allowSend=true only in an authorized isolated mail-sink environment.\"); pm.execution.skipRequest(); }",
+                      "pm.variables.set(\"idempotencyKey\", pm.environment.get(\"idempotencyKey\") || pm.variables.replaceIn(\"{{$guid}}\"));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Void Envelope",
+              "request": {
+                "method": "POST",
+                "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/void",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{idempotencyKey}}",
+                    "type": "text"
+                  }
+                ],
+                "description": "POST /api/v1/envelopes/:id/void. See the API reference for prerequisites and errors.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"expectedCurrentRevisionId\": \"{{revisionId}}\",\n  \"reason\": \"Test agreement withdrawn\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.variables.set(\"idempotencyKey\", pm.environment.get(\"idempotencyKey\") || pm.variables.replaceIn(\"{{$guid}}\"));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "description": "Reference operations. Run each with its applicable fixture and permission."
+        },
+        {
+          "name": "Fields",
+          "item": [
+            {
+              "name": "Field",
+              "request": {
+                "method": "GET",
+                "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/fields/{{fieldId1}}",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [],
+                "description": "GET /api/v1/envelopes/:id/fields/:fieldId. See the API reference for prerequisites and errors."
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Update Field",
+              "request": {
+                "method": "PATCH",
+                "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/fields/{{fieldId1}}",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "description": "PATCH /api/v1/envelopes/:id/fields/:fieldId. See the API reference for prerequisites and errors.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"y\": 0.57\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Remove Field",
+              "request": {
+                "method": "DELETE",
+                "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/fields/{{fieldId1}}",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [],
+                "description": "DELETE /api/v1/envelopes/:id/fields/:fieldId. See the API reference for prerequisites and errors."
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "description": "Reference operations. Run each with its applicable fixture and permission."
+        },
+        {
+          "name": "Documents",
+          "item": [
+            {
+              "name": "Update Document",
+              "request": {
+                "method": "PATCH",
+                "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/document",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "description": "PATCH /api/v1/envelopes/:id/document. See the API reference for prerequisites and errors.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"name\": \"Internship Agreement – reviewed.pdf\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Replace Document",
+              "request": {
+                "method": "POST",
+                "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/document/replace",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "description": "POST /api/v1/envelopes/:id/document/replace. See the API reference for prerequisites and errors.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"assetId\": \"{{replacementAssetId}}\",\n  \"expectedConfigurationVersion\": {{configurationVersion}},\n  \"clearExistingFields\": false\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Remove Document",
+              "request": {
+                "method": "DELETE",
+                "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/document",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "description": "DELETE /api/v1/envelopes/:id/document. See the API reference for prerequisites and errors.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"clearExistingFields\": false\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "description": "Reference operations. Run each with its applicable fixture and permission."
+        },
+        {
+          "name": "Recipients",
+          "item": [
+            {
+              "name": "Recipient",
+              "request": {
+                "method": "GET",
+                "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/recipients/{{recipientId1}}",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [],
+                "description": "GET /api/v1/envelopes/:id/recipients/:recipientId. See the API reference for prerequisites and errors."
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Update Recipient",
+              "request": {
+                "method": "PATCH",
+                "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/recipients/{{recipientId1}}",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "description": "PATCH /api/v1/envelopes/:id/recipients/:recipientId. See the API reference for prerequisites and errors.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"jobTitle\": \"HR Manager\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Remove Recipient",
+              "request": {
+                "method": "DELETE",
+                "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/recipients/{{recipientId1}}",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "description": "DELETE /api/v1/envelopes/:id/recipients/:recipientId. See the API reference for prerequisites and errors.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"clearAssignedFields\": false\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "description": "Reference operations. Run each with its applicable fixture and permission."
+        },
+        {
+          "name": "Envelopes",
+          "item": [
+            {
+              "name": "My Envelopes",
+              "request": {
+                "method": "GET",
+                "url": "{{baseUrl}}/api/v1/envelopes?first=20",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [],
+                "description": "GET /api/v1/envelopes. See the API reference for prerequisites and errors."
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Delete Envelope",
+              "request": {
+                "method": "DELETE",
+                "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [],
+                "description": "DELETE /api/v1/envelopes/:id. See the API reference for prerequisites and errors."
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 204\", () => pm.response.to.have.status(204));"
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "description": "Reference operations. Run each with its applicable fixture and permission."
+        },
+        {
+          "name": "Files",
+          "item": [
+            {
+              "name": "Cancel File Upload",
+              "request": {
+                "method": "DELETE",
+                "url": "{{baseUrl}}/api/v1/files/{{assetId}}/upload",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{accessToken}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [],
+                "description": "DELETE /api/v1/files/:id/upload. See the API reference for prerequisites and errors."
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 204\", () => pm.response.to.have.status(204));"
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "description": "Reference operations. Run each with its applicable fixture and permission."
+        },
+        {
+          "name": "Signing",
+          "item": [
+            {
+              "name": "Exchange Signing Invitation",
+              "request": {
+                "method": "POST",
+                "url": "{{baseUrl}}/api/v1/signing/exchange",
+                "auth": {
+                  "type": "noauth"
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  }
+                ],
+                "description": "POST /api/v1/signing/exchange. See the API reference for prerequisites and errors.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"invitationToken\": \"{{invitationToken}}\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));",
+                      "const data = body.data;",
+                      "const signingCredential = data?.[\"signingCredential\"];",
+                      "if (signingCredential !== undefined && signingCredential !== null) pm.environment.set(\"signingCredential\", String(signingCredential));",
+                      "const revisionId = data?.[\"revisionId\"];",
+                      "if (revisionId !== undefined && revisionId !== null) pm.environment.set(\"revisionId\", String(revisionId));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Signing Context",
+              "request": {
+                "method": "GET",
+                "url": "{{baseUrl}}/api/v1/signing/context",
+                "auth": {
+                  "type": "noauth"
+                },
+                "header": [
+                  {
+                    "key": "X-Signing-Credential",
+                    "value": "{{signingCredential}}",
+                    "type": "text"
+                  }
+                ],
+                "description": "GET /api/v1/signing/context. See the API reference for prerequisites and errors."
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Signing Fields",
+              "request": {
+                "method": "GET",
+                "url": "{{baseUrl}}/api/v1/signing/fields",
+                "auth": {
+                  "type": "noauth"
+                },
+                "header": [
+                  {
+                    "key": "X-Signing-Credential",
+                    "value": "{{signingCredential}}",
+                    "type": "text"
+                  }
+                ],
+                "description": "GET /api/v1/signing/fields. See the API reference for prerequisites and errors."
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Accept Electronic Consent",
+              "request": {
+                "method": "POST",
+                "url": "{{baseUrl}}/api/v1/signing/consent",
+                "auth": {
+                  "type": "noauth"
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  },
+                  {
+                    "key": "X-Signing-Credential",
+                    "value": "{{signingCredential}}",
+                    "type": "text"
+                  }
+                ],
+                "description": "POST /api/v1/signing/consent. See the API reference for prerequisites and errors.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"confirmElectronicConsent\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Create Signature",
+              "request": {
+                "method": "POST",
+                "url": "{{baseUrl}}/api/v1/signing/signatures",
+                "auth": {
+                  "type": "noauth"
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{idempotencyKey}}",
+                    "type": "text"
+                  },
+                  {
+                    "key": "X-Signing-Credential",
+                    "value": "{{signingCredential}}",
+                    "type": "text"
+                  }
+                ],
+                "description": "POST /api/v1/signing/signatures. See the API reference for prerequisites and errors.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"fieldId\": \"{{fieldId1}}\",\n  \"method\": \"TYPED\",\n  \"adoptedText\": \"Maya Chen\",\n  \"styleId\": \"SCRIPT_2\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.variables.set(\"idempotencyKey\", pm.environment.get(\"idempotencyKey\") || pm.variables.replaceIn(\"{{$guid}}\"));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 201\", () => pm.response.to.have.status(201));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));",
+                      "const data = body.data;",
+                      "const signatureArtifactId = data?.[\"artifactId\"];",
+                      "if (signatureArtifactId !== undefined && signatureArtifactId !== null) pm.environment.set(\"signatureArtifactId\", String(signatureArtifactId));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Save Signing Fields",
+              "request": {
+                "method": "PATCH",
+                "url": "{{baseUrl}}/api/v1/signing/fields/batch",
+                "auth": {
+                  "type": "noauth"
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{idempotencyKey}}",
+                    "type": "text"
+                  },
+                  {
+                    "key": "X-Signing-Credential",
+                    "value": "{{signingCredential}}",
+                    "type": "text"
+                  }
+                ],
+                "description": "PATCH /api/v1/signing/fields/batch. See the API reference for prerequisites and errors.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"updates\": [\n    {\n      \"fieldId\": \"{{fieldId1}}\",\n      \"signatureArtifactId\": \"{{signatureArtifactId}}\"\n    }\n  ]\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.variables.set(\"idempotencyKey\", pm.environment.get(\"idempotencyKey\") || pm.variables.replaceIn(\"{{$guid}}\"));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Validate Signing Submission",
+              "request": {
+                "method": "POST",
+                "url": "{{baseUrl}}/api/v1/signing/validate",
+                "auth": {
+                  "type": "noauth"
+                },
+                "header": [
+                  {
+                    "key": "X-Signing-Credential",
+                    "value": "{{signingCredential}}",
+                    "type": "text"
+                  }
+                ],
+                "description": "POST /api/v1/signing/validate. See the API reference for prerequisites and errors."
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Submit Signature",
+              "request": {
+                "method": "POST",
+                "url": "{{baseUrl}}/api/v1/signing/submit",
+                "auth": {
+                  "type": "noauth"
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{idempotencyKey}}",
+                    "type": "text"
+                  },
+                  {
+                    "key": "X-Signing-Credential",
+                    "value": "{{signingCredential}}",
+                    "type": "text"
+                  }
+                ],
+                "description": "POST /api/v1/signing/submit. See the API reference for prerequisites and errors.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"revisionId\": \"{{revisionId}}\",\n  \"confirmSigningIntent\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.variables.set(\"idempotencyKey\", pm.environment.get(\"idempotencyKey\") || pm.variables.replaceIn(\"{{$guid}}\"));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));",
+                      "const data = body.data;",
+                      "const completionAccessToken = data?.[\"completionAccessToken\"];",
+                      "if (completionAccessToken !== undefined && completionAccessToken !== null) pm.environment.set(\"completionAccessToken\", String(completionAccessToken));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Approve Envelope",
+              "request": {
+                "method": "POST",
+                "url": "{{baseUrl}}/api/v1/signing/approve",
+                "auth": {
+                  "type": "noauth"
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{idempotencyKey}}",
+                    "type": "text"
+                  },
+                  {
+                    "key": "X-Signing-Credential",
+                    "value": "{{signingCredential}}",
+                    "type": "text"
+                  }
+                ],
+                "description": "POST /api/v1/signing/approve. See the API reference for prerequisites and errors.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"revisionId\": \"{{revisionId}}\",\n  \"confirmApproval\": true\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.variables.set(\"idempotencyKey\", pm.environment.get(\"idempotencyKey\") || pm.variables.replaceIn(\"{{$guid}}\"));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "Decline Envelope",
+              "request": {
+                "method": "POST",
+                "url": "{{baseUrl}}/api/v1/signing/decline",
+                "auth": {
+                  "type": "noauth"
+                },
+                "header": [
+                  {
+                    "key": "Content-Type",
+                    "value": "application/json",
+                    "type": "text"
+                  },
+                  {
+                    "key": "Idempotency-Key",
+                    "value": "{{idempotencyKey}}",
+                    "type": "text"
+                  },
+                  {
+                    "key": "X-Signing-Credential",
+                    "value": "{{signingCredential}}",
+                    "type": "text"
+                  }
+                ],
+                "description": "POST /api/v1/signing/decline. See the API reference for prerequisites and errors.",
+                "body": {
+                  "mode": "raw",
+                  "raw": "{\n  \"revisionId\": \"{{revisionId}}\",\n  \"confirmDecline\": true,\n  \"reason\": \"Terms require correction\"\n}",
+                  "options": {
+                    "raw": {
+                      "language": "json"
+                    }
+                  }
+                }
+              },
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.variables.set(\"idempotencyKey\", pm.environment.get(\"idempotencyKey\") || pm.variables.replaceIn(\"{{$guid}}\"));"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "End Signing Session",
+              "request": {
+                "method": "POST",
+                "url": "{{baseUrl}}/api/v1/signing/session/end",
+                "auth": {
+                  "type": "noauth"
+                },
+                "header": [
+                  {
+                    "key": "X-Signing-Credential",
+                    "value": "{{signingCredential}}",
+                    "type": "text"
+                  }
+                ],
+                "description": "POST /api/v1/signing/session/end. See the API reference for prerequisites and errors."
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "description": "Reference operations. Run each with its applicable fixture and permission."
+        },
+        {
+          "name": "Auth",
+          "item": [
+            {
+              "name": "GET /auth/google",
+              "request": {
+                "method": "GET",
+                "url": "{{baseUrl}}/auth/google",
+                "auth": {
+                  "type": "noauth"
+                },
+                "header": [],
+                "description": "GET /auth/google. See the API reference for prerequisites and errors.",
+                "protocolProfileBehavior": {
+                  "followRedirects": false
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 302\", () => pm.response.to.have.status(302));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "GET /auth/google/callback",
+              "request": {
+                "method": "GET",
+                "url": "{{baseUrl}}/auth/google/callback?code={{oauthCode}}&state={{oauthState}}",
+                "auth": {
+                  "type": "noauth"
+                },
+                "header": [],
+                "description": "GET /auth/google/callback. See the API reference for prerequisites and errors.",
+                "protocolProfileBehavior": {
+                  "followRedirects": false
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 302\", () => pm.response.to.have.status(302));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "GET /auth/github",
+              "request": {
+                "method": "GET",
+                "url": "{{baseUrl}}/auth/github",
+                "auth": {
+                  "type": "noauth"
+                },
+                "header": [],
+                "description": "GET /auth/github. See the API reference for prerequisites and errors.",
+                "protocolProfileBehavior": {
+                  "followRedirects": false
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 302\", () => pm.response.to.have.status(302));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "GET /auth/github/callback",
+              "request": {
+                "method": "GET",
+                "url": "{{baseUrl}}/auth/github/callback?code={{oauthCode}}&state={{oauthState}}",
+                "auth": {
+                  "type": "noauth"
+                },
+                "header": [],
+                "description": "GET /auth/github/callback. See the API reference for prerequisites and errors.",
+                "protocolProfileBehavior": {
+                  "followRedirects": false
+                }
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 302\", () => pm.response.to.have.status(302));"
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "description": "Reference operations. Run each with its applicable fixture and permission."
+        },
+        {
+          "name": "Health",
+          "item": [
+            {
+              "name": "Health",
+              "request": {
+                "method": "GET",
+                "url": "{{baseUrl}}/health",
+                "auth": {
+                  "type": "noauth"
+                },
+                "header": [],
+                "description": "GET /health. See the API reference for prerequisites and errors."
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            },
+            {
+              "name": "GET /health/dashboard",
+              "request": {
+                "method": "GET",
+                "url": "{{baseUrl}}/health/dashboard",
+                "auth": {
+                  "type": "noauth"
+                },
+                "header": [],
+                "description": "GET /health/dashboard. See the API reference for prerequisites and errors."
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "description": "Reference operations. Run each with its applicable fixture and permission."
+        },
+        {
+          "name": "Home",
+          "item": [
+            {
+              "name": "GET /",
+              "request": {
+                "method": "GET",
+                "url": "{{baseUrl}}/",
+                "auth": {
+                  "type": "noauth"
+                },
+                "header": [],
+                "description": "GET /. See the API reference for prerequisites and errors."
+              },
+              "event": [
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));"
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "description": "Reference operations. Run each with its applicable fixture and permission."
+        },
+        {
+          "name": "Outbox",
+          "item": [
+            {
+              "name": "GET /api/internal/outbox",
+              "request": {
+                "method": "GET",
+                "url": "{{baseUrl}}/api/internal/outbox",
+                "auth": {
+                  "type": "bearer",
+                  "bearer": [
+                    {
+                      "key": "token",
+                      "value": "{{cronSecret}}",
+                      "type": "string"
+                    }
+                  ]
+                },
+                "header": [],
+                "description": "GET /api/internal/outbox. See the API reference for prerequisites and errors."
+              },
+              "event": [
+                {
+                  "listen": "prerequest",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "if (pm.environment.get(\"allowSend\") !== \"true\") { console.warn(\"Request skipped. Set allowSend=true only in an authorized isolated mail-sink environment.\"); pm.execution.skipRequest(); }"
+                    ]
+                  }
+                },
+                {
+                  "listen": "test",
+                  "script": {
+                    "type": "text/javascript",
+                    "exec": [
+                      "pm.test(\"HTTP 200\", () => pm.response.to.have.status(200));",
+                      "const body = pm.response.json();",
+                      "pm.test(\"REST success\", () => pm.expect(body.success).to.equal(true));"
+                    ]
+                  }
+                }
+              ]
+            }
+          ],
+          "description": "Reference operations. Run each with its applicable fixture and permission."
+        }
+      ]
+    },
+    {
+      "name": "4. Negative examples (run individually)",
+      "item": [
+        {
+          "name": "Missing access token",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [],
+            "description": "Negative fixture. Run individually with the preconditions in the negative testing section."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 401\", () => pm.response.to.have.status(401));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Expected REST error\", () => pm.expect(body.error.code).to.equal(\"UNAUTHENTICATED\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invalid access token",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer invalid-token",
+                "type": "text"
+              }
+            ],
+            "description": "Negative fixture. Run individually with the preconditions in the negative testing section."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 401\", () => pm.response.to.have.status(401));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Expected REST error\", () => pm.expect(body.error.code).to.equal(\"UNAUTHENTICATED\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Expired access token",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}",
+            "auth": {
+              "type": "noauth"
+            },
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{expiredAccessToken}}",
+                "type": "text"
+              }
+            ],
+            "description": "Negative fixture. Run individually with the preconditions in the negative testing section."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 401\", () => pm.response.to.have.status(401));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Expected REST error\", () => pm.expect(body.error.code).to.equal(\"UNAUTHENTICATED\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Another owner’s envelope",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/envelopes/{{foreignEnvelopeId}}",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "description": "Negative fixture. Run individually with the preconditions in the negative testing section."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 404\", () => pm.response.to.have.status(404));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Expected REST error\", () => pm.expect(body.error.code).to.equal(\"NOT_FOUND\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Malformed envelope ID",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/envelopes/not-a-uuid",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "description": "Negative fixture. Run individually with the preconditions in the negative testing section."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Expected REST error\", () => pm.expect(body.error.code).to.equal(\"BAD_USER_INPUT\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Malformed recipient ID",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/recipients/not-a-uuid",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [],
+            "description": "Negative fixture. Run individually with the preconditions in the negative testing section."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Expected REST error\", () => pm.expect(body.error.code).to.equal(\"BAD_USER_INPUT\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invalid recipient email",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/recipients",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}",
+                "type": "text"
+              }
+            ],
+            "description": "Negative fixture. Run individually with the preconditions in the negative testing section.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Maya Chen\",\n  \"email\": \"invalid-email\",\n  \"role\": \"SIGNER\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"idempotencyKey\", pm.environment.get(\"idempotencyKey\") || pm.variables.replaceIn(\"{{$guid}}\"));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Expected REST error\", () => pm.expect(body.error.code).to.equal(\"BAD_USER_INPUT\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unsupported MIME type",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/files/uploads",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "description": "Negative fixture. Run individually with the preconditions in the negative testing section.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"filename\": \"{{pdfName}}\",\n  \"mimeType\": \"image/png\",\n  \"sizeBytes\": {{pdfSizeBytes}},\n  \"purpose\": \"SOURCE_PDF\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Expected REST error\", () => pm.expect(body.error.code).to.equal(\"BAD_USER_INPUT\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "File over hard schema limit",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/files/uploads",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "description": "Negative fixture. Run individually with the preconditions in the negative testing section.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"filename\": \"{{pdfName}}\",\n  \"mimeType\": \"application/pdf\",\n  \"sizeBytes\": 52428801,\n  \"purpose\": \"SOURCE_PDF\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Expected REST error\", () => pm.expect(body.error.code).to.equal(\"BAD_USER_INPUT\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Unsupported page number zero",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/fields",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}",
+                "type": "text"
+              }
+            ],
+            "description": "Negative fixture. Run individually with the preconditions in the negative testing section.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"recipientId\": \"{{recipientId1}}\",\n  \"type\": \"SIGNATURE\",\n  \"label\": \"HR signature\",\n  \"pageNumber\": 0,\n  \"x\": 0.1,\n  \"y\": 0.55,\n  \"width\": 0.3,\n  \"height\": 0.08,\n  \"required\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"idempotencyKey\", pm.environment.get(\"idempotencyKey\") || pm.variables.replaceIn(\"{{$guid}}\"));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Expected REST error\", () => pm.expect(body.error.code).to.equal(\"BAD_USER_INPUT\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Field exceeds normalized page",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/fields",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}",
+                "type": "text"
+              }
+            ],
+            "description": "Negative fixture. Run individually with the preconditions in the negative testing section.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"recipientId\": \"{{recipientId1}}\",\n  \"type\": \"SIGNATURE\",\n  \"label\": \"HR signature\",\n  \"pageNumber\": 1,\n  \"x\": 0.95,\n  \"y\": 0.55,\n  \"width\": 0.3,\n  \"height\": 0.08,\n  \"required\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"idempotencyKey\", pm.environment.get(\"idempotencyKey\") || pm.variables.replaceIn(\"{{$guid}}\"));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Expected REST error\", () => pm.expect(body.error.code).to.equal(\"BAD_USER_INPUT\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Missing sequential order",
+          "request": {
+            "method": "PATCH",
+            "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/recipients/order",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              }
+            ],
+            "description": "Negative fixture. Run individually with the preconditions in the negative testing section.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"signingMode\": \"SEQUENTIAL\",\n  \"expectedConfigurationVersion\": {{configurationVersion}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Expected REST error\", () => pm.expect(body.error.code).to.equal(\"BAD_USER_INPUT\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Invalid idempotency key",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/envelopes",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{invalidIdempotencyKey}}",
+                "type": "text"
+              }
+            ],
+            "description": "Negative fixture. Run individually with the preconditions in the negative testing section.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"title\": \"Internship Agreement\",\n  \"subject\": \"Please sign the internship agreement\",\n  \"message\": \"Maya and Eli, please review and sign the attached agreement.\",\n  \"signingMode\": \"SEQUENTIAL\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"idempotencyKey\", pm.environment.get(\"idempotencyKey\") || pm.variables.replaceIn(\"{{$guid}}\"));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 400\", () => pm.response.to.have.status(400));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Expected REST error\", () => pm.expect(body.error.code).to.equal(\"BAD_USER_INPUT\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Stale structural version",
+          "request": {
+            "method": "PUT",
+            "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/fields/batch",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}",
+                "type": "text"
+              }
+            ],
+            "description": "Negative fixture. Run individually with the preconditions in the negative testing section.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedStructuralVersion\": 1,\n  \"operations\": [\n    {\n      \"operation\": \"UPDATE\",\n      \"field\": {\n        \"recipientId\": \"{{recipientId1}}\",\n        \"type\": \"SIGNATURE\",\n        \"label\": \"HR signature\",\n        \"pageNumber\": 1,\n        \"x\": 0.1,\n        \"y\": 0.57,\n        \"width\": 0.3,\n        \"height\": 0.08,\n        \"required\": true,\n        \"id\": \"{{fieldId1}}\"\n      }\n    },\n    {\n      \"operation\": \"UPDATE\",\n      \"field\": {\n        \"recipientId\": \"{{recipientId2}}\",\n        \"type\": \"SIGNATURE\",\n        \"label\": \"Intern signature\",\n        \"pageNumber\": 1,\n        \"x\": 0.1,\n        \"y\": 0.74,\n        \"width\": 0.3,\n        \"height\": 0.08,\n        \"required\": true,\n        \"id\": \"{{fieldId2}}\"\n      }\n    },\n    {\n      \"operation\": \"CREATE\",\n      \"field\": {\n        \"recipientId\": \"{{recipientId2}}\",\n        \"type\": \"FULL_NAME\",\n        \"label\": \"Intern full name\",\n        \"pageNumber\": 1,\n        \"x\": 0.1,\n        \"y\": 0.34,\n        \"width\": 0.3,\n        \"height\": 0.08,\n        \"required\": true\n      }\n    },\n    {\n      \"operation\": \"CREATE\",\n      \"field\": {\n        \"recipientId\": \"{{recipientId2}}\",\n        \"type\": \"DATE_SIGNED\",\n        \"label\": \"Intern signing date\",\n        \"pageNumber\": 1,\n        \"x\": 0.1,\n        \"y\": 0.84,\n        \"width\": 0.3,\n        \"height\": 0.08,\n        \"required\": true,\n        \"readOnly\": true,\n        \"valueSource\": \"SYSTEM\"\n      }\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"idempotencyKey\", pm.environment.get(\"idempotencyKey\") || pm.variables.replaceIn(\"{{$guid}}\"));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 409\", () => pm.response.to.have.status(409));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Expected REST error\", () => pm.expect(body.error.code).to.equal(\"CONFLICT\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Second working document",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/document",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}",
+                "type": "text"
+              }
+            ],
+            "description": "Negative fixture. Run individually with the preconditions in the negative testing section.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"assetId\": \"{{assetId}}\",\n  \"name\": \"{{pdfName}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"idempotencyKey\", pm.environment.get(\"idempotencyKey\") || pm.variables.replaceIn(\"{{$guid}}\"));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 409\", () => pm.response.to.have.status(409));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Expected REST error\", () => pm.expect(body.error.code).to.equal(\"CONFLICT\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Send an incomplete draft",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/send",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}",
+                "type": "text"
+              }
+            ],
+            "description": "Negative fixture. Run individually with the preconditions in the negative testing section.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedConfigurationVersion\": {{configurationVersion}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.environment.get(\"allowSend\") !== \"true\") { console.warn(\"Request skipped. Set allowSend=true only in an authorized isolated mail-sink environment.\"); pm.execution.skipRequest(); }",
+                  "pm.variables.set(\"idempotencyKey\", pm.environment.get(\"idempotencyKey\") || pm.variables.replaceIn(\"{{$guid}}\"));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 422\", () => pm.response.to.have.status(422));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Expected REST error\", () => pm.expect(body.error.code).to.equal(\"BAD_USER_INPUT\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Send an already issued envelope with another key",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/send",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}",
+                "type": "text"
+              }
+            ],
+            "description": "Negative fixture. Run individually with the preconditions in the negative testing section.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedConfigurationVersion\": {{configurationVersion}}\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "if (pm.environment.get(\"allowSend\") !== \"true\") { console.warn(\"Request skipped. Set allowSend=true only in an authorized isolated mail-sink environment.\"); pm.execution.skipRequest(); }",
+                  "pm.variables.set(\"idempotencyKey\", pm.environment.get(\"idempotencyKey\") || pm.variables.replaceIn(\"{{$guid}}\"));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 409\", () => pm.response.to.have.status(409));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Expected REST error\", () => pm.expect(body.error.code).to.equal(\"CONFLICT\"));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Stale issued revision",
+          "request": {
+            "method": "POST",
+            "url": "{{baseUrl}}/api/v1/envelopes/{{envelopeId}}/void",
+            "auth": {
+              "type": "bearer",
+              "bearer": [
+                {
+                  "key": "token",
+                  "value": "{{accessToken}}",
+                  "type": "string"
+                }
+              ]
+            },
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey}}",
+                "type": "text"
+              }
+            ],
+            "description": "Negative fixture. Run individually with the preconditions in the negative testing section.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedCurrentRevisionId\": \"ca15f911-d016-47da-8a30-000000000999\",\n  \"reason\": \"Test agreement withdrawn\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.variables.set(\"idempotencyKey\", pm.environment.get(\"idempotencyKey\") || pm.variables.replaceIn(\"{{$guid}}\"));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"HTTP 409\", () => pm.response.to.have.status(409));",
+                  "const body = pm.response.json();",
+                  "pm.test(\"Expected REST error\", () => pm.expect(body.error.code).to.equal(\"CONFLICT\"));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

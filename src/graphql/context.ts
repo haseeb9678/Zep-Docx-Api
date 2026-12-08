@@ -10,6 +10,8 @@ import {
 import type { AccessTokenPayload } from "../common/security/token.js";
 import { logger } from "../config/logger.js";
 import { prisma } from "../infrastructure/database/prisma.js";
+import { createGraphQLLoaders } from "./loaders.js";
+import type { GraphQLLoaders } from "./loaders.js";
 
 type AuthenticationFailureDiagnostic =
     | {
@@ -44,6 +46,7 @@ export interface GraphQLContext {
     res: Response;
     user: AuthenticatedUser | null;
     authenticationFailure: AuthenticationFailureDiagnostic | null;
+    loaders: GraphQLLoaders;
 }
 
 // Context creation arguments
@@ -57,6 +60,7 @@ export const createContext = async ({
     req,
     res,
 }: ContextParams): Promise<GraphQLContext> => {
+    const loaders = createGraphQLLoaders();
     const authorization = req.get("authorization");
     if (!authorization) {
         return {
@@ -66,6 +70,7 @@ export const createContext = async ({
             authenticationFailure: {
                 reason: "authorization_header_missing",
             },
+            loaders,
         };
     }
     const match = /^Bearer ([^\s]+)$/i.exec(authorization);
@@ -77,6 +82,7 @@ export const createContext = async ({
             authenticationFailure: {
                 reason: "authorization_header_malformed",
             },
+            loaders,
         };
     }
 
@@ -102,6 +108,7 @@ export const createContext = async ({
                     tokenValidationClaim: error.diagnostic.claim,
                 }),
             },
+            loaders,
         };
     }
 
@@ -119,6 +126,7 @@ export const createContext = async ({
             res,
             user: null,
             authenticationFailure: { reason: "user_not_found" },
+            loaders,
         };
     }
     if (user.status !== "ACTIVE") {
@@ -127,6 +135,7 @@ export const createContext = async ({
             res,
             user: null,
             authenticationFailure: { reason: "user_inactive" },
+            loaders,
         };
     }
 
@@ -149,6 +158,7 @@ export const createContext = async ({
             res,
             user: null,
             authenticationFailure: { reason: "session_not_found" },
+            loaders,
         };
     }
     if (session.userId !== payload.userId) {
@@ -157,6 +167,7 @@ export const createContext = async ({
             res,
             user: null,
             authenticationFailure: { reason: "session_user_mismatch" },
+            loaders,
         };
     }
     if (session.revoked_at) {
@@ -165,6 +176,7 @@ export const createContext = async ({
             res,
             user: null,
             authenticationFailure: { reason: "session_revoked" },
+            loaders,
         };
     }
 
@@ -175,6 +187,7 @@ export const createContext = async ({
             res,
             user: null,
             authenticationFailure: { reason: "session_absolute_expired" },
+            loaders,
         };
     }
     if (session.expires_at <= now) {
@@ -183,6 +196,7 @@ export const createContext = async ({
             res,
             user: null,
             authenticationFailure: { reason: "session_expired" },
+            loaders,
         };
     }
 
@@ -191,6 +205,7 @@ export const createContext = async ({
         res,
         user: { id: user.id, role: user.role, sessionId: session.id },
         authenticationFailure: null,
+        loaders,
     };
 };
 

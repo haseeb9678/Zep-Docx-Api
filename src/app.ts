@@ -35,6 +35,11 @@ import { authRouter } from "./modules/auth/auth.routes.js";
 import { graphQLRequestHandler } from "./graphql/express.js";
 import { notFoundMiddleware } from "./common/middleware/not-found.middleware.js";
 import { errorMiddleware } from "./common/middleware/error.middleware.js";
+import { fileRouter } from "./modules/files/file.routes.js";
+import { envelopeRouter } from "./modules/envelopes/envelope.routes.js";
+import { templateRouter } from "./modules/templates/template.routes.js";
+import { signingRouter } from "./modules/signing/signing.routes.js";
+import { outboxCronRouter } from "./modules/outbox/outbox-cron.routes.js";
 
 const app = express();
 
@@ -122,6 +127,7 @@ app.use(
             "Authorization",
             "Apollo-Require-Preflight",
             "X-Apollo-Operation-Name",
+            "Idempotency-Key",
         ],
 
         exposedHeaders: [
@@ -142,10 +148,21 @@ app.use(apiRateLimiter);
 app.use(express.json({ limit: "1mb" }));
 
 // GraphQL is initialized once per runtime and is shared by Vercel and standalone.
-app.use("/graphql", graphQLRequestHandler);
+app.use("/graphql", (_req, res, next) => {
+    res.set("Cache-Control", "private, no-store");
+    next();
+}, graphQLRequestHandler);
 
 // REST health endpoints
 app.use("/health", healthRouter);
+app.use("/api/v1/files", fileRouter);
+app.use("/api/v1/envelopes", envelopeRouter);
+app.use("/api/v1/templates", templateRouter);
+app.use("/api/v1/signing", (_req, res, next) => {
+    res.set("Cache-Control", "private, no-store");
+    next();
+}, signingRouter);
+app.use("/api/internal/outbox", outboxCronRouter);
 
 // Authentication redirects and OAuth callbacks
 app.use(authRouter);

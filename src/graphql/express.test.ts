@@ -111,4 +111,24 @@ describe("Express deployment application", () => {
             warnSpy.mockRestore();
         }
     });
+
+    it("requires authentication on both Phase 2 REST resources", async () => {
+        const [envelopes, upload] = await Promise.all([
+            fetch(`${baseUrl}/api/v1/envelopes`),
+            fetch(`${baseUrl}/api/v1/files/uploads`, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({}),
+            }),
+        ]);
+        const [envelopeBody, fileBody] = await Promise.all([
+            envelopes.json() as Promise<{ error?: { code?: string } }>,
+            upload.json() as Promise<{ error?: { code?: string } }>,
+        ]);
+
+        expect(envelopes.status).toBe(401);
+        expect(upload.status).toBe(401);
+        expect(envelopeBody.error?.code).toBe("UNAUTHENTICATED");
+        expect(fileBody.error?.code).toBe("UNAUTHENTICATED");
+    });
 });

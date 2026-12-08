@@ -2,8 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import {
     renderNewLoginEmail,
+    renderCompletionEmail,
     renderPasswordChangedEmail,
     renderPasswordResetEmail,
+    renderSigningInvitationEmail,
     renderVerificationEmail,
     renderWelcomeEmail,
 } from "./email.templates.js";
@@ -84,5 +86,37 @@ describe("authentication email templates", () => {
             expect(email.html).toContain("<!doctype html>");
             expect(email.text.length).toBeGreaterThan(40);
         }
+    });
+
+    it("uses the creator-provided invitation subject and message in the email", () => {
+        const invitation = renderSigningInvitationEmail(config, {
+            recipientName: "Ada",
+            envelopeTitle: "Service agreement",
+            envelopeSubject: "Please sign the service agreement",
+            creatorName: "Grace Hopper",
+            creatorMessage: "Please review the payment terms.",
+            signingLink: "https://app.example.test/sign/example-token",
+            expiresAt: "2026-12-11T12:00:00.000Z",
+        });
+
+        expect(invitation.subject).toBe("Please sign the service agreement");
+        expect(invitation.text).toContain("Please review the payment terms.");
+    });
+
+    it("renders a private completion link with an explicit expiry and escapes agreement text", () => {
+        const completion = renderCompletionEmail(config, {
+            recipientName: "Ada",
+            envelopeTitle: `<script>alert("x")</script>\r\nBcc: other@example.test`,
+            revisionNumber: 4,
+            completedAt: "2026-12-07T12:00:00.000Z",
+            linkExpiresAt: "2026-12-14T12:00:00.000Z",
+            completedDocumentLink: "https://app.example.test/completed?token=private",
+        });
+
+        expect(completion.subject).not.toContain("\r");
+        expect(completion.subject).not.toContain("\n");
+        expect(completion.html).not.toContain("<script>alert");
+        expect(completion.html).toContain("https://app.example.test/completed?token=private");
+        expect(completion.text).toContain("2026-12-14T12:00:00.000Z");
     });
 });

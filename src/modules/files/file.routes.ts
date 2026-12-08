@@ -1,0 +1,12 @@
+import { Router } from "express";
+import { requireRestAuth } from "../../common/middleware/auth.middleware.js";
+import { fileController } from "./file.controller.js";
+
+export const fileRouter = Router();
+
+fileRouter.use(requireRestAuth);
+fileRouter.post("/uploads", fileController.requestUpload);
+fileRouter.post("/:id/confirm", fileController.confirmUpload);
+fileRouter.get("/:id", fileController.getAsset);
+fileRouter.post("/:id/download", fileController.requestDownload);
+fileRouter.delete("/:id/upload", fileController.cancelUpload);

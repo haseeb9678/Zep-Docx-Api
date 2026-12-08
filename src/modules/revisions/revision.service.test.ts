@@ -1,0 +1,176 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const mocks = vi.hoisted(() => ({
+    prisma: {
+        envelopeRevision: { findFirst: vi.fn() },
+        fieldValue: { findMany: vi.fn() },
+    },
+    getStorageProvider: vi.fn(),
+}));
+
+vi.mock("../../infrastructure/database/prisma.js", () => ({
+    prisma: mocks.prisma,
+}));
+vi.mock("../../infrastructure/storage/storage.service.js", () => ({
+    getStorageProvider: mocks.getStorageProvider,
+}));
+vi.mock("../signing/signing-asset.service.js", () => ({
+    getRecipientAssetPrefix: (revisionRecipientId: string) =>
+        `assets/signing-recipients/${revisionRecipientId}/sessions/`,
+}));
+
+import { revisionService } from "./revision.service.js";
+
+const ownerId = "15bd59b8-e132-4636-9558-1fa893b14044";
+const envelopeId = "82c3d20e-f51f-4565-8529-6da4c145bc47";
+const revisionId = "c57d2be2-51d9-4d27-99e9-c7f6ce4363ec";
+const recipientId = "f5f8ec79-85d0-41fc-9527-71a5d6cd8758";
+const revisionRecipientId = "ecff0718-5cc8-4490-a866-7718ce613c72";
+const issuedSourceId = "06e9a494-c53b-43cc-a452-ecc20b41bccb";
+
+describe("creator signing preview", () => {
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mocks.prisma.envelopeRevision.findFirst.mockResolvedValue({
+            id: revisionId,
+            revisionNumber: 1,
+            snapshot: {
+                document: { assetId: issuedSourceId, storageKey: "private/path.pdf" },
+                fields: [
+                    {
+                        id: "field-submitted",
+                        recipientId,
+                        type: "TEXT",
+                        label: "Name",
+                        pageNumber: 1,
+                        x: 0.1,
+                        y: 0.2,
+                        width: 0.3,
+                        height: 0.05,
+                        required: true,
+                        configuration: null,
+                        radioGroupId: null,
+                    },
+                    {
+                        id: "field-draft",
+                        recipientId,
+                        type: "TEXT",
+                        label: "Address",
+                        pageNumber: 1,
+                        x: 0.1,
+                        y: 0.3,
+                        width: 0.3,
+                        height: 0.05,
+                        required: false,
+                        configuration: null,
+                        radioGroupId: null,
+                    },
+                ],
+            },
+            envelope: { status: "IN_PROGRESS" },
+            recipients: [{
+                id: revisionRecipientId,
+                recipientId,
+                name: "Recipient",
+                role: "SIGNER",
+                status: "COMPLETED",
+                completedAt: new Date("2026-12-07T08:00:00.000Z"),
+            }],
+        });
+        mocks.prisma.fieldValue.findMany.mockResolvedValue([{
+            fieldId: "field-submitted",
+            recipientId,
+            revisionRecipientId,
+            value: "A. Recipient",
+            submittedAt: new Date("2026-12-07T08:00:00.000Z"),
+            signatureArtifact: null,
+        }]);
+    });
+
+    it("returns revision geometry and submitted values without exposing draft values", async () => {
+        const preview = await revisionService.getCreatorSigningPreview(ownerId, envelopeId, revisionId);
+
+        expect(preview.envelopeStatus).toBe("IN_PROGRESS");
+        expect(preview.sourceAssetId).toBe(issuedSourceId);
+        expect(preview).not.toHaveProperty("storageKey");
+        expect(preview.recipients[0]?.status).toBe("COMPLETED");
+        expect(preview.fields.map((field) => field.fieldId)).toEqual(["field-submitted", "field-draft"]);
+        expect(preview.fields[0]?.value).toBe("A. Recipient");
+        expect(preview.fields[1]?.value).toBeNull();
+        expect(mocks.prisma.fieldValue.findMany).toHaveBeenCalledWith(
+            expect.objectContaining({
+                where: expect.objectContaining({
+                    envelopeRevisionId: revisionId,
+                    status: "SUBMITTED",
+                    submittedAt: { not: null },
+                }),
+            }),
+        );
+        expect(mocks.getStorageProvider).not.toHaveBeenCalled();
+    });
+
+    it("does not read values if the revision is not owned by the creator", async () => {
+        mocks.prisma.envelopeRevision.findFirst.mockResolvedValue(null);
+
+        await expect(revisionService.getCreatorSigningPreview(ownerId, envelopeId, revisionId))
+            .rejects.toMatchObject({ statusCode: 404 });
+
+        expect(mocks.prisma.fieldValue.findMany).not.toHaveBeenCalled();
+    });
+
+    it("does not presign a signature asset outside the submitting recipient's scope", async () => {
+        mocks.prisma.envelopeRevision.findFirst.mockResolvedValue({
+            id: revisionId,
+            revisionNumber: 1,
+            snapshot: {
+                fields: [{
+                    id: "field-signature",
+                    recipientId,
+                    type: "SIGNATURE",
+                    label: "Signature",
+                    pageNumber: 1,
+                    x: 0.1,
+                    y: 0.4,
+                    width: 0.3,
+                    height: 0.1,
+                    required: true,
+                    configuration: null,
+                    radioGroupId: null,
+                }],
+            },
+            envelope: { status: "IN_PROGRESS" },
+            recipients: [{ id: revisionRecipientId, recipientId, name: "Recipient", role: "SIGNER", status: "COMPLETED", completedAt: new Date() }],
+        });
+        mocks.prisma.fieldValue.findMany.mockResolvedValue([{
+            fieldId: "field-signature",
+            recipientId,
+            revisionRecipientId,
+            value: null,
+            submittedAt: new Date("2026-12-07T08:00:00.000Z"),
+            signatureArtifact: {
+                envelopeRevisionId: revisionId,
+                revisionRecipientId,
+                type: "UPLOADED",
+                adoptedText: null,
+                styleId: null,
+                asset: {
+                    id: "d4d39562-46dc-446a-8d66-a61797d9c256",
+                    ownerId: null,
+                    bucket: "private",
+                    objectKey: "assets/signing-recipients/another-recipient/sessions/session/signature.png",
+                    mimeType: "image/png",
+                    purpose: "SIGNATURE",
+                    status: "READY",
+                    checksum: "abc",
+                    verifiedAt: new Date("2026-12-07T08:00:00.000Z"),
+                    deletedAt: null,
+                },
+            },
+        }]);
+
+        const preview = await revisionService.getCreatorSigningPreview(ownerId, envelopeId, revisionId);
+
+        expect(preview.fields[0]?.signaturePreviewUrl).toBeNull();
+        expect(mocks.getStorageProvider).not.toHaveBeenCalled();
+    });
+});
