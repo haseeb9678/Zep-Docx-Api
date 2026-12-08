@@ -40,6 +40,7 @@ import { envelopeRouter } from "./modules/envelopes/envelope.routes.js";
 import { templateRouter } from "./modules/templates/template.routes.js";
 import { signingRouter } from "./modules/signing/signing.routes.js";
 import { outboxCronRouter } from "./modules/outbox/outbox-cron.routes.js";
+import { initializeJobRuntime } from "./infrastructure/jobs/job-runtime.js";
 
 const app = express();
 
@@ -141,6 +142,10 @@ app.use(
     })
 );
 
+// Signed callbacks have their own parser and authentication, before the public API limiter and parser.
+const jobs = initializeJobRuntime();
+if (jobs) app.use(jobs);
+
 // General API rate limiting
 app.use(apiRateLimiter);
 
@@ -162,7 +167,7 @@ app.use("/api/v1/signing", (_req, res, next) => {
     res.set("Cache-Control", "private, no-store");
     next();
 }, signingRouter);
-app.use("/api/internal/outbox", outboxCronRouter);
+if (env.JOB_PROVIDER !== "qstash") app.use("/api/internal/outbox", outboxCronRouter);
 
 // Authentication redirects and OAuth callbacks
 app.use(authRouter);

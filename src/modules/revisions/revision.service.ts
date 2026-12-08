@@ -284,6 +284,7 @@ export const revisionService = {
         return executeIdempotentOperation({
             userId: ownerId,
             operation: SEND_OPERATION,
+            dispatchEnvelopeId: request.envelopeId,
             key: idempotencyKey,
             request,
             parseResponse: parseIssuanceResult,
@@ -412,6 +413,7 @@ export const revisionService = {
         return executeIdempotentOperation({
             userId: ownerId,
             operation: REISSUE_OPERATION,
+            dispatchEnvelopeId: request.envelopeId,
             key: idempotencyKey,
             request,
             parseResponse: parseIssuanceResult,
@@ -576,6 +578,7 @@ export const revisionService = {
         return executeIdempotentOperation({
             userId: ownerId,
             operation: RESEND_OPERATION,
+            dispatchEnvelopeId: envelopeId,
             key: idempotencyKey,
             request: { envelopeId, recipientId },
             parseResponse: parseIssuanceResult,

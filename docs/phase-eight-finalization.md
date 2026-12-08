@@ -26,11 +26,9 @@ For continuous PDF and notification processing, run the worker separately from t
 npm run worker:workflow:watch
 ```
 
-The deployed `/api/internal/outbox` cron uses the same workflow runner. The
-previous route processed email events only. A database dry run found three
-envelopes in `FINALIZING`, each with a pending PDF job, zero claims, and no
-published PDF. Worker tests also caught a byte-stream issue in the upload path.
-Existing pending jobs are eligible for the next worker batch.
+The Vercel runtime uses signed QStash callbacks to invoke the same PDF
+processing logic by job ID. The reconciliation schedule can recover pending
+PostgreSQL jobs. See [Phase 8.16 deployment](phase-8.16-qstash.md).
 
 Run a read-only recovery report for envelopes left in
 `FINALIZING` with:

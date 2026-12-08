@@ -125,6 +125,16 @@ export const envSchema = z.object({
     OUTBOX_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(20).default(5),
     OUTBOX_CLAIM_LEASE_SECONDS: z.coerce.number().int().min(30).max(3600).default(120),
     CRON_SECRET: optionalSecretSchema,
+    JOB_PROVIDER: z.enum(["local", "qstash"]).default("local"),
+    PUBLIC_BACKEND_URL: optionalStorageEndpointSchema.refine((value) => {
+        if (!value) return true;
+        const url = URL.parse(value);
+        return !!url && !url.username && !url.password && url.pathname === "/" && !url.search && !url.hash;
+    }, "PUBLIC_BACKEND_URL must be an HTTPS origin"),
+    QSTASH_TOKEN: optionalSecretSchema,
+    QSTASH_CURRENT_SIGNING_KEY: optionalSecretSchema,
+    QSTASH_NEXT_SIGNING_KEY: optionalSecretSchema,
+    JOB_EXECUTION_BUDGET_SECONDS: z.coerce.number().int().min(15).max(270).default(240),
     MAX_REVISION_SNAPSHOT_BYTES: z.coerce.number().int().min(1024).max(2_097_152).default(2_097_152),
     SIGNING_SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(24).default(8),
     SIGNING_CONSENT_POLICY_VERSION: z.string().trim().min(1).max(100).default("ELECTRONIC_CONSENT_V1"),
@@ -267,6 +277,11 @@ export const envSchema = z.object({
     GITHUB_REDIRECT_URI: z.url().optional(),
     TRUSTED_FRONTEND_ORIGINS: z.string().optional(),
 }).superRefine((config, context) => {
+    if (config.JOB_PROVIDER === "qstash") {
+        for (const name of ["PUBLIC_BACKEND_URL", "QSTASH_TOKEN", "QSTASH_CURRENT_SIGNING_KEY", "QSTASH_NEXT_SIGNING_KEY"] as const) {
+            if (!config[name]) context.addIssue({ code: "custom", path: [name], message: `${name} is required when JOB_PROVIDER=qstash` });
+        }
+    }
     if (
         config.NODE_ENV === "production" &&
         config.SIGNING_FRONTEND_URL?.startsWith("http://")
@@ -301,6 +316,7 @@ export const envSchema = z.object({
     if (
         config.NODE_ENV === "production" &&
         process.env.VERCEL === "1" &&
+        config.JOB_PROVIDER === "local" &&
         !config.CRON_SECRET
     ) {
         context.addIssue({

@@ -5,6 +5,7 @@ import { idempotencyKeySchema } from "./idempotency.validation.js";
 import { Prisma } from "../../generated/prisma/client.js";
 import { prisma } from "../../infrastructure/database/prisma.js";
 import type { Prisma as PrismaTypes } from "../../generated/prisma/client.js";
+import { dispatchCommittedJobs } from "../jobs/job-dispatch.js";
 
 const RETENTION_MS = 24 * 60 * 60 * 1000;
 
@@ -18,6 +19,7 @@ interface IdempotentOperation<T> {
     userId?: string;
     recipientActorId?: string;
     operation: string;
+    dispatchEnvelopeId?: string;
     key: unknown;
     request: unknown;
     parseResponse: (value: unknown) => T;
@@ -27,6 +29,14 @@ interface IdempotentOperation<T> {
 }
 
 export const executeIdempotentOperation = async <T>(
+    input: IdempotentOperation<T>
+): Promise<T> => {
+    const result = await persistIdempotentOperation(input);
+    if (input.dispatchEnvelopeId) await dispatchCommittedJobs({ envelopeId: input.dispatchEnvelopeId });
+    return result;
+};
+
+const persistIdempotentOperation = async <T>(
     input: IdempotentOperation<T>
 ): Promise<T> => {
     const key = idempotencyKeySchema.parse(input.key);

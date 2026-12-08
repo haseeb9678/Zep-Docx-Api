@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
 
 import fontkit from "@pdf-lib/fontkit";
 import { PDFDocument, rgb, type PDFFont, type PDFPage, type RGB } from "pdf-lib";
@@ -10,7 +9,6 @@ const PAGE_HEIGHT = 841.89;
 const MARGIN = 44;
 const CONTENT_WIDTH = PAGE_WIDTH - MARGIN * 2;
 const CONTENT_BOTTOM = 56;
-const FONT_DIRECTORY = fileURLToPath(new URL("../../../assets/fonts/", import.meta.url));
 
 const palette = {
     ink: rgb(0.10, 0.16, 0.22),
@@ -26,8 +24,8 @@ const palette = {
 };
 
 const fontBytes = {
-    inter: readFile(`${FONT_DIRECTORY}Inter[opsz,wght].ttf`),
-    mono: readFile(`${FONT_DIRECTORY}IBMPlexMono-Regular.ttf`),
+    inter: readFile(new URL("../../../assets/fonts/Inter[opsz,wght].ttf", import.meta.url)),
+    mono: readFile(new URL("../../../assets/fonts/IBMPlexMono-Regular.ttf", import.meta.url)),
 };
 
 type Recipient = {
@@ -298,7 +296,7 @@ export const renderAuditCertificate = async (
         fallback: null,
     };
     if (needsFallback(input, fonts)) {
-        const notoBytes = await readFile(`${FONT_DIRECTORY}NotoSansSC[wght].ttf`);
+        const notoBytes = await readFile(new URL("../../../assets/fonts/NotoSansSC[wght].ttf", import.meta.url));
         variationWeights.set(notoBytes, 400);
         fonts.fallback = await pdf.embedFont(notoBytes, { subset: true });
     }

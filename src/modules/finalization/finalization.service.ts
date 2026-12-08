@@ -280,6 +280,7 @@ export const finalizationService = {
         return executeIdempotentOperation({
             userId: ownerId,
             operation: RETRY_OPERATION,
+            dispatchEnvelopeId: envelopeId,
             key: idempotencyKey,
             request: { envelopeId, revisionId },
             parseResponse: (value) => z.object({

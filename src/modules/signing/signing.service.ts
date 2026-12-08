@@ -867,6 +867,7 @@ async function completeRecipient(
     const result = await executeIdempotentOperation({
         recipientActorId: principal.revisionRecipientId,
         operation: approval ? APPROVE : SUBMIT,
+        dispatchEnvelopeId: principal.envelopeId,
         key: idempotencyKey,
         request: { revisionId: request.revisionId, ...(approval ? { confirmApproval: true } : { confirmSigningIntent: true }), signingCredential: "[restricted]" },
         parseResponse: (value) => z.object({

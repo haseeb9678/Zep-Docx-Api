@@ -1,5 +1,32 @@
 import { prisma } from "../../infrastructure/database/prisma.js";
 import type { AuthProvider, AuthTokenKind } from "../../generated/prisma/enums.js";
+import type { Prisma } from "../../generated/prisma/client.js";
+import { stageAccountEmail, type AccountEmail } from "./account-email.js";
+
+type SecurityTokenInput = { userId: string; kind: AuthTokenKind; tokenHash: string; expiresAt: Date };
+type TokenEmail = { token: string; expiresInMinutes: number };
+
+const createSecurityToken = async (tx: Prisma.TransactionClient, input: SecurityTokenInput, mail?: TokenEmail) => {
+    await tx.authSecurityToken.updateMany({
+        where: { userId: input.userId, kind: input.kind, consumedAt: null },
+        data: { consumedAt: new Date() },
+    });
+    const token = await tx.authSecurityToken.create({ data: input });
+    const emailJobId = mail ? await stageAccountEmail(tx, input.userId, {
+        ...mail, tokenId: token.id, kind: input.kind === "EMAIL_VERIFICATION" ? "VERIFY" : "RESET",
+    }) : null;
+    return { ...token, emailJobId };
+};
+
+const revokeAllSessions = async (tx: Prisma.TransactionClient, userId: string) => {
+    const now = new Date();
+    const sessions = await tx.authSession.findMany({ where: { userId, revoked_at: null }, select: { id: true } });
+    await tx.authSession.updateMany({ where: { userId, revoked_at: null }, data: { revoked_at: now } });
+    await tx.authRefreshToken.updateMany({
+        where: { sessionId: { in: sessions.map(({ id }) => id) }, revokedAt: null }, data: { revokedAt: now },
+    });
+    return sessions.length;
+};
 
 export const authRepository = {
     findProviderIdentity(provider: AuthProvider, providerSubject: string) {
@@ -51,7 +78,8 @@ export const authRepository = {
                     provider_subject: input.providerSubject,
                 },
             });
-            return user;
+            const emailJobId = input.emailVerified ? await stageAccountEmail(tx, user.id, { kind: "WELCOME" }) : null;
+            return { ...user, emailJobId };
         });
     },
 
@@ -87,6 +115,7 @@ export const authRepository = {
         firstName: string;
         lastName?: string;
         passwordHash: string;
+        verification?: Omit<SecurityTokenInput, "userId"> & TokenEmail;
     }) {
         return prisma.$transaction(async (tx) => {
             const user = await tx.user.create({
@@ -108,7 +137,13 @@ export const authRepository = {
                     password_hash: input.passwordHash,
                 },
             });
-            return user;
+            let emailJobId: string | null = null;
+            if (input.verification) {
+                const { token, expiresInMinutes, ...record } = input.verification;
+                const staged = await createSecurityToken(tx, { ...record, userId: user.id }, { token, expiresInMinutes });
+                emailJobId = staged.emailJobId;
+            }
+            return { ...user, emailJobId };
         });
     },
 
@@ -119,6 +154,7 @@ export const authRepository = {
         absoluteExpiresAt: Date;
         ipAddress?: string;
         userAgent?: string;
+        email?: AccountEmail;
     }) {
         return prisma.$transaction(async (tx) => {
             const session = await tx.authSession.create({
@@ -138,7 +174,8 @@ export const authRepository = {
                     expiresAt: input.absoluteExpiresAt,
                 },
             });
-            return session;
+            const emailJobId = input.email ? await stageAccountEmail(tx, input.userId, input.email) : null;
+            return { ...session, emailJobId };
         });
     },
 
@@ -216,22 +253,7 @@ export const authRepository = {
     },
 
     async revokeAllSessions(userId: string) {
-        const now = new Date();
-        return prisma.$transaction(async (tx) => {
-            const sessions = await tx.authSession.findMany({
-                where: { userId, revoked_at: null },
-                select: { id: true },
-            });
-            await tx.authSession.updateMany({
-                where: { userId, revoked_at: null },
-                data: { revoked_at: now },
-            });
-            await tx.authRefreshToken.updateMany({
-                where: { sessionId: { in: sessions.map((item) => item.id) }, revokedAt: null },
-                data: { revokedAt: now },
-            });
-            return sessions.length;
-        });
+        return prisma.$transaction((tx) => revokeAllSessions(tx, userId));
     },
 
     listSessions(userId: string) {
@@ -294,17 +316,8 @@ export const authRepository = {
         });
     },
 
-    async createSecurityToken(input: {
-        userId: string;
-        kind: AuthTokenKind;
-        tokenHash: string;
-        expiresAt: Date;
-    }) {
-        await prisma.authSecurityToken.updateMany({
-            where: { userId: input.userId, kind: input.kind, consumedAt: null },
-            data: { consumedAt: new Date() },
-        });
-        return prisma.authSecurityToken.create({ data: input });
+    async createSecurityToken(input: SecurityTokenInput, mail?: TokenEmail) {
+        return prisma.$transaction((tx) => createSecurityToken(tx, input, mail));
     },
 
     findSecurityToken(tokenHash: string, kind: AuthTokenKind) {
@@ -338,13 +351,34 @@ export const authRepository = {
                 },
                 data: { consumedAt: now },
             });
-            if (consumed.count === 0) return false;
+            if (consumed.count === 0) return { verified: false, emailJobId: null };
 
             const verified = await tx.user.updateMany({
                 where: { id: userId, emailVerifiedAt: null },
                 data: { emailVerifiedAt: now },
             });
-            return verified.count > 0;
+            const emailJobId = verified.count > 0 ? await stageAccountEmail(tx, userId, { kind: "WELCOME" }) : null;
+            return { verified: verified.count > 0, emailJobId };
+        });
+    },
+
+    changePasswordAndRevoke(userId: string, passwordHash: string, resetTokenId?: string) {
+        return prisma.$transaction(async (tx) => {
+            const now = new Date();
+            if (resetTokenId) {
+                const consumed = await tx.authSecurityToken.updateMany({
+                    where: { id: resetTokenId, userId, kind: "PASSWORD_RESET", consumedAt: null, expiresAt: { gt: now } },
+                    data: { consumedAt: now },
+                });
+                if (consumed.count !== 1) return null;
+                await tx.authSecurityToken.updateMany({
+                    where: { userId, kind: "PASSWORD_RESET", consumedAt: null }, data: { consumedAt: now },
+                });
+            }
+            await tx.authIdentity.updateMany({ where: { userId, provider: "LOCAL" }, data: { password_hash: passwordHash } });
+            await revokeAllSessions(tx, userId);
+            const emailJobId = await stageAccountEmail(tx, userId, { kind: "PASSWORD_CHANGED", at: now.toISOString() });
+            return { emailJobId };
         });
     },
 };

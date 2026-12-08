@@ -10,6 +10,7 @@ import { enforceLoginRateLimit } from "../../common/rate-limit/auth.rate-limit.j
 import { emailService } from "../../infrastructure/email/email.service.js";
 import { authRepository } from "./auth.repository.js";
 import type { AuthPayload, AuthUser, AuthSessionInfo, AuthIdentityInfo } from "./auth.types.js";
+import { dispatchAccountEmail, queueAccountEmails } from "./account-email.js";
 
 const toAuthUser = (user: {
     id: string; firstName: string; lastName: string | null;
@@ -65,9 +66,10 @@ const notifyNewLogin = async (
 };
 
 const combineEmailStatuses = (
-    statuses: Array<"ACCEPTED" | "FAILED" | "NOT_SENT">
-): "ACCEPTED" | "FAILED" | "NOT_SENT" => {
+    statuses: AuthPayload["emailDeliveryStatus"][]
+): AuthPayload["emailDeliveryStatus"] => {
     if (statuses.includes("ACCEPTED")) return "ACCEPTED";
+    if (statuses.includes("QUEUED")) return "QUEUED";
     if (statuses.includes("FAILED")) return "FAILED";
     return "NOT_SENT";
 };
@@ -85,6 +87,7 @@ export const authService = {
         const identity = await authRepository.findProviderIdentity(input.provider, input.providerSubject);
         let user = identity?.user;
         let isNewAccount = false;
+        let welcomeJobId: string | null = null;
 
         if (!user) {
             const existing = await authRepository.findUserByEmail(input.email);
@@ -95,7 +98,7 @@ export const authService = {
                     "CONFLICT"
                 );
             }
-            user = await authRepository.createOAuthUser({
+            const created = await authRepository.createOAuthUser({
                 email: input.email,
                 firstName: input.firstName,
                 lastName: input.lastName,
@@ -104,6 +107,8 @@ export const authService = {
                 providerSubject: input.providerSubject,
                 emailVerified: input.emailVerified,
             });
+            user = created;
+            welcomeJobId = created.emailJobId;
             isNewAccount = true;
         }
         if (user.status !== "ACTIVE") {
@@ -111,14 +116,13 @@ export const authService = {
         }
         const newDevice = await isNewDevice(user.id, req);
         await authRepository.updateLastLogin(user.id);
-        const issued = await this.issueSession(user, req, res);
-        const emailStatuses: Array<"ACCEPTED" | "FAILED" | "NOT_SENT"> = [];
+        const issued = await this.issueSession(user, req, res, newDevice);
+        const emailStatuses: AuthPayload["emailDeliveryStatus"][] = [];
         if (isNewAccount && input.emailVerified) {
-            emailStatuses.push(
-                (await emailService.sendWelcomeEmail(user.email, user.firstName)).status
-            );
+            await dispatchAccountEmail(welcomeJobId);
+            emailStatuses.push(welcomeJobId ? "QUEUED" : (await emailService.sendWelcomeEmail(user.email, user.firstName)).status);
         }
-        if (newDevice) emailStatuses.push(await notifyNewLogin(user, req));
+        if (newDevice) emailStatuses.push(issued.emailJobId ? "QUEUED" : await notifyNewLogin(user, req));
         return {
             accessToken: issued.accessToken,
             user: toAuthUser(user),
@@ -138,52 +142,50 @@ export const authService = {
             throw new AppError("A user with this email already exists", 409, "CONFLICT");
         }
         const passwordHash = await hashPassword(input.password);
+        const token = securityToken();
+        const expiresInMinutes = env.EMAIL_VERIFICATION_TOKEN_TTL_MINUTES;
         const user = await authRepository.createLocalUser({
             email: input.email,
             firstName: input.firstName,
             lastName: input.lastName,
             passwordHash,
+            verification: { kind: "EMAIL_VERIFICATION", token, expiresInMinutes,
+                tokenHash: hashSecurityToken(token), expiresAt: new Date(Date.now() + expiresInMinutes * 60_000) },
         });
         const issued = await this.issueSession(user, req, res);
-
-        const token = securityToken();
-        await authRepository.createSecurityToken({
-            userId: user.id,
-            kind: "EMAIL_VERIFICATION",
-            tokenHash: hashSecurityToken(token),
-            expiresAt: new Date(Date.now() + env.EMAIL_VERIFICATION_TOKEN_TTL_MINUTES * 60_000),
-        });
-        const emailDelivery = await emailService.sendVerificationEmail(
-            user.email,
-            user.firstName,
-            token,
-            env.EMAIL_VERIFICATION_TOKEN_TTL_MINUTES
-        );
+        await dispatchAccountEmail(user.emailJobId);
+        const emailDeliveryStatus = user.emailJobId ? "QUEUED"
+            : (await emailService.sendVerificationEmail(user.email, user.firstName, token, expiresInMinutes)).status;
 
         return {
             accessToken: issued.accessToken,
             user: toAuthUser(user),
-            emailDeliveryStatus: emailDelivery.status,
+            emailDeliveryStatus,
         };
     },
 
-    async issueSession(user: { id: string }, req: Request, res: Response) {
+    async issueSession(user: { id: string }, req: Request, res: Response, newDevice = false) {
         const refreshToken = generateRefreshToken();
         const refreshTokenHash = hashRefreshToken(refreshToken);
         const expiresAt = getRefreshTokenExpiry();
+        const info = clientInfo(req);
         const session = await authRepository.createSession({
             userId: user.id,
             refreshTokenHash,
             expiresAt,
             absoluteExpiresAt: absoluteSessionExpiry(),
-            ...clientInfo(req),
+            ...info,
+            ...(newDevice && queueAccountEmails() && info.ipAddress && info.userAgent && {
+                email: { kind: "LOGIN", at: new Date().toISOString(), ipAddress: info.ipAddress, userAgent: info.userAgent },
+            }),
         });
         const accessToken = await generateAccessToken({
             userId: user.id,
             sessionId: session.id,
         });
         setRefreshCookie(res, refreshToken, expiresAt);
-        return { accessToken, sessionId: session.id };
+        await dispatchAccountEmail(session.emailJobId);
+        return { accessToken, sessionId: session.id, emailJobId: session.emailJobId };
     },
 
     async login(input: { email: string; password: string }, req: Request, res: Response): Promise<AuthPayload> {
@@ -216,9 +218,9 @@ export const authService = {
         }
         const newDevice = await isNewDevice(user.id, req);
         await authRepository.updateLastLogin(user.id);
-        const issued = await this.issueSession(user, req, res);
+        const issued = await this.issueSession(user, req, res, newDevice);
         const emailDeliveryStatus = newDevice
-            ? await notifyNewLogin(user, req)
+            ? issued.emailJobId ? "QUEUED" : await notifyNewLogin(user, req)
             : "NOT_SENT";
         return {
             accessToken: issued.accessToken,
@@ -305,11 +307,12 @@ export const authService = {
             "EMAIL_VERIFICATION"
         );
         if (!record) throw new AppError("Invalid or expired verification token", 400, "BAD_USER_INPUT");
-        const verifiedNow = await authRepository.completeEmailVerification(
+        const { verified, emailJobId } = await authRepository.completeEmailVerification(
             record.id,
             record.userId
         );
-        if (verifiedNow) {
+        if (emailJobId) await dispatchAccountEmail(emailJobId);
+        else if (verified) {
             await emailService.sendWelcomeEmail(record.user.email, record.user.firstName);
         }
     },
@@ -319,12 +322,17 @@ export const authService = {
         const user = await authRepository.findUserById(userId);
         if (user && !user.emailVerifiedAt) {
             const token = securityToken();
-            await authRepository.createSecurityToken({
+            const expiresInMinutes = env.EMAIL_VERIFICATION_TOKEN_TTL_MINUTES;
+            const { emailJobId } = await authRepository.createSecurityToken({
                 userId,
                 kind: "EMAIL_VERIFICATION",
                 tokenHash: hashSecurityToken(token),
-                expiresAt: new Date(Date.now() + env.EMAIL_VERIFICATION_TOKEN_TTL_MINUTES * 60_000),
-            });
+                expiresAt: new Date(Date.now() + expiresInMinutes * 60_000),
+            }, { token, expiresInMinutes });
+            if (emailJobId) {
+                await dispatchAccountEmail(emailJobId);
+                return "If verification is required, a verification email has been requested.";
+            }
             const result = await emailService.sendVerificationEmail(
                 user.email,
                 user.firstName,
@@ -347,13 +355,15 @@ export const authService = {
         const user = await authRepository.findUserByEmail(email);
         if (user) {
             const token = securityToken();
-            await authRepository.createSecurityToken({
+            const expiresInMinutes = env.PASSWORD_RESET_TOKEN_TTL_MINUTES;
+            const { emailJobId } = await authRepository.createSecurityToken({
                 userId: user.id,
                 kind: "PASSWORD_RESET",
                 tokenHash: hashSecurityToken(token),
-                expiresAt: new Date(Date.now() + env.PASSWORD_RESET_TOKEN_TTL_MINUTES * 60_000),
-            });
-            await emailService.sendPasswordResetEmail(
+                expiresAt: new Date(Date.now() + expiresInMinutes * 60_000),
+            }, { token, expiresInMinutes });
+            if (emailJobId) await dispatchAccountEmail(emailJobId);
+            else await emailService.sendPasswordResetEmail(
                 user.email,
                 user.firstName,
                 token,
@@ -370,11 +380,10 @@ export const authService = {
         );
         if (!record) throw new AppError("Invalid or expired password reset token", 400, "BAD_USER_INPUT");
         const passwordHash = await hashPassword(newPassword);
-        await authRepository.updatePasswordHash(record.userId, passwordHash);
-        await authRepository.consumeSecurityToken(record.id);
-        await authRepository.invalidateSecurityTokens(record.userId, "PASSWORD_RESET");
-        await authRepository.revokeAllSessions(record.userId);
-        await emailService.sendPasswordChangedEmail(
+        const result = await authRepository.changePasswordAndRevoke(record.userId, passwordHash, record.id);
+        if (!result) throw new AppError("Invalid or expired password reset token", 400, "BAD_USER_INPUT");
+        if (result.emailJobId) await dispatchAccountEmail(result.emailJobId);
+        else await emailService.sendPasswordChangedEmail(
             record.user.email,
             record.user.firstName
         );
@@ -385,12 +394,12 @@ export const authService = {
         if (!identity?.password_hash || !await verifyPassword(currentPassword, identity.password_hash)) {
             throw new AppError("Current password is incorrect", 400, "BAD_USER_INPUT");
         }
-        await authRepository.updatePasswordHash(userId, await hashPassword(newPassword));
-        await authRepository.revokeAllSessions(userId);
+        const result = await authRepository.changePasswordAndRevoke(userId, await hashPassword(newPassword));
         clearRefreshCookie(res);
-        const user = await authRepository.findUserById(userId);
-        if (user) {
-            await emailService.sendPasswordChangedEmail(user.email, user.firstName);
+        if (result?.emailJobId) await dispatchAccountEmail(result.emailJobId);
+        else {
+            const user = await authRepository.findUserById(userId);
+            if (user) await emailService.sendPasswordChangedEmail(user.email, user.firstName);
         }
     },
 

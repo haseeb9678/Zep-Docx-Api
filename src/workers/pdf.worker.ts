@@ -1,5 +1,6 @@
 import { randomUUID, createHash } from "node:crypto";
 import { Readable } from "node:stream";
+import { dispatchCommittedJobs } from "../common/jobs/job-dispatch.js";
 
 import { prisma, disconnectDatabase } from "../infrastructure/database/prisma.js";
 import { env } from "../config/env.js";
@@ -45,7 +46,7 @@ interface CertificateCheckpoint {
     signedPdfChecksum: string;
 }
 
-export const claimPdfJobBatch = async (limit = env.PDF_WORKER_CONCURRENT) =>
+export const claimPdfJobBatch = async (limit = env.PDF_WORKER_CONCURRENT, jobId?: string) =>
     prisma.$transaction(async (tx) => {
         const lockToken = randomUUID();
         await tx.$executeRaw`
@@ -58,6 +59,7 @@ export const claimPdfJobBatch = async (limit = env.PDF_WORKER_CONCURRENT) =>
                 "lock_expires_at" = NULL,
                 "updated_at" = CURRENT_TIMESTAMP
             WHERE "attempts" >= "max_attempts"
+              AND (${jobId ?? null}::UUID IS NULL OR "id" = ${jobId ?? null}::UUID)
               AND (
                   "status" = 'PENDING'
                   OR (
@@ -70,13 +72,14 @@ export const claimPdfJobBatch = async (limit = env.PDF_WORKER_CONCURRENT) =>
             WITH candidates AS (
                 SELECT "id"
                 FROM "pdf_generation_jobs"
-                WHERE ("status" = 'PENDING'
+                WHERE (${jobId ?? null}::UUID IS NULL OR "id" = ${jobId ?? null}::UUID)
+                  AND (("status" = 'PENDING'
                     AND "available_at" <= CURRENT_TIMESTAMP
                     AND "attempts" < "max_attempts")
                    OR ("status" = 'PROCESSING'
                     AND ("lock_expires_at" IS NULL
                     OR "lock_expires_at" <= CURRENT_TIMESTAMP)
-                    AND "attempts" < "max_attempts")
+                    AND "attempts" < "max_attempts"))
                 ORDER BY "available_at", "created_at", "id"
                 FOR UPDATE SKIP LOCKED
                 LIMIT ${limit}
@@ -103,9 +106,9 @@ export const claimPdfJobBatch = async (limit = env.PDF_WORKER_CONCURRENT) =>
         `;
     }, { maxWait: 5_000, timeout: 10_000 });
 
-export const processPdfJob = async (job: PdfJob): Promise<void> => {
+export const processPdfJob = async (job: PdfJob, budgetMs = Infinity): Promise<void> => {
     const stagedKeys: string[] = [];
-    const signal = AbortSignal.timeout(env.PDF_CLAIM_LEASE_SECONDS * 1000 - 1_000);
+    const signal = AbortSignal.timeout(Math.min(budgetMs, env.PDF_CLAIM_LEASE_SECONDS * 1000 - 1_000));
     const claim = {
         id: job.id,
         status: "PROCESSING" as const,
@@ -751,6 +754,7 @@ export const processPdfJob = async (job: PdfJob): Promise<void> => {
                 },
             });
         }, { maxWait: 5_000, timeout: 20_000 });
+        await dispatchCommittedJobs({ envelopeId: job.envelopeId });
     } catch (error) {
         if (stagedKeys.length && env.STORAGE_BUCKET) {
             try {
@@ -819,6 +823,7 @@ const failPdfJob = async (job: PdfJob, error: unknown): Promise<void> => {
             : {
                 status: "PENDING",
                 availableAt: new Date(Date.now() + pdfRetryDelayMs(job.attempts)),
+                lockedAt: null,
                 lastErrorCode: classified.code,
                 lastError: classified.message,
                 lockToken: null,

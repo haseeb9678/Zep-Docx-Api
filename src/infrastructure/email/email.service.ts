@@ -132,7 +132,9 @@ export const createEmailService = (
                 category,
                 ...(statusCode !== undefined && { statusCode }),
             }, "Email provider rejected or failed to accept a message");
-            return { status: "FAILED", provider: provider.name };
+            const retryable = statusCode == null || statusCode === 408 || statusCode === 429 || statusCode >= 500 ||
+                category === "concurrent_idempotent_requests";
+            return { status: "FAILED", provider: provider.name, ...(!retryable && { retryable: false }) };
         }
     };
 
@@ -148,8 +150,8 @@ export const createEmailService = (
                 stableIdempotencyKey("verification", token)
             );
         },
-        sendWelcomeEmail(to: string, firstName: string) {
-            return send(to, renderWelcomeEmail(config, { firstName }));
+        sendWelcomeEmail(to: string, firstName: string, key?: string) {
+            return send(to, renderWelcomeEmail(config, { firstName }), key);
         },
         sendPasswordResetEmail(to: string, firstName: string, token: string, expiresInMinutes: number) {
             return send(
@@ -158,19 +160,19 @@ export const createEmailService = (
                 stableIdempotencyKey("password-reset", token)
             );
         },
-        sendPasswordChangedEmail(to: string, firstName: string) {
+        sendPasswordChangedEmail(to: string, firstName: string, key?: string, changedAt = new Date()) {
             return send(to, renderPasswordChangedEmail(config, {
                 firstName,
-                changedAt: new Date(),
-            }));
+                changedAt,
+            }), key);
         },
         sendNewLoginEmail(to: string, input: {
             firstName: string;
             loggedInAt: Date;
             ipAddress?: string;
             userAgent?: string;
-        }) {
-            return send(to, renderNewLoginEmail(config, input));
+        }, key?: string) {
+            return send(to, renderNewLoginEmail(config, input), key);
         },
         sendSigningInvitationEmail(to: string, input: {
             recipientName: string;

@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
-import { fileURLToPath } from "node:url";
 
 import fontkit from "@pdf-lib/fontkit";
 import {
@@ -12,13 +11,12 @@ import {
 
 import { normalizedToPdfBounds } from "./pdf-coordinate.js";
 
-const FONT_DIRECTORY = fileURLToPath(new URL("../../../assets/fonts/", import.meta.url));
-const SIGNATURE_FONT_FILES: Readonly<Record<string, string>> = {
-    SCRIPT_1: "Allura-Regular.ttf",
-    SCRIPT_2: "GreatVibes-Regular.ttf",
-    SCRIPT_3: "KaushanScript-Regular.ttf",
-    SCRIPT_4: "Pacifico-Regular.ttf",
-    CAVEAT: "KaushanScript-Regular.ttf",
+const SIGNATURE_FONT_FILES: Readonly<Record<string, URL>> = {
+    SCRIPT_1: new URL("../../../assets/fonts/Allura-Regular.ttf", import.meta.url),
+    SCRIPT_2: new URL("../../../assets/fonts/GreatVibes-Regular.ttf", import.meta.url),
+    SCRIPT_3: new URL("../../../assets/fonts/KaushanScript-Regular.ttf", import.meta.url),
+    SCRIPT_4: new URL("../../../assets/fonts/Pacifico-Regular.ttf", import.meta.url),
+    CAVEAT: new URL("../../../assets/fonts/KaushanScript-Regular.ttf", import.meta.url),
 };
 
 export interface RenderField {
@@ -181,14 +179,15 @@ const embedTypedSignatureFont = (
     fonts: Map<string, Promise<PDFFont>>,
     styleId: string | null,
 ): Promise<PDFFont> => {
-    const fileName = SIGNATURE_FONT_FILES[styleId ?? ""] ?? SIGNATURE_FONT_FILES.SCRIPT_1;
-    let font = fonts.get(fileName);
+    const file = styleId && Object.hasOwn(SIGNATURE_FONT_FILES, styleId)
+        ? SIGNATURE_FONT_FILES[styleId] : SIGNATURE_FONT_FILES.SCRIPT_1;
+    let font = fonts.get(file.href);
     if (!font) {
         if (fonts.size === 0) pdf.registerFontkit(fontkit);
-        font = readFile(`${FONT_DIRECTORY}${fileName}`).then((bytes) =>
+        font = readFile(file).then((bytes) =>
             pdf.embedFont(bytes, { subset: true }),
         );
-        fonts.set(fileName, font);
+        fonts.set(file.href, font);
     }
     return font;
 };

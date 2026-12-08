@@ -28,6 +28,7 @@ export const authTypeDefs = /* GraphQL */ `
     }
 
     enum EmailDeliveryStatus {
+        QUEUED
         ACCEPTED
         FAILED
         NOT_SENT

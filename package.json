@@ -25,7 +25,8 @@
     "worker:pdf": "tsx src/workers/pdf.worker.ts",
     "worker:pdf:watch": "tsx watch src/workers/pdf.worker.ts --watch",
     "worker:workflow:watch": "tsx watch src/workers/workflow.worker.ts",
-    "worker:pdf:reconcile": "tsx src/scripts/reconcile-pdf-jobs.ts"
+    "worker:pdf:reconcile": "tsx src/scripts/reconcile-pdf-jobs.ts",
+    "worker:qstash:schedule": "node dist/scripts/setup-qstash-schedule.js"
   },
   "keywords": [],
   "author": "",
@@ -42,6 +43,7 @@
     "@prisma/adapter-pg": "^7.10.1",
     "@prisma/client": "^7.10.1",
     "@smithy/node-http-handler": "^4.14.2",
+    "@upstash/qstash": "^2.13.0",
     "argon2": "^0.45.2",
     "cors": "^2.8.6",
     "dataloader": "^2.2.3",

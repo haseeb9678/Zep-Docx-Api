@@ -51,4 +51,15 @@ describe("environment validation", () => {
         );
         expect(configuredKey.success).toBe(true);
     });
+
+    it("requires signed queue configuration instead of a cron secret in QStash mode", () => {
+        vi.stubEnv("VERCEL", "1");
+        const qstash = { ...productionVercelEnvironment, JOB_PROVIDER: "qstash" };
+        const missing = envSchema.safeParse(qstash);
+        expect(missing.error?.issues.map((issue) => issue.path[0])).toEqual([
+            "PUBLIC_BACKEND_URL", "QSTASH_TOKEN", "QSTASH_CURRENT_SIGNING_KEY", "QSTASH_NEXT_SIGNING_KEY",
+        ]);
+        expect(envSchema.safeParse({ ...qstash, PUBLIC_BACKEND_URL: "https://api.example.test",
+            QSTASH_TOKEN: "test", QSTASH_CURRENT_SIGNING_KEY: "current", QSTASH_NEXT_SIGNING_KEY: "next" }).success).toBe(true);
+    });
 });

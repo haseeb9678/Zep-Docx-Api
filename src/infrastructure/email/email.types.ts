@@ -1,4 +1,4 @@
-export type EmailDeliveryStatus = "ACCEPTED" | "FAILED" | "NOT_SENT";
+export type EmailDeliveryStatus = "ACCEPTED" | "FAILED" | "NOT_SENT" | "QUEUED";
 
 export interface EmailMessage {
     to: string;
@@ -18,9 +18,10 @@ export interface EmailProvider {
 }
 
 export interface EmailDeliveryResult {
-    status: EmailDeliveryStatus;
+    status: Exclude<EmailDeliveryStatus, "QUEUED">;
     provider: string;
     providerId?: string;
+    retryable?: boolean;
 }
 
 export interface EmailTemplateConfig {

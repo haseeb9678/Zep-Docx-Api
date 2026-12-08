@@ -3,8 +3,10 @@ import { randomUUID } from "node:crypto";
 import { prisma, disconnectDatabase } from "../infrastructure/database/prisma.js";
 import { env } from "../config/env.js";
 import { logger } from "../config/logger.js";
-import { decryptInvitationPayload } from "../common/security/invitation-crypto.js";
+import { decryptInvitationPayload, hashInvitationToken } from "../common/security/invitation-crypto.js";
 import { emailService } from "../infrastructure/email/email.service.js";
+import type { EmailDeliveryResult } from "../infrastructure/email/email.types.js";
+import { accountEmailSchema } from "../modules/auth/account-email.js";
 import { createCompletionAccessToken } from "../modules/finalization/completion-link.js";
 import { revisionService } from "../modules/revisions/revision.service.js";
 
@@ -32,7 +34,7 @@ interface ClaimedEvent {
     lockToken: string;
 }
 
-export const claimOutboxBatch = async (limit = env.OUTBOX_WORKER_BATCH_SIZE) =>
+export const claimOutboxBatch = async (limit = env.OUTBOX_WORKER_BATCH_SIZE, jobId?: string) =>
     prisma.$transaction(async (tx) => {
         const lockToken = randomUUID();
         const leaseSeconds = env.OUTBOX_CLAIM_LEASE_SECONDS;
@@ -40,11 +42,14 @@ export const claimOutboxBatch = async (limit = env.OUTBOX_WORKER_BATCH_SIZE) =>
             WITH candidates AS (
                 SELECT "id"
                 FROM "outbox_events"
-                WHERE "event_type" IN ('SIGNING_INVITATION_REQUESTED', 'ENVELOPE_FINALIZED', 'RECIPIENT_ACTION_COMPLETED')
-                  AND "aggregate_type" = 'EnvelopeRevision'
+                WHERE (("event_type" IN ('SIGNING_INVITATION_REQUESTED', 'ENVELOPE_FINALIZED', 'RECIPIENT_ACTION_COMPLETED')
+                    AND "aggregate_type" = 'EnvelopeRevision') OR
+                    ("event_type" = 'ACCOUNT_EMAIL_REQUESTED' AND "aggregate_type" = 'Account'))
+                  AND (${jobId ?? null}::UUID IS NULL OR "id" = ${jobId ?? null}::UUID)
+                  AND (${jobId === undefined} OR "attempts" < ${env.OUTBOX_MAX_ATTEMPTS})
                   AND (
                        ("status" = 'PENDING' AND "available_at" <= CURRENT_TIMESTAMP)
-                       OR ("status" = 'PROCESSING' AND "lock_expires_at" <= CURRENT_TIMESTAMP)
+                       OR ("status" = 'PROCESSING' AND ("lock_expires_at" IS NULL OR "lock_expires_at" <= CURRENT_TIMESTAMP))
                   )
                 ORDER BY "available_at", "created_at", "id"
                 FOR UPDATE SKIP LOCKED
@@ -67,32 +72,48 @@ export const claimOutboxBatch = async (limit = env.OUTBOX_WORKER_BATCH_SIZE) =>
         `;
     }, { maxWait: 5_000, timeout: 10_000 });
 
-export const processOutboxEvent = async (event: ClaimedEvent): Promise<void> => {
+class PermanentEmailFailure extends Error {}
+
+function assertAccepted(result: EmailDeliveryResult): void {
+    if (result.status === "ACCEPTED") return;
+    if (result.status === "NOT_SENT" || result.retryable === false) {
+        throw new PermanentEmailFailure("Email provider permanently rejected or suppressed the message");
+    }
+    throw new Error("Email provider temporarily failed to accept the message");
+}
+
+export const processOutboxEvent = async (event: ClaimedEvent, signal?: AbortSignal): Promise<void> => {
     try {
+        if (event.attempts > env.OUTBOX_MAX_ATTEMPTS) throw new PermanentEmailFailure("Email retry limit exceeded");
+        signal?.throwIfAborted();
+        if (event.eventType === "ACCOUNT_EMAIL_REQUESTED") {
+            await processAccountEmail(event, signal);
+            return;
+        }
         if (event.eventType === "RECIPIENT_ACTION_COMPLETED") {
-            await processRecipientActionEvent(event);
+            await processRecipientActionEvent(event, signal);
             return;
         }
         if (event.eventType === "ENVELOPE_FINALIZED") {
-            await processCompletionEvent(event);
+            await processCompletionEvent(event, signal);
             return;
         }
         if (event.eventType !== "SIGNING_INVITATION_REQUESTED") {
-            throw new Error("Unsupported outbox event type");
+            throw new PermanentEmailFailure("Unsupported outbox event type");
         }
         if (typeof event.payload !== "object" || event.payload === null) {
-            throw new Error("Outbox payload is missing");
+            throw new PermanentEmailFailure("Outbox payload is missing");
         }
         const payload = event.payload as Record<string, unknown>;
         if (typeof payload.encrypted !== "string") {
-            throw new Error("Outbox invitation payload is missing encryption");
+            throw new PermanentEmailFailure("Outbox invitation payload is missing encryption");
         }
         const invitation = decryptInvitationPayload<InvitationPayload>(payload.encrypted);
         if (
             invitation.revisionId !== event.aggregateId ||
             invitation.recipientId === ""
         ) {
-            throw new Error("Outbox invitation payload is inconsistent");
+            throw new PermanentEmailFailure("Outbox invitation payload is inconsistent");
         }
 
         const eligible = await prisma.$transaction(async (tx) => {
@@ -143,6 +164,7 @@ export const processOutboxEvent = async (event: ClaimedEvent): Promise<void> => 
             return;
         }
 
+        signal?.throwIfAborted();
         const result = await emailService.sendSigningInvitationEmail(
             invitation.recipientEmail,
             {
@@ -157,9 +179,7 @@ export const processOutboxEvent = async (event: ClaimedEvent): Promise<void> => 
             invitation.sessionId
         );
 
-        if (result.status !== "ACCEPTED") {
-            throw new Error("Email provider did not accept invitation");
-        }
+        assertAccepted(result);
 
         await prisma.$transaction(async (tx) => {
             const winner = await tx.outboxEvent.updateMany({
@@ -214,6 +234,44 @@ export const processOutboxEvent = async (event: ClaimedEvent): Promise<void> => 
     }
 };
 
+async function processAccountEmail(event: ClaimedEvent, signal?: AbortSignal): Promise<void> {
+    const payload = event.payload as { encrypted?: unknown } | null;
+    if (typeof payload?.encrypted !== "string") throw new PermanentEmailFailure("Missing encrypted account email payload");
+    const parsed = accountEmailSchema.safeParse(decryptInvitationPayload(payload.encrypted));
+    if (!parsed.success) throw new PermanentEmailFailure("Invalid account email payload");
+    const mail = parsed.data;
+    const user = await prisma.user.findFirst({
+        where: { id: event.aggregateId, status: "ACTIVE" },
+        select: { email: true, firstName: true },
+    });
+    if (!user) return cleanOutboxEvent(event, "SUPPRESSED");
+    let result: EmailDeliveryResult;
+    if (mail.kind === "VERIFY" || mail.kind === "RESET") {
+        const token = await prisma.authSecurityToken.findFirst({ where: {
+            id: mail.tokenId, userId: event.aggregateId, consumedAt: null, expiresAt: { gt: new Date() },
+            tokenHash: hashInvitationToken(mail.token), kind: mail.kind === "VERIFY" ? "EMAIL_VERIFICATION" : "PASSWORD_RESET",
+        }, select: { id: true } });
+        if (!token) return cleanOutboxEvent(event, "SUPPRESSED");
+        signal?.throwIfAborted();
+        result = mail.kind === "VERIFY"
+            ? await emailService.sendVerificationEmail(user.email, user.firstName, mail.token, mail.expiresInMinutes)
+            : await emailService.sendPasswordResetEmail(user.email, user.firstName, mail.token, mail.expiresInMinutes);
+    } else {
+        signal?.throwIfAborted();
+        if (mail.kind === "LOGIN") result = await emailService.sendNewLoginEmail(user.email, {
+            firstName: user.firstName, loggedInAt: new Date(mail.at), ipAddress: mail.ipAddress, userAgent: mail.userAgent,
+        }, event.id);
+        else if (mail.kind === "PASSWORD_CHANGED") result = await emailService.sendPasswordChangedEmail(user.email, user.firstName, event.id, new Date(mail.at));
+        else result = await emailService.sendWelcomeEmail(user.email, user.firstName, event.id);
+    }
+    assertAccepted(result);
+    await prisma.outboxEvent.updateMany({
+        where: { id: event.id, status: "PROCESSING", lockToken: event.lockToken },
+        data: { status: "PROCESSED", processedAt: new Date(), lockToken: null, lockExpiresAt: null, lastError: null,
+            payload: { cleaned: true, providerAccepted: true } },
+    });
+}
+
 interface CompletionTarget {
     targetType: "CREATOR" | "RECIPIENT";
     targetId: string;
@@ -224,7 +282,7 @@ interface CompletionTarget {
 }
 
 class CompletionDeliveryError extends Error {
-    constructor(readonly failedTargets: CompletionTarget[]) {
+    constructor(readonly failedTargets: CompletionTarget[], readonly permanent = false) {
         super("Completion email delivery failed");
         this.name = "CompletionDeliveryError";
     }
@@ -248,7 +306,7 @@ const recipientTarget = (recipient: { id: string; name: string; email: string; r
     email: recipient.email,
 });
 
-const processRecipientActionEvent = async (event: ClaimedEvent): Promise<void> => {
+const processRecipientActionEvent = async (event: ClaimedEvent, signal?: AbortSignal): Promise<void> => {
     const { revisionRecipientId } = getEventIdentity(event.payload);
     if (!revisionRecipientId || !event.envelopeId) throw new Error("Signing receipt payload is incomplete");
     const recipient = await prisma.revisionRecipient.findFirst({
@@ -263,7 +321,7 @@ const processRecipientActionEvent = async (event: ClaimedEvent): Promise<void> =
     if (!recipient?.completedAt) return cleanOutboxEvent(event, "SUPPRESSED");
     const revisionTitle = (recipient.revision.snapshot as { title?: string }).title ?? recipient.revision.envelope.title;
     const targets = [recipientTarget(recipient), creatorTarget(recipient.revision.envelope.creator)];
-    await deliverToTargets(event, targets, "RECIPIENT_ACTION_EMAIL_ACCEPTED", (target, key) =>
+    await deliverToTargets(event, targets, "RECIPIENT_ACTION_EMAIL_ACCEPTED", signal, (target, key) =>
         emailService.sendRecipientActionEmail(target.email, {
             name: target.name,
             signerName: recipient.name,
@@ -275,7 +333,7 @@ const processRecipientActionEvent = async (event: ClaimedEvent): Promise<void> =
     );
 };
 
-const processCompletionEvent = async (event: ClaimedEvent): Promise<void> => {
+const processCompletionEvent = async (event: ClaimedEvent, signal?: AbortSignal): Promise<void> => {
     if (!event.envelopeId) throw new Error("Finalized envelope event is missing its envelope");
     const revision = await prisma.envelopeRevision.findFirst({
         where: { id: event.aggregateId, envelopeId: event.envelopeId, envelope: { deletedAt: null } },
@@ -298,7 +356,7 @@ const processCompletionEvent = async (event: ClaimedEvent): Promise<void> => {
     const targets = [creatorTarget(revision.envelope.creator),
         ...revision.recipients.filter((recipient) => recipient.role === "CC" || recipient.status === "COMPLETED").map(recipientTarget),
     ];
-    await deliverToTargets(event, targets, "COMPLETION_EMAIL_ACCEPTED", (target, key) => {
+    await deliverToTargets(event, targets, "COMPLETION_EMAIL_ACCEPTED", signal, (target, key) => {
         const access = createCompletionAccessToken({
             envelopeId: revision.envelope.id, revisionId: revision.id, targetType: target.targetType,
             targetId: target.targetId, completedAt: publishedAt,
@@ -316,16 +374,25 @@ async function deliverToTargets(
     event: ClaimedEvent,
     targets: CompletionTarget[],
     eventType: "COMPLETION_EMAIL_ACCEPTED" | "RECIPIENT_ACTION_EMAIL_ACCEPTED",
-    send: (target: CompletionTarget, key: string) => Promise<{ status: string; provider: string }>,
+    signal: AbortSignal | undefined,
+    send: (target: CompletionTarget, key: string) => Promise<EmailDeliveryResult>,
 ) {
     const payload = (event.payload ?? {}) as Record<string, unknown>;
     const accepted = new Set(Array.isArray(payload.acceptedTargets)
         ? payload.acceptedTargets.filter((key): key is string => typeof key === "string") : []);
     const failedTargets: CompletionTarget[] = [];
+    const permanent = new Set(Array.isArray(payload.permanentTargets)
+        ? payload.permanentTargets.filter((key): key is string => typeof key === "string") : []);
+    let hasTransientFailure = false;
     const where = { id: event.id, status: "PROCESSING" as const, lockToken: event.lockToken };
     for (const target of targets) {
         const key = `${target.targetType}:${target.targetId}`;
         if (accepted.has(key)) continue;
+        if (permanent.has(key)) {
+            failedTargets.push(target);
+            continue;
+        }
+        signal?.throwIfAborted();
         // Keep the lease valid across a large recipient list and confirm this worker still owns the event.
         const lease = await prisma.outboxEvent.updateMany({
             where: { ...where, lockExpiresAt: { gt: new Date() } },
@@ -335,12 +402,19 @@ async function deliverToTargets(
         const result = await send(target, key);
         if (result.status !== "ACCEPTED") {
             failedTargets.push(target);
+            if (result.status === "NOT_SENT" || result.retryable === false) {
+                permanent.add(key);
+                const persisted = await prisma.outboxEvent.updateMany({ where, data: {
+                    payload: { revisionId: event.aggregateId, ...getEventIdentity(payload), acceptedTargets: [...accepted], permanentTargets: [...permanent] },
+                } });
+                if (persisted.count !== 1) return;
+            } else hasTransientFailure = true;
             continue;
         }
         accepted.add(key);
         const recorded = await prisma.$transaction(async (tx) => {
             const winner = await tx.outboxEvent.updateMany({
-                where, data: { payload: { revisionId: event.aggregateId, ...getEventIdentity(payload), acceptedTargets: [...accepted] } },
+                where, data: { payload: { revisionId: event.aggregateId, ...getEventIdentity(payload), acceptedTargets: [...accepted], permanentTargets: [...permanent] } },
             });
             if (winner.count !== 1) return false;
             await tx.auditEvent.create({ data: {
@@ -354,7 +428,7 @@ async function deliverToTargets(
         });
         if (!recorded) return;
     }
-    if (failedTargets.length) throw new CompletionDeliveryError(failedTargets);
+    if (failedTargets.length) throw new CompletionDeliveryError(failedTargets, !hasTransientFailure);
     await prisma.outboxEvent.updateMany({
         where,
         data: { status: "PROCESSED", processedAt: new Date(), lockToken: null, lockExpiresAt: null, lastError: null,
@@ -388,7 +462,8 @@ const cleanOutboxEvent = async (
 const retryOrFailEvent = async (event: ClaimedEvent, error: unknown): Promise<void> => {
     const message = error instanceof Error ? error.message : "Outbox delivery failed";
     const attempts = event.attempts;
-    const terminal = attempts >= env.OUTBOX_MAX_ATTEMPTS;
+    const terminal = attempts >= env.OUTBOX_MAX_ATTEMPTS || error instanceof PermanentEmailFailure ||
+        (error instanceof CompletionDeliveryError && error.permanent);
     if (terminal) {
         const identity = getEventIdentity(event.payload);
         await prisma.$transaction(async (tx) => {
@@ -470,6 +545,7 @@ const retryOrFailEvent = async (event: ClaimedEvent, error: unknown): Promise<vo
         data: {
             status: "PENDING",
             availableAt: new Date(Date.now() + base + jitter),
+            lockedAt: null,
             lockExpiresAt: null,
             lockToken: null,
             lastError: message.slice(0, 10_000),
@@ -497,7 +573,7 @@ const getEventIdentity = (payload: unknown): {
 
 export const runOutboxWorkerOnce = async (): Promise<number> => {
     const batch = await claimOutboxBatch(Math.min(env.OUTBOX_WORKER_BATCH_SIZE, env.OUTBOX_WORKER_CONCURRENT));
-    await Promise.all(batch.map(processOutboxEvent));
+    await Promise.all(batch.map((event) => processOutboxEvent(event)));
     await revisionService.expireDueEnvelopes(env.OUTBOX_WORKER_BATCH_SIZE);
     return batch.length;
 };

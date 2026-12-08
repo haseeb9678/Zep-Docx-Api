@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-    email: { sendCompletionEmail: vi.fn(), sendRecipientActionEmail: vi.fn() },
+    email: { sendCompletionEmail: vi.fn(), sendRecipientActionEmail: vi.fn(), sendVerificationEmail: vi.fn() },
     env: {
         INVITATION_ENCRYPTION_KEY: "a".repeat(64),
         CLIENT_URL: "https://app.example.test",
@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => ({
     prisma: {
         $transaction: vi.fn(),
         envelopeRevision: { findFirst: vi.fn() },
+        user: { findFirst: vi.fn() },
+        authSecurityToken: { findFirst: vi.fn() },
         revisionRecipient: { findFirst: vi.fn() },
         outboxEvent: { updateMany: vi.fn() },
     },
@@ -37,6 +39,7 @@ vi.mock("../modules/revisions/revision.service.js", () => ({
 
 import { verifyCompletionAccessToken } from "../modules/finalization/completion-link.js";
 import { processOutboxEvent } from "./outbox.worker.js";
+import { encryptInvitationPayload } from "../common/security/invitation-crypto.js";
 
 const envelopeId = "15bd59b8-e132-4636-9558-1fa893b14044";
 const revisionId = "82c3d20e-f51f-4565-8529-6da4c145bc47";
@@ -91,6 +94,25 @@ const event = (attempts = 1, payload: unknown = { envelopeId, revisionId }) => (
     payload: payload as { envelopeId: string; revisionId: string },
     attempts,
     lockToken: "c04e22e3-7c5c-4c26-830b-5ba85ce36e01",
+});
+
+describe("queued verification email", () => {
+    it("keeps the token encrypted, rechecks token eligibility and records provider acceptance", async () => {
+        const token = "test-verification-token";
+        const encrypted = encryptInvitationPayload({ kind: "VERIFY", token, tokenId: signerId, expiresInMinutes: 30 });
+        expect(encrypted).not.toContain(token);
+        mocks.prisma.user.findFirst.mockResolvedValue({ email: "fixture@example.test", firstName: "Fixture" });
+        mocks.prisma.authSecurityToken.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: signerId });
+        mocks.email.sendVerificationEmail.mockResolvedValue({ status: "ACCEPTED", provider: "fixture" });
+        const queued = { ...event(), eventType: "ACCOUNT_EMAIL_REQUESTED", aggregateId: creatorId, envelopeId: null, payload: { encrypted } };
+        await processOutboxEvent(queued);
+        expect(mocks.email.sendVerificationEmail).not.toHaveBeenCalled();
+        await processOutboxEvent(queued);
+        expect(mocks.email.sendVerificationEmail).toHaveBeenCalledExactlyOnceWith("fixture@example.test", "Fixture", token, 30);
+        expect(mocks.prisma.outboxEvent.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ status: "PROCESSED", payload: { cleaned: true, providerAccepted: true } }),
+        }));
+    });
 });
 
 describe("completion outbox delivery", () => {

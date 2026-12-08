@@ -44,11 +44,8 @@ The API and worker read `.env` when they start. Restart both after changing
 `EMAIL_DELIVERY_MODE`, Resend credentials, `EMAIL_FROM`, or
 `INVITATION_ENCRYPTION_KEY`; they must use the same invitation key.
 
-Vercel does not keep a worker process running alongside the serverless API, so
-`vercel.json` schedules the authenticated `/api/internal/outbox` endpoint once
-per minute. Set a strong `CRON_SECRET` in Vercel's Preview and Production
-environments; Vercel sends it as a bearer token when invoking the cron route.
-The deployment fails configuration validation if this secret is missing.
+Vercel uses signed QStash callbacks for queued work and a QStash reconciliation
+schedule. See [Phase 8.16 deployment](phase-8.16-qstash.md) for configuration.
 
 Signing invitations also require a stable `INVITATION_ENCRYPTION_KEY` in both
 the API and worker environments. For local development, generate a key only
