@@ -1,4 +1,8 @@
 import { z } from "zod";
+import { passesPasswordStrengthCheck } from "./password-strength.js";
+
+const MIN_NEW_PASSWORD_LENGTH = 8;
+const MAX_PASSWORD_LENGTH = 128;
 
 // Shared email validation
 const emailSchema = z
@@ -8,14 +12,20 @@ const emailSchema = z
     .email("Please provide a valid email address")
     .max(254, "Email address is too long");
 
-// Password validation for registration
-const passwordSchema = z.string().superRefine((password, ctx) => {
+const newPasswordSchema = z.string().superRefine((password, ctx) => {
     const length = Array.from(password).length;
-    if (length < 15) {
-        ctx.addIssue({ code: "custom", message: "Password must contain at least 15 characters" });
+    if (length < MIN_NEW_PASSWORD_LENGTH) {
+        ctx.addIssue({ code: "custom", message: `Password must contain at least ${MIN_NEW_PASSWORD_LENGTH} characters` });
+    } else if (length > MAX_PASSWORD_LENGTH) {
+        ctx.addIssue({ code: "custom", message: `Password cannot exceed ${MAX_PASSWORD_LENGTH} characters` });
+    } else if (!passesPasswordStrengthCheck(password)) {
+        ctx.addIssue({ code: "custom", message: "Choose a stronger password, such as a longer, unique passphrase." });
     }
-    if (length > 128) {
-        ctx.addIssue({ code: "custom", message: "Password cannot exceed 128 characters" });
+});
+
+const existingPasswordSchema = z.string().min(1, "Password is required").superRefine((password, ctx) => {
+    if (Array.from(password).length > MAX_PASSWORD_LENGTH) {
+        ctx.addIssue({ code: "custom", message: "Password is too long" });
     }
 });
 
@@ -38,7 +48,7 @@ export const registerSchema = z
 
         email: emailSchema,
 
-        password: passwordSchema,
+        password: newPasswordSchema,
     })
     .strict();
 
@@ -47,10 +57,7 @@ export const loginSchema = z
     .object({
         email: emailSchema,
 
-        password: z
-            .string()
-            .min(1, "Password is required")
-            .max(128, "Password is too long"),
+        password: existingPasswordSchema,
     })
     .strict();
 
@@ -68,11 +75,11 @@ export const revokeSessionSchema = z.strictObject({
 });
 
 export const requestPasswordChangeCodeSchema = z.strictObject({
-    currentPassword: z.string().min(1).max(128),
+    currentPassword: existingPasswordSchema,
 });
 
 export const changePasswordSchema = requestPasswordChangeCodeSchema.extend({
-    newPassword: passwordSchema,
+    newPassword: newPasswordSchema,
     ...authOtpVerificationSchema.shape,
 });
 
@@ -86,7 +93,7 @@ export const forgotPasswordSchema = z.strictObject({
 
 export const resetPasswordSchema = z.strictObject({
     token: z.string().min(32).max(256),
-    newPassword: passwordSchema,
+    newPassword: newPasswordSchema,
 });
 
 export const unlinkIdentitySchema = z.strictObject({

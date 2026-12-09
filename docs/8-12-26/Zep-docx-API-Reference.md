@@ -8,7 +8,7 @@ The core workflow ends at issuance and invitation queueing. Reference operations
 
 ## Authenticate and authorize
 
-1. For a new account, run GraphQL `register` with first name, email and a password of 15–128 Unicode code points. Last name is nullable and optional. Registration creates an active account and session, sets the refresh cookie, issues an access token and attempts a verification email. Use a controlled test inbox or email sink. For an existing account, start with `login`.
+1. For a new account, run GraphQL `register` with first name, email and a password of 8–128 Unicode code points that passes the password strength check. Last name is nullable and optional. Registration creates an active account and session, sets the refresh cookie, issues an access token and attempts a verification email. Use a controlled test inbox or email sink. For an existing account, start with `login`.
 2. Read `data.register.accessToken` or `data.login.accessToken` and send `Authorization: Bearer {{accessToken}}` on creator operations. Use `me` to read the authenticated user. The auth context verifies the JWT, active account, matching session, revocation, rolling expiry and absolute expiry. Envelope creation has no additional verification or admin gate. Email verification updates the account independently via `verifyEmail(token: ...)`. Signer, approver and CC are recipient roles, separate from platform roles USER, ADMIN and SUPER_ADMIN.
 3. Keep Postman's cookie jar enabled. The default refresh cookie is `zep_dot_refresh`, HttpOnly, Path=/, SameSite=Lax and Secure in production or when configured. Domain can be configured. The default access lifetime is 15 minutes, rolling refresh lifetime seven days and absolute session lifetime 30 days. Run the GraphQL `refreshToken` mutation on the same API host with the refresh cookie. Capture `data.refreshToken.accessToken`. Refresh rotates the cookie. Keep the cookie and credentials out of exported shared environments.
 4. Google and GitHub entry routes redirect to the provider with a signed state parameter when configured. The callbacks validate the provider parameters and state, set the refresh cookie on success, and redirect to the frontend OAuth callback. Use the cookie to refresh into an access token. Email/password register, login, refresh and email verification have no JSON REST endpoints. A creator using REST for the envelope workflow therefore authenticates with GraphQL or starts from a valid existing token.
@@ -6412,7 +6412,7 @@ Return type `AuthPayload!`. Public or scoped token in input where declared.
 | Property | Data type | Required | Default | Validation and purpose |
 |---|---|---|---|---|
 | email | String! | Yes | — | Valid trimmed email up to 254, normalized lowercase on write. |
-| password | String! | Yes | — | Registration 15–128 Unicode code points; login 1–128 characters. |
+| password | String! | Yes | — | Registration requires 8–128 Unicode code points and passes a strength check. Login accepts 1–128 Unicode code points. |
 | firstName | String! | Yes | — | Trimmed non-empty; max 50 for registration, 100 for update. |
 | lastName | String | No | — | Nullable or omitted; trimmed non-empty if supplied; max 50 for registration, 100 for update. |
 
@@ -6472,7 +6472,7 @@ Return type `AuthPayload!`. Public or scoped token in input where declared.
 | Property | Data type | Required | Default | Validation and purpose |
 |---|---|---|---|---|
 | email | String! | Yes | — | Valid trimmed email up to 254, normalized lowercase on write. |
-| password | String! | Yes | — | Registration 15–128 Unicode code points; login 1–128 characters. |
+| password | String! | Yes | — | Registration requires 8–128 Unicode code points and passes a strength check. Login accepts 1–128 Unicode code points. |
 
 **Postman JSON**
 
@@ -6677,7 +6677,7 @@ Return type `Boolean!`. Public or scoped token in input where declared.
 | Property | Data type | Required | Default | Validation and purpose |
 |---|---|---|---|---|
 | token | String! | Yes | — | Verification/reset opaque string of 32–256 characters. |
-| newPassword | String! | Yes | — | 15–128 Unicode code points. |
+| newPassword | String! | Yes | — | 8–128 Unicode code points and passes a strength check. |
 
 **Postman JSON**
 
@@ -6852,7 +6852,7 @@ Return type `Boolean!`. Bearer access token for the active platform user and ses
 | Property | Data type | Required | Default | Validation and purpose |
 |---|---|---|---|---|
 | currentPassword | String! | Yes | — | Nonempty, max 128. |
-| newPassword | String! | Yes | — | 15–128 Unicode code points. |
+| newPassword | String! | Yes | — | 8–128 Unicode code points and passes a strength check. |
 
 **Postman JSON**
 
