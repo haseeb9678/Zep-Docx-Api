@@ -4,6 +4,7 @@ import app from "./app.js";
 
 import { env } from "./config/env.js";
 import { logger } from "./config/logger.js";
+import { emailRuntimeSummary } from "./config/email-runtime.js";
 
 import { initializeGraphQL } from "./graphql/express.js";
 
@@ -68,6 +69,7 @@ const startServer = async () => {
         logger.info(
             {
                 environment: env.NODE_ENV,
+                ...emailRuntimeSummary(),
                 port: env.PORT,
                 server: `http://localhost:${env.PORT}`,
                 graphql: `http://localhost:${env.PORT}/graphql`,

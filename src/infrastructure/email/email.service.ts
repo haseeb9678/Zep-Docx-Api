@@ -4,8 +4,10 @@ import { AppError } from "../../common/errors/app.error.js";
 import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
 import { EmailProviderError } from "./email.provider.error.js";
+import { InvalidEmailLinkError } from "./email.layout.js";
 import { OutboxEmailProvider } from "./outbox.provider.js";
 import { ResendEmailProvider } from "./resend.provider.js";
+import { SesEmailProvider } from "./ses.provider.js";
 import {
     renderNewLoginEmail,
     renderAuthOtpEmail,
@@ -27,6 +29,7 @@ import type {
 
 export interface EmailLogger {
     warn(fields: Record<string, unknown>, message: string): void;
+    debug?(fields: Record<string, unknown>, message: string): void;
 }
 
 const resendErrorCategories = new Set([
@@ -57,14 +60,28 @@ const resendErrorCategories = new Set([
 ]);
 
 const templateConfig: EmailTemplateConfig = {
-    brandName: env.EMAIL_BRAND_NAME,
     clientUrl: env.CLIENT_URL,
+    signingUrl: env.SIGNING_FRONTEND_URL,
     supportEmail: env.EMAIL_SUPPORT_EMAIL,
 };
 
-const configuredProvider = (): EmailProvider | null => {
-    if (env.EMAIL_DELIVERY_MODE === "resend") {
-        if (!env.RESEND_API_KEY || !env.EMAIL_FROM) {
+export const createConfiguredEmailProvider = (config = env): EmailProvider | null => {
+    if (config.EMAIL_PROVIDER === "ses") {
+        if (!config.AWS_REGION || !config.EMAIL_FROM) {
+            throw new AppError("SES email delivery is not configured", 503, "SERVICE_UNAVAILABLE");
+        }
+        return new SesEmailProvider({
+            region: config.AWS_REGION,
+            from: config.EMAIL_FROM,
+            fromName: config.EMAIL_FROM_NAME,
+            replyTo: config.EMAIL_REPLY_TO,
+            timeoutMs: config.EMAIL_TIMEOUT_MS,
+            configurationSet: config.SES_CONFIGURATION_SET,
+            vercelRoleArn: config.SES_VERCEL_ROLE_ARN,
+        });
+    }
+    if (config.EMAIL_PROVIDER === "resend") {
+        if (!config.RESEND_API_KEY || !config.EMAIL_FROM) {
             throw new AppError(
                 "Resend email delivery is not configured",
                 503,
@@ -72,13 +89,13 @@ const configuredProvider = (): EmailProvider | null => {
             );
         }
         return new ResendEmailProvider(
-            env.RESEND_API_KEY,
-            env.EMAIL_FROM,
-            env.EMAIL_REPLY_TO,
-            env.EMAIL_TIMEOUT_MS
+            config.RESEND_API_KEY,
+            config.EMAIL_FROM,
+            config.EMAIL_REPLY_TO,
+            config.EMAIL_TIMEOUT_MS
         );
     }
-    if (env.EMAIL_DELIVERY_MODE === "console" && env.NODE_ENV === "development") {
+    if (config.EMAIL_PROVIDER === "console" && config.NODE_ENV !== "production") {
         return new OutboxEmailProvider();
     }
     return null;
@@ -101,41 +118,61 @@ export const createEmailService = (
 
     const send = async (
         to: string,
-        rendered: RenderedEmail,
+        render: () => RenderedEmail,
         idempotencyKey?: string
     ): Promise<EmailDeliveryResult> => {
         if (!provider) {
             return { status: "NOT_SENT", provider: "none" };
         }
-        const message: EmailMessage = {
-            to,
-            ...rendered,
-            idempotencyKey: idempotencyKey ?? randomUUID(),
-        };
-
         try {
+            const message: EmailMessage = {
+                to,
+                ...render(),
+                idempotencyKey: idempotencyKey ?? randomUUID(),
+            };
+            const started = performance.now();
+            if (provider.name === "ses") {
+                log.debug?.({ eventName: "email.ses.request.started", provider: provider.name }, "SES request started");
+            }
             const receipt = await provider.send(message);
+            if (provider.name === "ses") {
+                log.debug?.({
+                    eventName: "email.ses.accepted", provider: provider.name, providerId: receipt.id,
+                    durationMs: Math.round(performance.now() - started),
+                }, "SES accepted request");
+            }
             return {
                 status: "ACCEPTED",
                 provider: provider.name,
                 ...(receipt.id && { providerId: receipt.id }),
             };
         } catch (error) {
+            if (error instanceof InvalidEmailLinkError) {
+                const failureCategory = "invalid_email_link";
+                log.warn({ provider: provider.name, category: failureCategory, retryable: false }, "Email rendering rejected an invalid action link");
+                return { status: "FAILED", provider: provider.name, failureCategory, disposition: "permanent", retryable: false };
+            }
+            const disposition = error instanceof EmailProviderError ? error.disposition : undefined;
             const category = error instanceof EmailProviderError
-                && resendErrorCategories.has(error.category)
+                && (error.provider === "ses" || resendErrorCategories.has(error.category))
                 ? error.category
                 : "provider_error";
             const statusCode = error instanceof EmailProviderError
                 ? error.statusCode
                 : undefined;
+            const retryable = disposition
+                ? ["transient", "throttled", "quota"].includes(disposition)
+                : statusCode == null || statusCode === 408 || statusCode === 429 || statusCode >= 500 ||
+                    category === "concurrent_idempotent_requests";
+            const diagnostics = error instanceof EmailProviderError ? error.diagnostics : undefined;
             log.warn({
                 provider: provider.name,
                 category,
                 ...(statusCode !== undefined && { statusCode }),
+                ...(diagnostics && { ...diagnostics, retryable }),
             }, "Email provider rejected or failed to accept a message");
-            const retryable = statusCode == null || statusCode === 408 || statusCode === 429 || statusCode >= 500 ||
-                category === "concurrent_idempotent_requests";
-            return { status: "FAILED", provider: provider.name, ...(!retryable && { retryable: false }) };
+            return { status: "FAILED", provider: provider.name, ...(!retryable && { retryable: false }),
+                ...(disposition && { disposition, failureCategory: category }) };
         }
     };
 
@@ -147,29 +184,29 @@ export const createEmailService = (
         sendVerificationEmail(to: string, firstName: string, token: string, expiresInMinutes: number) {
             return send(
                 to,
-                renderVerificationEmail(config, { firstName, token, expiresInMinutes }),
+                () => renderVerificationEmail(config, { firstName, token, expiresInMinutes }),
                 stableIdempotencyKey("verification", token)
             );
         },
         sendAuthOtpEmail(to: string, firstName: string, code: string, expiresInMinutes: number, challengeId: string, purpose?: "reset" | "verify" | "change") {
             return send(
                 to,
-                renderAuthOtpEmail(config, { firstName, code, expiresInMinutes, ...(purpose && { purpose }) }),
+                () => renderAuthOtpEmail(config, { firstName, code, expiresInMinutes, ...(purpose && { purpose }) }),
                 stableIdempotencyKey("auth-otp", `${challengeId}:${code}`)
             );
         },
         sendWelcomeEmail(to: string, firstName: string, key?: string) {
-            return send(to, renderWelcomeEmail(config, { firstName }), key);
+            return send(to, () => renderWelcomeEmail(config, { firstName }), key);
         },
         sendPasswordResetEmail(to: string, firstName: string, token: string, expiresInMinutes: number) {
             return send(
                 to,
-                renderPasswordResetEmail(config, { firstName, token, expiresInMinutes }),
+                () => renderPasswordResetEmail(config, { firstName, token, expiresInMinutes }),
                 stableIdempotencyKey("password-reset", token)
             );
         },
         sendPasswordChangedEmail(to: string, firstName: string, key?: string, changedAt = new Date()) {
-            return send(to, renderPasswordChangedEmail(config, {
+            return send(to, () => renderPasswordChangedEmail(config, {
                 firstName,
                 changedAt,
             }), key);
@@ -180,41 +217,27 @@ export const createEmailService = (
             ipAddress?: string;
             userAgent?: string;
         }, key?: string) {
-            return send(to, renderNewLoginEmail(config, input), key);
+            return send(to, () => renderNewLoginEmail(config, input), key);
         },
-        sendSigningInvitationEmail(to: string, input: {
-            recipientName: string;
-            envelopeTitle: string;
-            envelopeSubject: string;
-            creatorName?: string | null;
-            creatorMessage?: string | null;
-            signingLink: string;
-            expiresAt: string;
-        }, invitationSeed: string) {
+        sendSigningInvitationEmail(to: string, input: Parameters<typeof renderSigningInvitationEmail>[1], invitationSeed: string) {
             return send(
                 to,
-                renderSigningInvitationEmail(config, input),
+                () => renderSigningInvitationEmail(config, input),
                 stableIdempotencyKey("signing-invitation", invitationSeed)
             );
         },
-        sendCompletionEmail(to: string, input: {
-            recipientName: string;
-            envelopeTitle: string;
-            revisionNumber: number;
-            completedAt: string;
-            linkExpiresAt: string;
-            completedDocumentLink: string;
-        }, deliverySeed: string) {
+        sendCompletionEmail(to: string, input: Parameters<typeof renderCompletionEmail>[1], deliverySeed: string) {
             return send(
                 to,
-                renderCompletionEmail(config, input),
+                () => renderCompletionEmail(config, input),
                 stableIdempotencyKey("completion", deliverySeed)
             );
         },
         sendRecipientActionEmail(to: string, input: Parameters<typeof renderRecipientActionEmail>[1], deliverySeed: string) {
-            return send(to, renderRecipientActionEmail(config, input), stableIdempotencyKey("recipient-action", deliverySeed));
+            return send(to, () => renderRecipientActionEmail(config, input), stableIdempotencyKey("recipient-action", deliverySeed));
         },
     };
 };
 
-export const emailService = createEmailService(configuredProvider());
+export const emailProvider = createConfiguredEmailProvider();
+export const emailService = createEmailService(emailProvider);

@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../../config/env.js", () => ({
     env: { STORAGE_DOWNLOAD_URL_TTL_SECONDS: 600, INVITATION_ENCRYPTION_KEY: "a".repeat(64) },
 }));
+vi.mock("../../config/logger.js", () => ({ logger: { info: vi.fn() } }));
 vi.mock("../../infrastructure/database/prisma.js", () => ({ prisma: mocks.prisma }));
 vi.mock("../../infrastructure/storage/storage.service.js", () => ({ getStorageProvider: () => mocks.storage }));
 

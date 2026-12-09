@@ -1,13 +1,19 @@
 # Email delivery
 
-The authentication email service renders HTML and plain-text messages independently
-from the delivery provider. It supports email verification, welcome, password
-reset, password changed, and new sign-in messages. The outbox worker separately
-delivers signing invitations and completed-envelope notifications.
+The shared transactional delivery provider can be set to Amazon SES. See the [SES integration and operations guide](SES_EMAIL_INTEGRATION.md).
 
-Signing invitations are queued only when an envelope is sent; creating a draft
-does not email recipients because its recipient list and signing fields may not
-be ready. Invitation delivery uses the separate outbox worker.
+The backend renders both HTML and plain text. The shared Zep docx design uses an
+image-free wordmark, a fluid 640-pixel white canvas, system fonts, and inline
+styles built from TypeScript design tokens. The lightweight renderer keeps
+production rendering and synthetic previews on the same code path.
+
+The supported designs cover verification links and codes, sign-in codes,
+reset links and codes, password-change codes and confirmations, welcome and
+new-sign-in notices, signing and approval invitations, sequential notices,
+manual signing reminders, signing and approval receipts, creator activity
+notices, and completed agreements. A manual resend uses reminder wording.
+Reissued agreements use the existing invitation for their new revision.
+Decline, void, and expiration remain document events without email templates.
 
 ## Completed-envelope notifications
 
@@ -16,32 +22,40 @@ outbox worker sends a completion email to the envelope creator and to each
 recipient who completed signing or was included as a CC. Each message contains
 a recipient-scoped link that expires seven days after completion. Recipients
 can download the signed PDF; only the creator's link permits downloading the
-audit certificate. Storage URLs are generated on demand and expire within five
-minutes.
+audit certificate. The email opens the existing completed-document screen, where
+authorized creators can download the certificate when it is ready. Storage URLs
+are generated on demand and expire within five minutes.
 
 Completion messages use the same configured provider and delivery modes as
 invitations. Provider acceptance and terminal delivery failures appear in the
-owner-authorized envelope activity feed. Retries reuse per-recipient provider
-idempotency keys; provider acceptance still does not guarantee inbox delivery.
+owner-authorized envelope activity feed. Retries preserve per-recipient
+checkpoints. Resend supports provider idempotency keys, while SES uses the outbox
+send guard described in the SES guide. Provider acceptance alone confirms
+submission.
 
 ## Local development
 
-Keep `EMAIL_DELIVERY_MODE=console` in the local environment. The development
+Set `EMAIL_PROVIDER=console` in the local environment. The development
 outbox writes full messages to `server/.zep-dot-email-outbox.jsonl`; links in
 verification and reset messages contain the opaque one-time token. The file is
 gitignored and must not be copied into logs, issues, or shared collections.
-The outbox provider is enabled only when `NODE_ENV=development`; it is never
-used by production.
+The console provider is available in development and test environments.
 
-Run the signing-invitation worker in a second terminal:
+Run the outbox worker in a second terminal if the workflow worker is not already
+running:
 
 ```powershell
 cd server
 npm run worker:outbox:watch
 ```
 
+The outbox watch command reloads email templates when source files change.
+Use one local email worker when checking inbox styling. A process started
+with the previous outbox watch command can keep sending the older layout until
+it exits. Previously accepted messages retain the markup they were sent with.
+
 The API and worker read `.env` when they start. Restart both after changing
-`EMAIL_DELIVERY_MODE`, Resend credentials, `EMAIL_FROM`, or
+`EMAIL_PROVIDER`, provider credentials, `EMAIL_FROM`, or
 `INVITATION_ENCRYPTION_KEY`; they must use the same invitation key.
 
 Vercel uses signed QStash callbacks for queued work and a QStash reconciliation
@@ -61,23 +75,23 @@ the original key. Do not use a newly generated local key with production data.
 
 In console mode this writes invitation messages to
 `server/.zep-dot-email-outbox.jsonl`; it does not send email to an inbox. To
-send real messages locally, configure Resend using the server environment
-variables below. A send response means the event was queued; the envelope page
+send real messages locally, use the SES guide above or configure Resend using the
+server environment variables below. A send response means the event was queued. The envelope page
 reports when the configured provider accepts it.
 Resend's `resend.dev` testing sender can only deliver to the email address
 associated with your Resend account. For invitations to other recipients,
 verify a domain in Resend and set `EMAIL_FROM` to an address on that domain.
 
-`EMAIL_DELIVERY_MODE=none` disables provider delivery. Operations that require
+`EMAIL_PROVIDER=none` disables provider delivery. Operations that require
 email (registration, verification resend, and password reset request) return a
 service-unavailable error rather than claiming that an email was sent.
 
-## Resend and Vercel
+## Resend rollback on Vercel
 
 1. Verify the sending domain in Resend and create an API key restricted to
    sending email where possible.
 2. In Vercel, open the project **Settings → Environment Variables** and add:
-   - `EMAIL_DELIVERY_MODE=resend`
+   - `EMAIL_PROVIDER=resend`
    - `RESEND_API_KEY` (enter it directly in Vercel; do not put it in source
      control or chat)
    - `EMAIL_FROM` using an address on the verified domain, for example
@@ -85,8 +99,7 @@ service-unavailable error rather than claiming that an email was sent.
    - `INVITATION_ENCRYPTION_KEY` as a stable 32-byte key encoded as 64 hex
      characters; the API and outbox worker must use the same value
    - `CLIENT_URL` as the HTTPS URL of the frontend
-3. Optionally add `EMAIL_REPLY_TO`, `EMAIL_BRAND_NAME`, and
-   `EMAIL_SUPPORT_EMAIL`.
+3. Optionally add `EMAIL_REPLY_TO` and `EMAIL_SUPPORT_EMAIL`.
 4. Apply the variables to the deployment environments you use, then redeploy.
 5. For non-Vercel deployments, run `npm run worker:outbox` on a scheduled
    worker, or `npm run worker:outbox:watch` in a persistent worker process.
@@ -98,8 +111,8 @@ the development outbox in production, and requires both `RESEND_API_KEY` and
 and can be set from 1,000 to 30,000 milliseconds.
 
 Resend API acceptance is not proof of delivery. The additive
-`AuthPayload.emailDeliveryStatus` field reports `ACCEPTED`, `FAILED`, or
-`NOT_SENT`; it never includes provider error details or tokens. Delivery status
+`AuthPayload.emailDeliveryStatus` field reports `QUEUED`, `ACCEPTED`, `FAILED`, or
+`NOT_SENT`. Status responses omit provider error details and tokens. Delivery status
 for security notifications is logged only as a safe provider category on
 failure. The forgot-password mutation retains its generic response regardless
 of whether an account exists.
@@ -127,8 +140,30 @@ cd server
 npm run email:preview
 ```
 
-The generated files are in `server/docs/email-previews/` and use fictional
-sample data and non-working tokens. They do not call Resend.
+The command writes 18 standalone files to `server/docs/email-previews/` using
+fictional sample data and non-working tokens. Open the generated HTML directly
+in a browser to inspect desktop and narrow layouts. Preview generation uses
+only the renderer and does not connect to the database or to a mail provider.
+
+For an inbox check, explicitly run the SES preview smoke test from PowerShell.
+Set up the local SES profile and replace the example with the verified
+`EMAIL_FROM` address. The smoke command sends the selected synthetic fixture
+to that same mailbox. Use an HTML preview filename without `.html` as the
+template name. The default smoke test sends the styled welcome preview. Select
+`--stage sdk` or `--stage adapter` for the small transport diagnostic message.
+
+```powershell
+$env:AWS_PROFILE = "zep-personal"
+$env:EMAIL_PROVIDER = "ses"
+npm.cmd run email:smoke:ses -- verified-sender@example.com --confirm-verified --stage preview --template signing-invitation
+```
+
+The HTML uses presentation tables, a fixed-width Outlook fallback, a table
+button, and a second text link. Mobile spacing and dark colors are progressive
+enhancements. Some clients can adjust colors, square off buttons, or ignore
+media queries. Inbox rendering across Gmail, Outlook, Apple Mail and mobile
+clients requires a manual check. An SES message ID confirms acceptance.
+[Microsoft's Outlook rendering notes](https://learn.microsoft.com/en-us/dynamics365/customer-insights/journeys/email-troubleshoot-rendering)
 
 Run focused email tests and the normal backend checks with:
 
@@ -137,3 +172,19 @@ npx vitest run src/infrastructure/email
 npm run typecheck
 npm run build
 ```
+
+### Redesign files and verification
+
+| Area | Files |
+| --- | --- |
+| Theme and renderer | `src/infrastructure/email/email.theme.ts`, `email.layout.ts`, `email.templates.ts` |
+| Delivery integration | `src/infrastructure/email/email.service.ts`, `email.types.ts`, `src/config/env.ts`, `.env.example` |
+| Invitation wording | `src/modules/revisions/revision.service.ts`, `src/modules/signing/signing.service.ts`, `src/workers/outbox.worker.ts` |
+| Synthetic previews and manual smoke test | `src/infrastructure/email/email.previews.ts`, `scripts/generate-email-previews.ts`, `src/scripts/smoke-ses.ts`, `docs/email-previews/*.html` |
+| Tests | `email.templates.test.ts`, `email.service.test.ts`, `signing.service.test.ts`, `outbox.worker.test.ts` |
+
+All 228 backend tests passed across 48 files. TypeScript, the production build,
+and the whitespace check passed. The server has no lint script. The preview
+command generated 18 HTML files, and the smoke command rejected a run without
+explicit confirmation. This redesign added no dependencies. Desktop and mobile
+screenshots and live inbox rendering remain unverified.

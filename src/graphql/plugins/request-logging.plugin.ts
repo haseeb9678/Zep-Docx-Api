@@ -1,6 +1,7 @@
 import type { ApolloServerPlugin } from "@apollo/server";
 
 import { unwrapResolverError } from "@apollo/server/errors";
+import { Kind } from "graphql";
 
 import { logger } from "../../config/logger.js";
 
@@ -9,11 +10,29 @@ import { normalizeError } from
 
 import type { GraphQLContext } from "../context.js";
 
+const emailWorkflows = new Set([
+    "register", "signIn", "resendAuthOtp", "resendVerificationEmail", "forgotPassword", "resetPassword",
+    "requestPasswordResetCode", "requestEmailVerificationCode", "requestPasswordChangeCode",
+    "sendEnvelope", "reissueEnvelope", "resendInvitation",
+]);
+
 export const requestLoggingPlugin:
     ApolloServerPlugin<GraphQLContext> = {
 
     async requestDidStart() {
         return {
+            async didResolveOperation({ operation, contextValue }) {
+                if (operation?.operation !== "mutation") return;
+                const workflows = operation.selectionSet.selections.flatMap((selection) =>
+                    selection.kind === Kind.FIELD && emailWorkflows.has(selection.name.value)
+                        ? [selection.name.value] : []);
+                if (workflows.length) {
+                    logger.info({
+                        eventName: "email.request.received", requestId: contextValue.req.id,
+                        workflows: [...new Set(workflows)],
+                    }, "GraphQL email workflow requested");
+                }
+            },
             async didEncounterErrors(requestContext) {
                 const { contextValue, errors } = requestContext;
 

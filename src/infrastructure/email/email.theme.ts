@@ -1,0 +1,28 @@
+export const emailTheme = {
+    color: {
+        background: "#EEEEEE",
+        canvas: "#FFFFFF",
+        heading: "#1D1D1F",
+        body: "#424245",
+        muted: "#6E6E73",
+        primary: "#0071E3",
+        primaryDark: "#005BB5",
+        surface: "#F5F5F7",
+        border: "#E5E5E5",
+        success: "#059669",
+        successBackground: "#ECFDF5",
+        warning: "#B45309",
+        warningBackground: "#FFFBEB",
+        danger: "#DC2626",
+        dangerBackground: "#FEF2F2",
+    },
+    fontFamily: "-apple-system,BlinkMacSystemFont,'Helvetica Neue','Segoe UI',Helvetica,Arial,sans-serif",
+    type: { brand: 24, heading: 36, subheading: 22, body: 18, secondary: 15, action: 16, code: 38, metadata: 14, footer: 13 },
+    space: { outer: 12, outerVertical: 32, desktopX: 48, desktopY: 60, mobileX: 24, mobileY: 38, block: 24, small: 12 },
+    layout: { width: 640, buttonHeight: 48, buttonPaddingX: 28, pillRadius: 999, mobileHeading: 30 },
+    dark: {
+        background: "#171719", canvas: "#222224", heading: "#F5F5F7", body: "#E1E1E3",
+        muted: "#BBBBBF", link: "#8FC6FF", surface: "#303033", border: "#47474B",
+        success: "#72DDB2", successBackground: "#18332B", warning: "#F9CB87", warningBackground: "#392B1E",
+    },
+} as const;

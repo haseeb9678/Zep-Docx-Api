@@ -61,6 +61,9 @@ export const dispatchDueJobs = async (queue: QueueProvider, scope?: JobDispatchS
             if ((await candidate.reserve()).count !== 1) return;
             try {
                 await queue.publish({ version: 1, type: candidate.type, jobId: candidate.id });
+                if (candidate.type === "EMAIL") {
+                    logger.info({ eventName: "email.job.dispatched", jobId: candidate.id }, "Email job dispatched");
+                }
                 published++;
             } catch {
                 failed++;

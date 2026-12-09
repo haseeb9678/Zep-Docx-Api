@@ -1,6 +1,7 @@
 import { setTimeout } from "node:timers/promises";
 import { env } from "../config/env.js";
 import { logger } from "../config/logger.js";
+import { emailRuntimeSummary } from "../config/email-runtime.js";
 import { disconnectDatabase } from "../infrastructure/database/prisma.js";
 import { runOutboxWorkerOnce } from "./outbox.worker.js";
 import { runPdfWorkerOnce } from "./pdf.worker.js";
@@ -16,11 +17,12 @@ const watch = async (): Promise<void> => {
     const stop = new AbortController();
     process.once("SIGINT", () => stop.abort());
     process.once("SIGTERM", () => stop.abort());
+    logger.info({ eventName: "email.worker.started", ...emailRuntimeSummary() }, "Workflow worker started");
     try {
         while (!stop.signal.aborted) {
             try {
                 const processed = await runWorkflowWorkerOnce();
-                logger.info({ processed }, "Workflow worker batch completed");
+                if (processed > 0) logger.info({ processed }, "Workflow worker batch completed");
             } catch (error) {
                 logger.error({ errorName: error instanceof Error ? error.name : "UnknownError" }, "Workflow worker batch failed");
             }

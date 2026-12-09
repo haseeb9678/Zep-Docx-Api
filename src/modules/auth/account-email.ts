@@ -13,7 +13,8 @@ export const accountEmailSchema = z.discriminatedUnion("kind", [
 ]);
 
 export type AccountEmail = z.infer<typeof accountEmailSchema>;
-export const queueAccountEmails = () => env.JOB_PROVIDER !== "local" && env.EMAIL_DELIVERY_MODE !== "none";
+export const queueAccountEmails = () => env.EMAIL_DELIVERY_MODE !== "none" &&
+    (env.EMAIL_DELIVERY_MODE === "ses" || env.JOB_PROVIDER !== "local");
 
 export const stageAccountEmail = async (
     tx: Prisma.TransactionClient, userId: string, message: AccountEmail,

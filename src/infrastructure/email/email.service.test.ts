@@ -14,7 +14,6 @@ vi.mock("resend", () => ({
 import { ResendEmailProvider } from "./resend.provider.js";
 
 const config = {
-    brandName: "Zep Docx",
     clientUrl: "https://app.example.test",
     supportEmail: "help@example.test",
 };
@@ -74,6 +73,20 @@ describe("email service", () => {
         expect(send.mock.calls[0][0].idempotencyKey)
             .toBe(send.mock.calls[1][0].idempotencyKey);
         expect(send.mock.calls[0][0].text).toContain("opaque");
+    });
+
+    it("fails an invalid rendered action without submitting email or logging its URL", async () => {
+        const send = vi.fn<EmailProvider["send"]>();
+        const warn = vi.fn();
+        const service = createEmailService({ name: "ses", send }, config, { warn });
+        const result = await service.sendSigningInvitationEmail("ada@example.test", {
+            recipientName: "Ada", envelopeTitle: "Agreement", envelopeSubject: "",
+            signingLink: "https://untrusted.example.test/sign/private-token",
+        }, "fixture-invitation");
+
+        expect(result).toMatchObject({ status: "FAILED", retryable: false, failureCategory: "invalid_email_link" });
+        expect(send).not.toHaveBeenCalled();
+        expect(JSON.stringify(warn.mock.calls)).not.toContain("private-token");
     });
 
     it("returns an explicit failure without logging provider error contents", async () => {

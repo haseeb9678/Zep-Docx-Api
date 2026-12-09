@@ -1,16 +1,30 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
-    email: { sendCompletionEmail: vi.fn(), sendRecipientActionEmail: vi.fn(), sendVerificationEmail: vi.fn() },
+    email: {
+        sendCompletionEmail: vi.fn(), sendRecipientActionEmail: vi.fn(), sendVerificationEmail: vi.fn(),
+        sendPasswordResetEmail: vi.fn(), sendAuthOtpEmail: vi.fn(), sendSigningInvitationEmail: vi.fn(),
+    },
     env: {
         INVITATION_ENCRYPTION_KEY: "a".repeat(64),
+        JWT_SECRET: "b".repeat(128),
         CLIENT_URL: "https://app.example.test",
         OUTBOX_MAX_ATTEMPTS: 3,
         OUTBOX_CLAIM_LEASE_SECONDS: 120,
+        OUTBOX_WORKER_BATCH_SIZE: 20,
+        OUTBOX_WORKER_CONCURRENT: 5,
+        JOB_EXECUTION_BUDGET_SECONDS: 60,
+        EMAIL_PROVIDER: "console",
+        EMAIL_TIMEOUT_MS: 10_000,
     },
     tx: {
+        $queryRaw: vi.fn(),
         outboxEvent: { updateMany: vi.fn() },
-        auditEvent: { create: vi.fn() },
+        auditEvent: { create: vi.fn(), createMany: vi.fn() },
+        envelopeRevision: { findFirst: vi.fn() },
+        envelope: { findFirst: vi.fn() },
+        revisionRecipient: { findUnique: vi.fn(), updateMany: vi.fn() },
+        signingSession: { findUnique: vi.fn() },
     },
     prisma: {
         $transaction: vi.fn(),
@@ -36,10 +50,13 @@ vi.mock("../infrastructure/email/email.service.js", () => ({
 vi.mock("../modules/revisions/revision.service.js", () => ({
     revisionService: { expireDueEnvelopes: vi.fn() },
 }));
+vi.mock("./pdf.worker.js", () => ({ claimPdfJobBatch: vi.fn(), processPdfJob: vi.fn() }));
 
 import { verifyCompletionAccessToken } from "../modules/finalization/completion-link.js";
-import { processOutboxEvent } from "./outbox.worker.js";
+import { processOutboxEvent, runOutboxWorkerOnce } from "./outbox.worker.js";
 import { encryptInvitationPayload } from "../common/security/invitation-crypto.js";
+import { handleJob } from "../infrastructure/jobs/job-handlers.js";
+import { logger } from "../config/logger.js";
 
 const envelopeId = "15bd59b8-e132-4636-9558-1fa893b14044";
 const revisionId = "82c3d20e-f51f-4565-8529-6da4c145bc47";
@@ -102,16 +119,23 @@ describe("queued verification email", () => {
         const encrypted = encryptInvitationPayload({ kind: "VERIFY", token, tokenId: signerId, expiresInMinutes: 30 });
         expect(encrypted).not.toContain(token);
         mocks.prisma.user.findFirst.mockResolvedValue({ email: "fixture@example.test", firstName: "Fixture" });
+        mocks.prisma.outboxEvent.updateMany.mockResolvedValue({ count: 1 });
         mocks.prisma.authSecurityToken.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ id: signerId });
         mocks.email.sendVerificationEmail.mockResolvedValue({ status: "ACCEPTED", provider: "fixture" });
         const queued = { ...event(), eventType: "ACCOUNT_EMAIL_REQUESTED", aggregateId: creatorId, envelopeId: null, payload: { encrypted } };
         await processOutboxEvent(queued);
         expect(mocks.email.sendVerificationEmail).not.toHaveBeenCalled();
+        expect(logger.info).toHaveBeenCalledWith(expect.objectContaining({ jobId: queued.id }),
+            "Email outbox job skipped because it is no longer eligible");
         await processOutboxEvent(queued);
         expect(mocks.email.sendVerificationEmail).toHaveBeenCalledExactlyOnceWith("fixture@example.test", "Fixture", token, 30);
         expect(mocks.prisma.outboxEvent.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
-            data: expect.objectContaining({ status: "PROCESSED", payload: { cleaned: true, providerAccepted: true } }),
+            data: expect.objectContaining({ status: "PROCESSED", payload: { cleaned: true, providerAccepted: true, provider: "fixture" } }),
         }));
+        expect(logger.info).toHaveBeenCalledWith({
+            eventName: "email.job.completed",
+            jobId: queued.id, eventType: queued.eventType, attempt: 1, provider: "fixture",
+        }, "Email provider accepted outbox message");
     });
 });
 
@@ -201,5 +225,160 @@ describe("completion outbox delivery", () => {
             ["signer@example.test", false, "signed"],
             ["creator@example.test", true, "signed"],
         ]);
+    });
+});
+
+describe("SES worker safeguards", () => {
+    const accepted = { status: "ACCEPTED", provider: "ses", providerId: "ses-fixture-id" };
+    const accountJob = (kind: "VERIFY" | "RESET" | "OTP" = "VERIFY") => ({
+        ...event(), eventType: "ACCOUNT_EMAIL_REQUESTED", aggregateId: creatorId, envelopeId: null,
+        payload: { encrypted: encryptInvitationPayload({
+            kind, token: "synthetic-token", tokenId: signerId, expiresInMinutes: 30,
+            ...(kind === "OTP" && { code: "123456", purpose: "reset" }),
+        }) },
+    });
+
+    beforeEach(() => {
+        vi.resetAllMocks();
+        mocks.env.EMAIL_PROVIDER = "ses";
+        mocks.prisma.$transaction.mockImplementation((operation: (tx: typeof mocks.tx) => unknown) => operation(mocks.tx));
+        mocks.tx.outboxEvent.updateMany.mockResolvedValue({ count: 1 });
+        mocks.prisma.outboxEvent.updateMany.mockResolvedValue({ count: 1 });
+        mocks.prisma.user.findFirst.mockResolvedValue({ email: "fixture@example.test", firstName: "Fixture" });
+        mocks.prisma.authSecurityToken.findFirst.mockResolvedValue({ id: signerId });
+        mocks.email.sendVerificationEmail.mockResolvedValue(accepted);
+        mocks.email.sendPasswordResetEmail.mockResolvedValue(accepted);
+        mocks.email.sendAuthOtpEmail.mockResolvedValue(accepted);
+    });
+
+    it("processes local account email and a signed-queue job through the same claim path", async () => {
+        const reset = accountJob("RESET");
+        const otp = accountJob("OTP");
+        mocks.tx.$queryRaw.mockResolvedValueOnce([reset]).mockResolvedValueOnce([otp]).mockResolvedValueOnce([]);
+        await expect(runOutboxWorkerOnce()).resolves.toBe(1);
+        const queue = { publish: vi.fn(), verify: vi.fn() };
+        await handleJob(queue, { version: 1, type: "EMAIL", jobId: otp.id });
+        await handleJob(queue, { version: 1, type: "EMAIL", jobId: otp.id });
+
+        for (const [index, job] of [reset, otp].entries()) {
+            const query = mocks.tx.$queryRaw.mock.calls[index];
+            expect(query[0].join("")).toContain("FOR UPDATE SKIP LOCKED");
+            if (index > 0) expect(query).toContain(job.id);
+        }
+        expect(mocks.email.sendPasswordResetEmail).toHaveBeenCalledTimes(1);
+        expect(mocks.email.sendAuthOtpEmail).toHaveBeenCalledTimes(1);
+        expect(mocks.prisma.outboxEvent.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ status: "PROCESSED", payload: {
+                cleaned: true, providerAccepted: true, provider: "ses", providerId: "ses-fixture-id",
+            } }),
+        }));
+    });
+
+    it.each([undefined, "sequential", "reminder"] as const)("passes invitation variant %s and stores its SES receipt", async (variant) => {
+        mocks.tx.envelope.findFirst.mockResolvedValue({ status: "SENT", expiresAt: null });
+        mocks.tx.revisionRecipient.findUnique.mockResolvedValue({ status: "ELIGIBLE", role: "SIGNER" });
+        mocks.tx.signingSession.findUnique.mockResolvedValue({
+            expiresAt: new Date(Date.now() + 60_000), revokedAt: null, completedAt: null,
+        });
+        mocks.email.sendSigningInvitationEmail.mockResolvedValue(accepted);
+        await processOutboxEvent({
+            ...event(), eventType: "SIGNING_INVITATION_REQUESTED",
+            payload: { encrypted: encryptInvitationPayload({
+                revisionId, recipientId: signerId, sessionId: ccId, recipientName: "Fixture Signer",
+                recipientEmail: "signer@example.test", envelopeTitle: "Fixture agreement",
+                envelopeSubject: "Fixture invitation", signingLink: "https://app.example.test/sign/synthetic",
+                ...(variant && { variant }),
+            }) },
+        });
+        expect(mocks.email.sendSigningInvitationEmail).toHaveBeenCalledOnce();
+        expect(mocks.email.sendSigningInvitationEmail.mock.calls[0][1].variant).toBe(variant);
+        expect(mocks.tx.auditEvent.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+            eventType: "SIGNING_INVITATION_ACCEPTED", metadata: expect.objectContaining({ providerId: "ses-fixture-id" }),
+        }) });
+    });
+
+    it("suppresses a duplicate before calling SES if its conditional send claim loses", async () => {
+        const job = accountJob();
+        mocks.prisma.outboxEvent.updateMany.mockResolvedValueOnce({ count: 0 });
+        await processOutboxEvent(job);
+        expect(mocks.email.sendVerificationEmail).not.toHaveBeenCalled();
+        expect(mocks.prisma.outboxEvent.updateMany).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+            where: expect.objectContaining({ lockToken: job.lockToken, payload: { equals: job.payload } }),
+        }));
+    });
+
+    it("marks unknown acceptance without resending a reclaimed job with a persisted send marker", async () => {
+        const job = accountJob();
+        mocks.email.sendVerificationEmail.mockResolvedValue({
+            status: "FAILED", provider: "ses", disposition: "ambiguous", retryable: false,
+        });
+        await processOutboxEvent(job);
+        await processOutboxEvent({ ...job, attempts: 2, lockToken: "new-worker" });
+        expect(mocks.email.sendVerificationEmail).toHaveBeenCalledTimes(1);
+        expect(mocks.tx.outboxEvent.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+            data: expect.objectContaining({
+                status: "FAILED", lastError: expect.stringContaining("acceptance unknown"),
+                payload: expect.objectContaining({ cleaned: true, sesInFlight: "single" }),
+            }),
+        }));
+    });
+
+    it("records and logs the safe failure category after the job is marked failed", async () => {
+        const job = accountJob();
+        mocks.email.sendVerificationEmail.mockResolvedValue({
+            status: "FAILED", provider: "ses", disposition: "configuration",
+            retryable: false, failureCategory: "aws_access_denied",
+        });
+        await processOutboxEvent(job);
+        expect(mocks.tx.outboxEvent.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+            data: expect.objectContaining({
+                status: "FAILED", payload: expect.objectContaining({ failureCategory: "aws_access_denied" }),
+            }),
+        }));
+        expect(logger.warn).toHaveBeenCalledWith({
+            eventName: "email.permanent_failure",
+            jobId: job.id, eventType: job.eventType, attempt: 1, category: "aws_access_denied", retryable: false,
+        }, "Email outbox job failed");
+        expect(JSON.stringify(vi.mocked(logger.warn).mock.calls)).not.toMatch(/synthetic-token|fixture@example.test/);
+    });
+
+    it.each([["throttled", 1_000], ["quota", 3_600_000]])("reschedules %s with bounded backoff and releases its send marker", async (disposition, delay) => {
+        mocks.email.sendVerificationEmail.mockResolvedValue({ status: "FAILED", provider: "ses", disposition });
+        const job = accountJob();
+        const before = Date.now();
+        const original = job.payload;
+        await processOutboxEvent(job);
+        const release = mocks.prisma.outboxEvent.updateMany.mock.calls.at(-1)?.[0].data;
+        expect(release.status).toBe("PENDING");
+        expect(release.availableAt.getTime()).toBeGreaterThanOrEqual(before + delay);
+        expect(release.availableAt.getTime()).toBeLessThanOrEqual(Date.now() + delay + Math.min(30_000, delay / 4));
+        expect(logger.warn).toHaveBeenCalledWith(expect.objectContaining({
+            jobId: job.id, retryable: true, retryAt: release.availableAt.toISOString(),
+        }), "Email outbox job scheduled for retry");
+        expect(job.payload).toEqual(original);
+        await processOutboxEvent({ ...job, attempts: mocks.env.OUTBOX_MAX_ATTEMPTS });
+        expect(mocks.tx.outboxEvent.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ status: "FAILED" }),
+        }));
+    });
+
+    it("skips an uncertain fan-out target and preserves delivery for its remaining recipients", async () => {
+        const envelope = finalizedEnvelope();
+        mocks.prisma.envelopeRevision.findFirst.mockResolvedValue({
+            ...envelope.currentRevision, envelope, snapshot: { title: envelope.title },
+            finalizationArtifacts: [{ publishedAt: envelope.completedAt }],
+        });
+        mocks.tx.envelopeRevision.findFirst.mockResolvedValue({ id: revisionId });
+        mocks.email.sendCompletionEmail.mockResolvedValue(accepted);
+        const unknownTarget = `RECIPIENT:${signerId}`;
+        await processOutboxEvent(event(2, {
+            revisionId, acceptedTargets: [`CREATOR:${creatorId}`], sesInFlight: unknownTarget,
+        }));
+        expect(mocks.email.sendCompletionEmail.mock.calls.map(([to]) => to)).toEqual(["cc@example.test"]);
+        expect(mocks.tx.outboxEvent.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+            data: expect.objectContaining({
+                status: "FAILED", payload: expect.objectContaining({ ambiguousTargets: [unknownTarget] }),
+            }),
+        }));
     });
 });

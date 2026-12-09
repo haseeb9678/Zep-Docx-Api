@@ -1,3 +1,5 @@
+import type { EmailFailureDisposition } from "./email.provider.error.js";
+
 export type EmailDeliveryStatus = "ACCEPTED" | "FAILED" | "NOT_SENT" | "QUEUED";
 
 export interface EmailMessage {
@@ -6,6 +8,11 @@ export interface EmailMessage {
     html: string;
     text: string;
     idempotencyKey: string;
+    attachments?: readonly {
+        filename: string;
+        contentType: string;
+        content: Uint8Array;
+    }[];
 }
 
 export interface EmailProviderReceipt {
@@ -22,13 +29,17 @@ export interface EmailDeliveryResult {
     provider: string;
     providerId?: string;
     retryable?: boolean;
+    disposition?: EmailFailureDisposition;
+    failureCategory?: string;
 }
 
 export interface EmailTemplateConfig {
-    brandName: string;
     clientUrl: string;
+    signingUrl?: string;
     supportEmail?: string;
 }
+
+export type SigningInvitationVariant = "initial" | "sequential" | "reminder";
 
 export interface RenderedEmail {
     subject: string;

@@ -1007,7 +1007,7 @@ async function completeRecipient(
                     .sort((a, b) => a.signingOrder - b.signingOrder || a.id.localeCompare(b.id))[0];
                 if (next) {
                     await createInvitationSession(tx, principal.envelopeId, principal.revisionId,
-                        next.id, next.recipientId, invitationExpiration(envelope.expiresAt, now), now);
+                        next.id, next.recipientId, invitationExpiration(envelope.expiresAt, now), now, "sequential");
                     await tx.revisionRecipient.update({
                         where: { id: next.id },
                         data: { status: "INVITED", invitedAt: now },

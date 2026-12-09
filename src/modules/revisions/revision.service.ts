@@ -15,6 +15,7 @@ import {
 import { revisionRepository } from "./revision.repository.js";
 import { buildRevisionSnapshot } from "./revision.snapshot.js";
 import { validateEnvelopeConfiguration } from "./revision.validation.js";
+import type { SigningInvitationVariant } from "../../infrastructure/email/email.types.js";
 import type {
     EnvelopeValidationResult,
     IssuanceResult,
@@ -648,7 +649,8 @@ export const revisionService = {
                     rr.id,
                     recipientId,
                     expiration,
-                    now
+                    now,
+                    "reminder"
                 );
                 await revisionRepository.updateRevisionRecipient(
                     tx,
@@ -995,7 +997,8 @@ export const createInvitationSession = async (
     revisionRecipientId: string,
     recipientId: string,
     expiresAt: Date,
-    now: Date
+    now: Date,
+    variant: SigningInvitationVariant = "initial"
 ) => {
     const rawToken = createInvitationToken();
     const tokenHash = hashInvitationToken(rawToken);
@@ -1014,7 +1017,7 @@ export const createInvitationSession = async (
     });
     const recipient = await tx.revisionRecipient.findFirst({
         where: { id: revisionRecipientId, envelopeRevisionId: revisionId, recipientId },
-        select: { name: true, email: true },
+        select: { name: true, email: true, role: true },
     });
     const revision = await tx.envelopeRevision.findFirst({
         where: { id: revisionId, envelopeId },
@@ -1037,6 +1040,8 @@ export const createInvitationSession = async (
         creatorName: [creator?.firstName, creator?.lastName].filter(Boolean).join(" ") || null,
         signingLink: link,
         expiresAt: expiresAt.toISOString(),
+        variant,
+        approver: recipient.role === "APPROVER",
     });
     await revisionRepository.createOutboxEvents(tx, [{
         envelopeId,

@@ -53,7 +53,9 @@ Configure `.env` with:
 | `DIRECT_URL` | Direct PostgreSQL connection used by Prisma commands |
 | `JWT_SECRET` | 128-character hexadecimal signing secret |
 
-`PORT` defaults to `5000` in `.env.example`. `EMAIL_DELIVERY_MODE=console` writes development email messages to the local outbox. Resend delivery uses `EMAIL_DELIVERY_MODE=resend`, `RESEND_API_KEY`, and `EMAIL_FROM`. Google and GitHub OAuth require their respective client ID, secret, and callback URL settings.
+`PORT` defaults to `5000` in `.env.example`. Select Amazon SES with `EMAIL_PROVIDER=ses`, `AWS_REGION`, and a verified `EMAIL_FROM`. Use `EMAIL_PROVIDER=console` for the local email outbox or `EMAIL_PROVIDER=resend` with `RESEND_API_KEY` for rollback. [SES setup and verification](./docs/SES_EMAIL_INTEGRATION.md)
+
+Google and GitHub OAuth require their respective client ID, secret, and callback URL settings.
 
 Object storage is intentionally disabled by default. To enable it, first configure a **private** development bucket and branch-scoped credentials; fill in the `STORAGE_*` values in `.env` only. See the [Phase 2 API and storage guide](./docs/phase-two-apis.md). Do not provision storage or apply migrations to a production target.
 

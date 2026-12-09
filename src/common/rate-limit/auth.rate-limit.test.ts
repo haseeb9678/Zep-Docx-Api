@@ -32,6 +32,7 @@ describe("authentication rate limits", () => {
         await expect(enforceLoginRateLimit(ip, email)).rejects.toMatchObject({
             statusCode: 429,
             code: "TOO_MANY_REQUESTS",
+            details: { retryAfterSeconds: expect.any(Number) },
         });
     });
 

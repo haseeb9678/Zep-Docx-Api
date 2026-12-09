@@ -35,6 +35,7 @@ import { authRouter } from "./modules/auth/auth.routes.js";
 import { graphQLRequestHandler } from "./graphql/express.js";
 import { notFoundMiddleware } from "./common/middleware/not-found.middleware.js";
 import { errorMiddleware } from "./common/middleware/error.middleware.js";
+import { AppError } from "./common/errors/app.error.js";
 import { fileRouter } from "./modules/files/file.routes.js";
 import { envelopeRouter } from "./modules/envelopes/envelope.routes.js";
 import { templateRouter } from "./modules/templates/template.routes.js";
@@ -112,7 +113,7 @@ app.use(
                 callback(null, true);
                 return;
             }
-            callback(new Error("Origin is not allowed"));
+            callback(new AppError("Origin is not allowed", 403, "FORBIDDEN"));
         },
 
         methods: [

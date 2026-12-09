@@ -65,6 +65,6 @@ describe("account code request limits", () => {
             await enforceAccountCodeRequestLimit(ip, `reader-${index}@example.test`, "reset");
         }
         await expect(enforceAccountCodeRequestLimit(ip, "another-reader@example.test", "reset"))
-            .rejects.toMatchObject({ statusCode: 429 });
+            .rejects.toMatchObject({ statusCode: 429, details: { retryAfterSeconds: expect.any(Number) } });
     });
 });

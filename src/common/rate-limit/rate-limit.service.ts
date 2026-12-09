@@ -34,7 +34,8 @@ export class RateLimitService {
                 throw new AppError(
                     "Too many attempts. Please try again later.",
                     429,
-                    "TOO_MANY_REQUESTS"
+                    "TOO_MANY_REQUESTS",
+                    { retryAfterSeconds: Math.max(1, Math.ceil(error.msBeforeNext / 1_000)) },
                 );
             }
 

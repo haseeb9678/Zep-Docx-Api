@@ -1,51 +1,13 @@
 import { mkdir, writeFile } from "node:fs/promises";
-import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
-import {
-    renderNewLoginEmail,
-    renderPasswordChangedEmail,
-    renderPasswordResetEmail,
-    renderVerificationEmail,
-    renderWelcomeEmail,
-} from "../src/infrastructure/email/email.templates.js";
+import { createEmailPreviews } from "../src/infrastructure/email/email.previews.js";
 
-const config = {
-    brandName: "Zep Docx",
-    clientUrl: "https://app.example.test",
-    supportEmail: "support@example.test",
-};
-
-const previews = {
-    "verification.html": renderVerificationEmail(config, {
-        firstName: "Ada",
-        token: "preview-token-not-valid",
-        expiresInMinutes: 60,
-    }),
-    "welcome.html": renderWelcomeEmail(config, { firstName: "Ada" }),
-    "password-reset.html": renderPasswordResetEmail(config, {
-        firstName: "Ada",
-        token: "preview-token-not-valid",
-        expiresInMinutes: 30,
-    }),
-    "password-changed.html": renderPasswordChangedEmail(config, {
-        firstName: "Ada",
-        changedAt: new Date("2026-01-15T12:00:00.000Z"),
-    }),
-    "new-login.html": renderNewLoginEmail(config, {
-        firstName: "Ada",
-        loggedInAt: new Date("2026-01-15T12:00:00.000Z"),
-        ipAddress: "203.0.113.42",
-        userAgent: "Preview browser",
-    }),
-};
-
-const outputDirectory = resolve(process.cwd(), "docs", "email-previews");
+const previews = Object.entries(createEmailPreviews());
+const outputDirectory = new URL("../docs/email-previews/", import.meta.url);
 await mkdir(outputDirectory, { recursive: true });
+await Promise.all(previews.map(([name, email]) =>
+    writeFile(new URL(`${name}.html`, outputDirectory), email.html, "utf8")
+));
 
-await Promise.all(
-    Object.entries(previews).map(([filename, email]) =>
-        writeFile(resolve(outputDirectory, filename), email.html, "utf8")
-    )
-);
-
-console.log(`Generated ${Object.keys(previews).length} email previews in ${outputDirectory}`);
+console.log(`Generated ${previews.length} email previews in ${fileURLToPath(outputDirectory)}`);

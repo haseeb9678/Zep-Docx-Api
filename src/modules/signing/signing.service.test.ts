@@ -216,6 +216,7 @@ describe("recipient field authorization", () => {
         expect(result.status).toBe("AWAITING_OTHER_RECIPIENTS");
         expect(tx.fieldValue.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "SUBMITTED" }) }));
         expect(mocks.invite).toHaveBeenCalledTimes(1);
+        expect(mocks.invite.mock.lastCall?.at(-1)).toBe("sequential");
         expect(tx.envelope.update).toHaveBeenCalledWith(expect.objectContaining({ data: { status: "IN_PROGRESS" } }));
         expect(tx.pdfGenerationJob.upsert).not.toHaveBeenCalled();
         expect(tx.outboxEvent.create).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({

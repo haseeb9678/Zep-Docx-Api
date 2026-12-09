@@ -1,12 +1,9 @@
 import "dotenv/config";
 import { z } from "zod";
+import { hasHeaderControls, isEmailFrom, isEmailMailbox } from "../infrastructure/email/email.address.js";
 
-const emailFromSchema = z.string().trim().min(1).refine((value) => {
-    if (/[\r\n]/.test(value)) return false;
-    const match = /^(?:[^<>]*<([^<>]+)>|([^<>]+))$/.exec(value);
-    const address = match?.[1] ?? match?.[2];
-    return !!address && z.email().safeParse(address.trim()).success;
-}, "EMAIL_FROM must be an email address or a display name with an email address");
+const emailFromSchema = z.string().refine(isEmailFrom, "EMAIL_FROM must be an email address or a display name with an email address").transform((value) => value.trim());
+const emailProviderSchema = z.enum(["none", "console", "resend", "ses"]);
 
 const optionalEmailFromSchema = z.preprocess(
     (value) => typeof value === "string" && value.trim() === "" ? undefined : value,
@@ -263,7 +260,25 @@ export const envSchema = z.object({
         .number().int().min(5).max(30).default(10),
     PASSWORD_RESET_TOKEN_TTL_MINUTES: z.coerce
         .number().int().min(5).max(1440).default(30),
-    EMAIL_DELIVERY_MODE: z.enum(["none", "console", "resend"]).default("console"),
+    EMAIL_PROVIDER: emailProviderSchema.optional(),
+    EMAIL_DELIVERY_MODE: emailProviderSchema.optional(),
+    AWS_REGION: z.preprocess(
+        (value) => typeof value === "string" ? value.trim() || undefined : value,
+        z.string().regex(/^[a-z]{2}(?:-[a-z0-9]+)+-\d+$/).optional()
+    ),
+    EMAIL_FROM_NAME: z.preprocess(
+        (value) => value === "" ? undefined : value,
+        z.string().min(1).refine((value) => !hasHeaderControls(value) && Buffer.byteLength(value) <= 160)
+            .transform((value) => value.trim() || undefined).optional()
+    ),
+    SES_CONFIGURATION_SET: z.preprocess(
+        (value) => typeof value === "string" ? value.trim() || undefined : value,
+        z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/).optional()
+    ),
+    SES_VERCEL_ROLE_ARN: z.preprocess(
+        (value) => typeof value === "string" ? value.trim() || undefined : value,
+        z.string().regex(/^arn:aws(?:-[a-z-]+)?:iam::\d{12}:role\/[\w+=,.@/-]+$/).optional()
+    ),
     RESEND_API_KEY: optionalSecretSchema,
     NEWSLETTER_RESEND_API_KEY: optionalSecretSchema,
     NEWSLETTER_RESEND_TOPIC_ID: z.preprocess(
@@ -272,7 +287,6 @@ export const envSchema = z.object({
     ),
     EMAIL_FROM: optionalEmailFromSchema,
     EMAIL_REPLY_TO: optionalEmailSchema,
-    EMAIL_BRAND_NAME: z.string().trim().min(1).regex(/^[^\r\n]+$/).default("Zep Docx"),
     EMAIL_SUPPORT_EMAIL: optionalEmailSchema,
     EMAIL_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(10000),
 
@@ -283,6 +297,9 @@ export const envSchema = z.object({
     GITHUB_CLIENT_SECRET: z.string().trim().optional(),
     GITHUB_REDIRECT_URI: z.url().optional(),
     TRUSTED_FRONTEND_ORIGINS: z.string().optional(),
+}).transform((config) => {
+    const provider = config.EMAIL_PROVIDER ?? config.EMAIL_DELIVERY_MODE ?? "console";
+    return { ...config, EMAIL_PROVIDER: provider, EMAIL_DELIVERY_MODE: provider };
 }).superRefine((config, context) => {
     if (config.JOB_PROVIDER === "qstash") {
         for (const name of ["PUBLIC_BACKEND_URL", "QSTASH_TOKEN", "QSTASH_CURRENT_SIGNING_KEY", "QSTASH_NEXT_SIGNING_KEY"] as const) {
@@ -313,11 +330,11 @@ export const envSchema = z.object({
             message: "CLIENT_URL must use HTTPS in production",
         });
     }
-    if (config.NODE_ENV === "production" && config.EMAIL_DELIVERY_MODE === "console") {
+    if (config.NODE_ENV === "production" && config.EMAIL_PROVIDER === "console") {
         context.addIssue({
             code: "custom",
-            path: ["EMAIL_DELIVERY_MODE"],
-            message: "The console email outbox is only available in development",
+            path: ["EMAIL_PROVIDER"],
+            message: "The console email outbox is only available in development and test",
         });
     }
     if (
@@ -332,19 +349,27 @@ export const envSchema = z.object({
             message: "CRON_SECRET is required for processing the outbox on Vercel",
         });
     }
-    if (config.EMAIL_DELIVERY_MODE === "resend") {
+    if (config.EMAIL_PROVIDER === "ses") {
+        if (!config.AWS_REGION) {
+            context.addIssue({ code: "custom", path: ["AWS_REGION"], message: "AWS_REGION is required when EMAIL_PROVIDER=ses" });
+        }
+        if (!config.EMAIL_FROM || !isEmailMailbox(config.EMAIL_FROM)) {
+            context.addIssue({ code: "custom", path: ["EMAIL_FROM"], message: "Set EMAIL_FROM to a bare, verified address when EMAIL_PROVIDER=ses. Use EMAIL_FROM_NAME for the display name." });
+        }
+    }
+    if (config.EMAIL_PROVIDER === "resend") {
         if (!config.RESEND_API_KEY) {
             context.addIssue({
                 code: "custom",
                 path: ["RESEND_API_KEY"],
-                message: "RESEND_API_KEY is required when EMAIL_DELIVERY_MODE=resend",
+                message: "RESEND_API_KEY is required when EMAIL_PROVIDER=resend",
             });
         }
         if (!config.EMAIL_FROM) {
             context.addIssue({
                 code: "custom",
                 path: ["EMAIL_FROM"],
-                message: "EMAIL_FROM is required when EMAIL_DELIVERY_MODE=resend",
+                message: "EMAIL_FROM is required when EMAIL_PROVIDER=resend",
             });
         }
     }

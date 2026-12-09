@@ -48,6 +48,11 @@ export class ResendEmailProvider implements EmailProvider {
             html: message.html,
             text: message.text,
             ...(this.replyTo && { replyTo: this.replyTo }),
+            ...(message.attachments?.length && { attachments: message.attachments.map((attachment) => ({
+                filename: attachment.filename,
+                contentType: attachment.contentType,
+                content: Buffer.from(attachment.content),
+            })) }),
         }, {
             idempotencyKey: message.idempotencyKey,
             signal: AbortSignal.timeout(this.timeoutMs),
