@@ -14,7 +14,7 @@ import {
 } from "../../common/rate-limit/auth.rate-limit.js";
 import { emailService } from "../../infrastructure/email/email.service.js";
 import { authRepository } from "./auth.repository.js";
-import type { AuthChallengePayload, AuthPayload, AuthUser, AuthSessionInfo, AuthIdentityInfo, LoginInput, PasswordSignInResult } from "./auth.types.js";
+import type { AuthChallengePayload, AuthPayload, AuthRegistrationResult, AuthUser, AuthSessionInfo, AuthIdentityInfo, LoginInput, PasswordSignInResult } from "./auth.types.js";
 import { dispatchAccountEmail, queueAccountEmails } from "./account-email.js";
 import { hashAuthOtp, isValidAuthOtp } from "./auth-otp.js";
 
@@ -229,12 +229,29 @@ export const authService = {
         password: string;
         firstName: string;
         lastName?: string;
-    }): Promise<AuthChallengePayload> {
-        emailService.ensureAvailable();
+    }): Promise<AuthRegistrationResult> {
         const existing = await authRepository.findUserByEmail(input.email);
         if (existing) {
             throw new AppError("A user with this email already exists", 409, "CONFLICT");
         }
+
+        if (!env.AUTH_SIGNUP_OTP_ENABLED) {
+            const passwordHash = await hashPassword(input.password);
+            const user = await authRepository.createLocalUser({
+                email: input.email,
+                firstName: input.firstName,
+                lastName: input.lastName,
+                passwordHash,
+            });
+            return {
+                challengeId: null,
+                emailDeliveryStatus: "NOT_SENT",
+                emailVerified: user.emailVerifiedAt !== null,
+                session: null,
+            };
+        }
+
+        emailService.ensureAvailable();
         const passwordHash = await hashPassword(input.password);
         const challengeId = randomUUID();
         const code = generateAuthOtp();
@@ -265,6 +282,8 @@ export const authService = {
                 expiresInMinutes,
                 user.emailJobId
             ),
+            emailVerified: user.emailVerifiedAt !== null,
+            session: null,
         };
     },
 
@@ -298,16 +317,16 @@ export const authService = {
 
     async signIn(input: LoginInput, req: Request, res: Response): Promise<PasswordSignInResult> {
         const user = await validatePasswordLogin(input, req);
-        if (user.emailVerifiedAt === null) {
-            return { challenge: await createLoginChallenge(user) };
-        }
-
         const newDevice = await isNewDevice(user.id, req);
         await authRepository.updateLastLogin(user.id);
         const issued = await this.issueSession(user, req, res, newDevice);
         const emailDeliveryStatus = !newDevice ? "NOT_SENT"
             : issued.emailJobId ? "QUEUED" : await notifyNewLogin(user, req);
-        return { session: { accessToken: issued.accessToken, user: toAuthUser(user), emailDeliveryStatus } };
+        return {
+            session: { accessToken: issued.accessToken, user: toAuthUser(user), emailDeliveryStatus },
+            challenge: null,
+            emailVerified: user.emailVerifiedAt !== null,
+        };
     },
 
 
@@ -452,11 +471,6 @@ export const authService = {
         }
         if (result.user.status !== "ACTIVE") {
             throw new AppError("This account is not active", 403, "FORBIDDEN");
-        }
-        if (!result.user.emailVerifiedAt) {
-            await authRepository.revokeSession(result.sessionId!, result.user.id);
-            clearRefreshCookie(res);
-            throw new AppError("Email verification is required before signing in", 401, "UNAUTHENTICATED");
         }
         setRefreshCookie(res, newRefreshToken, expiresAt);
         const accessToken = await generateAccessToken({

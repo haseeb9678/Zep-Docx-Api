@@ -78,6 +78,7 @@ export const createConfiguredEmailProvider = (config = env): EmailProvider | nul
             timeoutMs: config.EMAIL_TIMEOUT_MS,
             configurationSet: config.SES_CONFIGURATION_SET,
             vercelRoleArn: config.SES_VERCEL_ROLE_ARN,
+            productionRuntime: config.NODE_ENV === "production",
         });
     }
     if (config.EMAIL_PROVIDER === "resend") {

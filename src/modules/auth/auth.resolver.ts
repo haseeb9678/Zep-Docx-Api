@@ -65,11 +65,19 @@ export const authResolvers = {
             return accountRecoveryService.verifyPasswordCode(challengeId, code, context.req);
         },
         requestEmailVerificationCode(_parent: unknown, _args: unknown, context: GraphQLContext) {
-            return accountRecoveryService.requestEmailCode(requireAuth(context.user).id, context.req);
+            return accountRecoveryService.requestEmailCode(
+                requireAuth(context.user ?? context.unverifiedUser ?? null).id,
+                context.req
+            );
         },
         verifyEmailCode(_parent: unknown, args: { challengeId: string; code: string }, context: GraphQLContext) {
             const { challengeId, code } = authOtpVerificationSchema.parse(args);
-            return accountRecoveryService.verifyEmailCode(requireAuth(context.user).id, challengeId, code, context.req);
+            return accountRecoveryService.verifyEmailCode(
+                requireAuth(context.user ?? context.unverifiedUser ?? null).id,
+                challengeId,
+                code,
+                context.req
+            );
         },
         async resetPassword(_parent: unknown, args: { input: unknown }, context: GraphQLContext) {
             const input = resetPasswordSchema.parse(args.input);
@@ -78,12 +86,12 @@ export const authResolvers = {
             return true;
         },
         async logout(_parent: unknown, _args: unknown, context: GraphQLContext) {
-            const user = requireAuth(context.user);
+            const user = requireAuth(context.user ?? context.unverifiedUser ?? null);
             await authService.logout(user.id, user.sessionId, context.res);
             return true;
         },
         async logoutAll(_parent: unknown, _args: unknown, context: GraphQLContext) {
-            const user = requireAuth(context.user);
+            const user = requireAuth(context.user ?? context.unverifiedUser ?? null);
             await authService.logoutAll(user.id, context.res);
             return true;
         },

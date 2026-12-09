@@ -28,6 +28,9 @@ const config = {
     AWS_REGION: "ap-southeast-2",
     EMAIL_FROM: "sender@example.test",
 };
+const productionConfig = {
+    ...config, NODE_ENV: "production", INVITATION_ENCRYPTION_KEY: "a".repeat(64), CRON_SECRET: "fixture",
+};
 const options = {
     region: config.AWS_REGION, from: config.EMAIL_FROM, timeoutMs: 10_000,
     fromName: 'Zep "Docs"', replyTo: "reply@example.test", configurationSet: "synthetic-events",
@@ -216,10 +219,39 @@ describe("SES email adapter", () => {
         expect(envSchema.safeParse({ ...config, EMAIL_PROVIDER: "resend" }).success).toBe(false);
         const roleArn = "arn:aws:iam::123456789012:role/zep-fixture";
         const credentials = vi.fn();
+        vi.stubEnv("AWS_PROFILE", "local-fixture");
+        vi.stubEnv("AWS_ACCESS_KEY_ID", "synthetic-id");
+        vi.stubEnv("AWS_SECRET_ACCESS_KEY", "synthetic-secret");
         mocks.oidc.mockReturnValue(credentials);
-        createConfiguredEmailProvider(envSchema.parse({ ...config, SES_VERCEL_ROLE_ARN: roleArn }));
+        createConfiguredEmailProvider(envSchema.parse({ ...productionConfig, SES_VERCEL_ROLE_ARN: roleArn }));
         expect(mocks.oidc).toHaveBeenCalledExactlyOnceWith({ roleArn });
         expect(mocks.client).toHaveBeenCalledExactlyOnceWith({ region: config.AWS_REGION, maxAttempts: 1, credentials });
+    });
+
+    it("uses the deployed credentials when a local profile is also set in production", async () => {
+        vi.stubEnv("AWS_PROFILE", "missing-local-fixture");
+        vi.stubEnv("AWS_ACCESS_KEY_ID", "synthetic-id");
+        vi.stubEnv("AWS_SECRET_ACCESS_KEY", "synthetic-secret");
+        vi.stubEnv("AWS_SESSION_TOKEN", "synthetic-session");
+        vi.stubEnv("AWS_LAMBDA_FUNCTION_NAME", undefined);
+        const provider = createConfiguredEmailProvider(envSchema.parse(productionConfig))!;
+        const clientConfig = mocks.client.mock.calls[0][0];
+        await expect(clientConfig.credentials()).resolves.toMatchObject({
+            accessKeyId: "synthetic-id", secretAccessKey: "synthetic-secret", sessionToken: "synthetic-session",
+        });
+        mocks.send.mockRejectedValueOnce({ name: "CredentialsProviderError" });
+        await expect(provider.send(message)).rejects.toMatchObject({
+            diagnostics: { credentialMethod: "environment" },
+        });
+        expect(process.env.AWS_PROFILE).toBe("missing-local-fixture");
+    });
+
+    it("retains default profile resolution for local development", () => {
+        vi.stubEnv("AWS_PROFILE", "local-fixture");
+        vi.stubEnv("AWS_ACCESS_KEY_ID", "synthetic-id");
+        vi.stubEnv("AWS_SECRET_ACCESS_KEY", "synthetic-secret");
+        createConfiguredEmailProvider(envSchema.parse(config));
+        expect(mocks.client).toHaveBeenCalledExactlyOnceWith({ region: config.AWS_REGION, maxAttempts: 1 });
     });
 
     it.each(["", "  \t "])("normalizes blank optional SES settings", async (blank) => {

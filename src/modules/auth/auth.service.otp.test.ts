@@ -5,12 +5,15 @@ const mocks = vi.hoisted(() => ({
     repository: {
         findUserByEmail: vi.fn(),
         findLocalIdentity: vi.fn(),
+        createLocalUser: vi.fn(),
         createSecurityToken: vi.fn(),
         findAuthOtpChallenge: vi.fn(),
         hasKnownDevice: vi.fn(),
         updateLastLogin: vi.fn(),
         createSession: vi.fn(),
         rotateSecurityToken: vi.fn(),
+        rotateRefreshToken: vi.fn(),
+        revokeSession: vi.fn(),
         completeAuthOtpAndCreateSession: vi.fn(),
     },
     email: {
@@ -32,6 +35,7 @@ const mocks = vi.hoisted(() => ({
     },
     cookies: {
         setRefreshCookie: vi.fn(),
+        getCookie: vi.fn(),
     },
 }));
 
@@ -42,7 +46,7 @@ vi.mock("../../common/security/token.js", () => mocks.tokens);
 vi.mock("../../common/security/cookie.js", () => ({
     clearRefreshCookie: vi.fn(),
     setRefreshCookie: mocks.cookies.setRefreshCookie,
-    getCookie: vi.fn(),
+    getCookie: mocks.cookies.getCookie,
 }));
 vi.mock("./account-email.js", () => ({
     dispatchAccountEmail: vi.fn().mockResolvedValue(undefined),
@@ -59,6 +63,7 @@ import {
     loginAccountRateLimiter,
     loginIpRateLimiter,
 } from "../../common/rate-limit/auth.rate-limit.js";
+import { env } from "../../config/env.js";
 import { hashAuthOtp } from "./auth-otp.js";
 import { authService } from "./auth.service.js";
 
@@ -86,7 +91,14 @@ const response = {} as Response;
 
 beforeEach(() => {
     vi.clearAllMocks();
+    env.AUTH_SIGNUP_OTP_ENABLED = false;
     mocks.repository.findUserByEmail.mockResolvedValue(user);
+    mocks.repository.createLocalUser.mockResolvedValue({
+        ...user,
+        emailVerifiedAt: new Date(),
+        emailJobId: null,
+        verificationChallengeId: null,
+    });
     mocks.repository.findLocalIdentity.mockResolvedValue({ id: "identity", password_hash: "password-hash" });
     mocks.repository.createSecurityToken.mockImplementation(async (input: { id: string }) => ({
         id: input.id,
@@ -103,6 +115,12 @@ beforeEach(() => {
     });
     mocks.repository.hasKnownDevice.mockResolvedValue(true);
     mocks.repository.createSession.mockResolvedValue({ id: "session-id", emailJobId: null });
+    mocks.repository.rotateRefreshToken.mockResolvedValue({
+        replayed: false,
+        invalid: false,
+        sessionId: "session-id",
+        user: { ...user, emailVerifiedAt: null },
+    });
     mocks.repository.rotateSecurityToken.mockResolvedValue(true);
     mocks.repository.completeAuthOtpAndCreateSession.mockResolvedValue({
         user,
@@ -138,24 +156,94 @@ afterEach(async () => {
 });
 
 describe("email OTP authentication", () => {
+    it("creates an unverified account without a signup OTP when disabled", async () => {
+        mocks.repository.findUserByEmail.mockResolvedValueOnce(null);
+        mocks.repository.createLocalUser.mockResolvedValueOnce({
+            ...user,
+            emailVerifiedAt: null,
+            emailJobId: null,
+            verificationChallengeId: null,
+        });
+        const result = await authService.register({
+            email,
+            password: "correct password",
+            firstName: "Ada",
+            lastName: "Lovelace",
+        });
+
+        expect(result).toMatchObject({
+            challengeId: null,
+            emailVerified: false,
+            session: null,
+        });
+        expect(mocks.repository.createLocalUser).toHaveBeenCalledWith(expect.objectContaining({
+            passwordHash: "new-hash",
+        }));
+        expect(mocks.repository.createSecurityToken).not.toHaveBeenCalled();
+        expect(mocks.email.ensureAvailable).not.toHaveBeenCalled();
+        expect(mocks.repository.createSession).not.toHaveBeenCalled();
+        expect(mocks.cookies.setRefreshCookie).not.toHaveBeenCalled();
+    });
+
+    it("retains the signup OTP challenge when the feature flag is enabled", async () => {
+        env.AUTH_SIGNUP_OTP_ENABLED = true;
+        mocks.repository.findUserByEmail.mockResolvedValueOnce(null);
+        mocks.repository.createLocalUser.mockResolvedValueOnce({
+            ...user,
+            emailVerifiedAt: null,
+            emailJobId: null,
+            verificationChallengeId: challengeId,
+        });
+
+        const result = await authService.register({
+            email,
+            password: "correct password",
+            firstName: "Ada",
+            lastName: "Lovelace",
+        });
+
+        expect(result).toMatchObject({ challengeId, session: null, emailVerified: false, emailDeliveryStatus: "ACCEPTED" });
+        expect(mocks.email.ensureAvailable).toHaveBeenCalledOnce();
+        expect(mocks.email.sendAuthOtpEmail).toHaveBeenCalledOnce();
+        expect(mocks.repository.createSession).not.toHaveBeenCalled();
+    });
+
     it("signs in a verified account with a correct password and creates no OTP", async () => {
         const result = await authService.signIn({ email, password: "correct password" }, request, response);
 
-        expect(result).toMatchObject({ session: { accessToken: "access-token", user: { emailVerified: true } } });
+        expect(result).toMatchObject({
+            session: { accessToken: "access-token", user: { emailVerified: true } },
+            challenge: null,
+            emailVerified: true,
+        });
         expect(mocks.repository.createSession).toHaveBeenCalledWith(expect.objectContaining({ userId: user.id }));
         expect(mocks.cookies.setRefreshCookie).toHaveBeenCalledOnce();
         expect(mocks.repository.createSecurityToken).not.toHaveBeenCalled();
         expect(mocks.email.sendAuthOtpEmail).not.toHaveBeenCalled();
     });
 
-    it("requires email verification before issuing a session for an unverified account", async () => {
+    it("issues a restricted session for an unverified account without sending a login OTP", async () => {
         mocks.repository.findUserByEmail.mockResolvedValue({ ...user, emailVerifiedAt: null });
 
         await expect(authService.signIn({ email, password: "correct password" }, request, response))
-            .resolves.toMatchObject({ challenge: { challengeId: expect.any(String) } });
-        expect(mocks.email.sendAuthOtpEmail).toHaveBeenCalledOnce();
-        expect(mocks.repository.createSession).not.toHaveBeenCalled();
-        expect(mocks.cookies.setRefreshCookie).not.toHaveBeenCalled();
+            .resolves.toMatchObject({
+                session: { accessToken: "access-token", user: { emailVerified: false } },
+                challenge: null,
+                emailVerified: false,
+            });
+        expect(mocks.email.sendAuthOtpEmail).not.toHaveBeenCalled();
+        expect(mocks.repository.createSession).toHaveBeenCalledOnce();
+        expect(mocks.cookies.setRefreshCookie).toHaveBeenCalledOnce();
+    });
+
+    it("keeps an unverified session alive through refresh", async () => {
+        mocks.cookies.getCookie.mockReturnValue("refresh-token");
+
+        const result = await authService.refresh(request, response);
+
+        expect(result).toMatchObject({ accessToken: "access-token", user: { emailVerified: false } });
+        expect(mocks.repository.revokeSession).not.toHaveBeenCalled();
+        expect(mocks.cookies.setRefreshCookie).toHaveBeenCalledOnce();
     });
 
     it("rejects an incorrect password before creating a session or verification challenge", async () => {

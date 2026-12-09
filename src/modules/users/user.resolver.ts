@@ -24,7 +24,7 @@ export const userResolvers = {
             _args: unknown,
             context: GraphQLContext
         ): Promise<UserProfile> {
-            const user = requireAuth(context.user);
+            const user = requireAuth(context.user ?? context.unverifiedUser ?? null);
 
             return userService.getMyProfile(user.id);
         },
@@ -38,7 +38,7 @@ export const userResolvers = {
             args: UpdateMyProfileArgs,
             context: GraphQLContext
         ): Promise<UserProfile> {
-            const user = requireAuth(context.user);
+            const user = requireAuth(context.user ?? context.unverifiedUser ?? null);
 
             return userService.updateMyProfile(
                 user.id,

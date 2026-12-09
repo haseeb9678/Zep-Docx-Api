@@ -46,6 +46,7 @@ export interface GraphQLContext {
     req: Request;
     res: Response;
     user: AuthenticatedUser | null;
+    unverifiedUser?: AuthenticatedUser | null;
     authenticationFailure: AuthenticationFailureDiagnostic | null;
     loaders: GraphQLLoaders;
 }
@@ -139,16 +140,6 @@ export const createContext = async ({
             loaders,
         };
     }
-    if (!user.emailVerifiedAt) {
-        return {
-            req,
-            res,
-            user: null,
-            authenticationFailure: { reason: "email_unverified" },
-            loaders,
-        };
-    }
-
     const session = await prisma.authSession.findUnique({
         where: { id: payload.sessionId },
         select: {
@@ -210,10 +201,23 @@ export const createContext = async ({
         };
     }
 
+    const authenticatedUser = { id: user.id, role: user.role, sessionId: session.id };
+    if (!user.emailVerifiedAt) {
+        return {
+            req,
+            res,
+            user: null,
+            unverifiedUser: authenticatedUser,
+            authenticationFailure: { reason: "email_unverified" },
+            loaders,
+        };
+    }
+
     return {
         req,
         res,
-        user: { id: user.id, role: user.role, sessionId: session.id },
+        user: authenticatedUser,
+        unverifiedUser: null,
         authenticationFailure: null,
         loaders,
     };

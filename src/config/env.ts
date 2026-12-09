@@ -204,6 +204,7 @@ export const envSchema = z.object({
         .default(2000),
     // Authentication Configuration
     AUTH_PROVIDER: z.literal("LOCAL").default("LOCAL"),
+    AUTH_SIGNUP_OTP_ENABLED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
 
     // JWT Configuration
     JWT_SECRET: z

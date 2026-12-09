@@ -40,6 +40,7 @@
     "@as-integrations/express5": "^1.1.2",
     "@aws-sdk/client-s3": "^3.1184.0",
     "@aws-sdk/client-sesv2": "^3.1187.0",
+    "@aws-sdk/credential-provider-env": "3.972.87",
     "@aws-sdk/lib-storage": "^3.1184.0",
     "@aws-sdk/s3-request-presigner": "^3.1184.0",
     "@graphql-tools/merge": "^10.0.10",

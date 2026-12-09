@@ -1,5 +1,6 @@
 import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2";
 import type { Content, Message } from "@aws-sdk/client-sesv2";
+import { fromEnv } from "@aws-sdk/credential-provider-env";
 import { awsCredentialsProvider } from "@vercel/oidc-aws-credentials-provider";
 
 import { hasHeaderControls, isEmailMailbox } from "./email.address.js";
@@ -16,6 +17,7 @@ interface SesOptions {
     timeoutMs: number;
     configurationSet?: string;
     vercelRoleArn?: string;
+    productionRuntime?: boolean;
 }
 
 const MAX_SES_MESSAGE_BYTES = 40_000_000;
@@ -74,16 +76,20 @@ function simpleMessage(message: EmailMessage): Message {
     };
 }
 
-function configuredCredentialMethod(vercelRoleArn?: string): SesCredentialMethod {
-    if (vercelRoleArn) return "vercel_oidc";
-    if (process.env.AWS_PROFILE) return "aws_profile";
-    if (process.env.AWS_ACCESS_KEY_ID && process.env.AWS_SECRET_ACCESS_KEY) {
+function configuredCredentialMethod(options: SesOptions, useRuntimeCredentials: boolean): SesCredentialMethod {
+    if (options.vercelRoleArn) return "vercel_oidc";
+    if (process.env.AWS_PROFILE && !useRuntimeCredentials) return "aws_profile";
+    if (hasEnvironmentCredentials()) {
         return process.env.AWS_LAMBDA_FUNCTION_NAME ? "lambda_execution_role" : "environment";
     }
     if (process.env.AWS_WEB_IDENTITY_TOKEN_FILE && process.env.AWS_ROLE_ARN) return "web_identity";
     if (process.env.AWS_CONTAINER_CREDENTIALS_RELATIVE_URI || process.env.AWS_CONTAINER_CREDENTIALS_FULL_URI) return "container_role";
     return "default_chain";
 }
+
+const hasEnvironmentCredentials = () => Boolean(
+    process.env.AWS_ACCESS_KEY_ID?.trim() && process.env.AWS_SECRET_ACCESS_KEY?.trim(),
+);
 
 export class SesEmailProvider implements EmailProvider {
     readonly name = "ses";
@@ -97,11 +103,16 @@ export class SesEmailProvider implements EmailProvider {
             throw new EmailProviderError(this.name, "invalid_sender_configuration", undefined, "configuration");
         }
         this.from = senderHeader(options.from, options.fromName);
-        this.failureContext = { awsRegion: options.region, credentialMethod: configuredCredentialMethod(options.vercelRoleArn) };
+        // The SDK skips environment credentials when AWS_PROFILE is set. On production
+        // SES, use the deployed key pair when a local profile also leaked into the runtime.
+        const useRuntimeCredentials = Boolean(options.productionRuntime && process.env.AWS_PROFILE && hasEnvironmentCredentials());
+        this.failureContext = { awsRegion: options.region, credentialMethod: configuredCredentialMethod(options, useRuntimeCredentials) };
         this.client = client ?? new SESv2Client({
             region: options.region,
             maxAttempts: 1,
-            ...(options.vercelRoleArn && { credentials: awsCredentialsProvider({ roleArn: options.vercelRoleArn }) }),
+            ...(options.vercelRoleArn
+                ? { credentials: awsCredentialsProvider({ roleArn: options.vercelRoleArn }) }
+                : useRuntimeCredentials ? { credentials: fromEnv() } : {}),
         });
     }
 

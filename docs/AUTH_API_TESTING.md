@@ -17,9 +17,13 @@ The refresh cookie is HttpOnly and must not be copied into GraphQL variables.
 ```graphql
 mutation Register($input: RegisterInput!) {
   register(input: $input) {
-    accessToken
+    challengeId
     emailDeliveryStatus
-    user { id email role status }
+    emailVerified
+    session {
+      accessToken
+      user { id email role status }
+    }
   }
 }
 ```
@@ -30,20 +34,30 @@ Variables:
 {"input":{"email":"ada@example.com","password":"A-very-long-passphrase-2026","firstName":"Ada","lastName":"Lovelace"}}
 ```
 
-Success: `200`, `data.register.accessToken`, `data.register.user`, and
-`data.register.emailDeliveryStatus`. `ACCEPTED` means the email provider accepted
-the request; it does not confirm inbox delivery. `FAILED` means the account was
-created but the provider did not accept the email. `NOT_SENT` means email was
-disabled or no login notification was needed.
+Signup OTP is temporarily disabled by default (`AUTH_SIGNUP_OTP_ENABLED=false`).
+With it disabled, registration creates an unverified account and returns
+`emailVerified: false`, `challengeId: null`, and `session: null`. Sign in to
+request the email verification code before accessing the workspace. Set
+`AUTH_SIGNUP_OTP_ENABLED=true` to restore the OTP challenge during signup; the
+response then contains a `challengeId` and still has `session: null`. Restart
+the server after changing this setting.
 
-### login
+`ACCEPTED` means the email provider accepted the request; it does not confirm
+inbox delivery. `FAILED` means the account was created but the provider did not
+accept the email. `NOT_SENT` means email was disabled or no login notification
+was needed.
+
+### signIn
 
 ```graphql
-mutation Login($input: LoginInput!) {
-  login(input: $input) {
-    accessToken
-    emailDeliveryStatus
-    user { id email role status }
+mutation SignIn($input: LoginInput!) {
+  signIn(input: $input) {
+    emailVerified
+    session {
+      accessToken
+      emailDeliveryStatus
+      user { id email role status }
+    }
   }
 }
 ```
@@ -54,7 +68,10 @@ Variables:
 {"input":{"email":"ada@example.com","password":"A-very-long-passphrase-2026"}}
 ```
 
-Success: `200` and refresh cookie. Error: `401 UNAUTHENTICATED`.
+Verified accounts receive a session immediately. Unverified accounts also
+receive a session, but it is restricted to their profile, email verification,
+and sign-out actions until verification is complete. Use the profile page's
+**Verify now** action to request and submit the verification code.
 
 ### refreshToken
 
@@ -183,9 +200,10 @@ query Identities { myAuthIdentities { id provider createdAt } }
 ## Postman sequence
 
 1. Import the collection and environment.
-2. Register.
-3. Open the verification message in `server/.zep-dot-email-outbox.jsonl` and call `verifyEmail`.
-4. Login and save `accessToken` to `{{accessToken}}`.
+2. Register. With signup OTP disabled, the account is created unverified.
+3. Sign in and save the `accessToken` to `{{accessToken}}`.
+4. For an unverified account, call `requestEmailVerificationCode`, then
+   `verifyEmailCode` with the returned challenge ID and emailed code.
 5. Inspect the `zep_dot_refresh` cookie in the cookie jar.
 6. Call `me`, update profile, `mySessions`, and `refreshToken`.
 7. Copy an isolated refresh cookie/session, refresh once, then retry the original refresh token to test replay.

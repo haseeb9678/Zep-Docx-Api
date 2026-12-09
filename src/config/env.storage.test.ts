@@ -16,7 +16,18 @@ describe("storage environment validation", () => {
         if (result.success) {
             expect(result.data.STORAGE_ENABLED).toBe(false);
             expect(result.data.STORAGE_MAX_FILE_SIZE_MB).toBe(25);
+            expect(result.data.AUTH_SIGNUP_OTP_ENABLED).toBe(false);
         }
+    });
+
+    it("allows signup OTP to be re-enabled explicitly", () => {
+        const result = envSchema.safeParse({
+            ...baseEnvironment,
+            AUTH_SIGNUP_OTP_ENABLED: "true",
+        });
+
+        expect(result.success).toBe(true);
+        if (result.success) expect(result.data.AUTH_SIGNUP_OTP_ENABLED).toBe(true);
     });
 
     it("validates Neon configuration conditionally and requires URL TTL to fit pending TTL", () => {

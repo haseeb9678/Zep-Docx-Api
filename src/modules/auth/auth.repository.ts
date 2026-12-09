@@ -170,6 +170,7 @@ export const authRepository = {
         firstName: string;
         lastName?: string;
         passwordHash: string;
+        emailVerified?: boolean;
         verification?: Omit<SecurityTokenInput, "userId" | "kind" | "tokenHash"> & {
             kind: "EMAIL_VERIFICATION";
             tokenHash: string;
@@ -183,6 +184,7 @@ export const authRepository = {
                     email: input.email,
                     firstName: input.firstName,
                     lastName: input.lastName ?? null,
+                    emailVerifiedAt: input.emailVerified ? new Date() : null,
                 },
                 select: {
                     id: true, email: true, firstName: true, lastName: true,
@@ -208,6 +210,8 @@ export const authRepository = {
                 );
                 emailJobId = staged.emailJobId;
                 verificationChallengeId = staged.id;
+            } else if (input.emailVerified) {
+                emailJobId = await stageAccountEmail(tx, user.id, { kind: "WELCOME" });
             }
             return { ...user, emailJobId, verificationChallengeId };
         });

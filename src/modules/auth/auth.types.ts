@@ -34,7 +34,18 @@ export interface AuthChallengePayload {
     emailDeliveryStatus: EmailDeliveryStatus;
 }
 
-export type PasswordSignInResult = { session: AuthPayload } | { challenge: AuthChallengePayload };
+export interface AuthRegistrationResult {
+    challengeId: string | null;
+    emailDeliveryStatus: EmailDeliveryStatus;
+    emailVerified: boolean;
+    session: AuthPayload | null;
+}
+
+export interface PasswordSignInResult {
+    session: AuthPayload;
+    challenge: null;
+    emailVerified: boolean;
+}
 
 export interface AuthSessionInfo {
     id: string;
