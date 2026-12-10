@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { recipientColorSchema } from "./recipient-color.js";
 
 const recipientRoleSchema = z.enum(["SIGNER", "APPROVER", "CC"]);
 const optionalContactField = (max: number) =>
@@ -12,6 +13,7 @@ export const addRecipientSchema = z.strictObject({
     email: z.string().trim().pipe(z.email().max(254))
         .transform((value) => value.toLowerCase()),
     role: recipientRoleSchema,
+    colorIndex: recipientColorSchema.optional(),
     phone: optionalContactField(32),
     company: optionalContactField(255),
     jobTitle: optionalContactField(255),
@@ -22,6 +24,7 @@ export const updateRecipientSchema = z.strictObject({
     email: z.string().trim().pipe(z.email().max(254))
         .transform((value) => value.toLowerCase())
         .optional(),
+    colorIndex: recipientColorSchema.optional(),
     phone: optionalContactField(32),
     company: optionalContactField(255),
     jobTitle: optionalContactField(255),

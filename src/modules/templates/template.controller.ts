@@ -13,6 +13,7 @@ export const templateController = {
             after: req.query.after,
             status: req.query.status,
             search: req.query.search,
+            sort: req.query.sort,
         });
         apiResponse.success(res, "Templates retrieved", result);
     }) satisfies RequestHandler,

@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { nextRecipientColor, recipientColorSchema } from "./recipient-color.js";
 
 import { AppError } from "../../common/errors/app.error.js";
 import {
@@ -37,6 +38,7 @@ const recipientViewSchema = z.strictObject({
     company: z.string().nullable(),
     jobTitle: z.string().nullable(),
     role: z.enum(["SIGNER", "APPROVER", "CC"]),
+    colorIndex: recipientColorSchema.nullable().optional(),
     signingOrder: z.number().int().nonnegative(),
     status: z.enum([
         "PENDING",
@@ -85,6 +87,7 @@ export const recipientService = {
                 phone: request.phone ?? null,
                 company: request.company ?? null,
                 jobTitle: request.jobTitle ?? null,
+                ...(request.colorIndex !== undefined && { colorIndex: request.colorIndex }),
             },
             parseResponse: parseRecipientMutation,
             execute: async (tx) => {
@@ -95,10 +98,10 @@ export const recipientService = {
                     envelopeId
                 );
                 if (!envelope) throw notFound();
-                const activeCount = await recipientRepository.countActive(
-                    tx,
-                    envelopeId
-                );
+                const active = await tx.recipient.findMany({
+                    where: { envelopeId, deletedAt: null }, select: { id: true, colorIndex: true },
+                });
+                const activeCount = active.length;
                 if (activeCount >= env.MAX_RECIPIENTS_PER_ENVELOPE) {
                     throw new AppError(
                         "Envelope has reached its recipient limit",
@@ -126,6 +129,7 @@ export const recipientService = {
                     jobTitle: request.jobTitle ?? null,
                     signingOrder: request.role === "CC" ? 0 : requiredCount + 1,
                     status: "PENDING",
+                    colorIndex: request.colorIndex ?? nextRecipientColor(active),
                 });
                 if (request.role !== "CC") {
                     await incrementEnvelopeStructuralVersion(tx, envelopeId);
@@ -203,6 +207,8 @@ export const recipientService = {
         const envelopeId = envelopeIdSchema.parse(envelopeIdValue);
         const recipientId = recipientIdSchema.parse(recipientIdValue);
         const request = updateRecipientSchema.parse(input);
+        const colorOnly = request.colorIndex !== undefined && request.name === undefined && request.email === undefined &&
+            request.role === undefined && request.phone === undefined && request.company === undefined && request.jobTitle === undefined;
         const identityChange =
             request.name !== undefined ||
             request.email !== undefined ||
@@ -246,21 +252,14 @@ export const recipientService = {
                 }
             }
 
-            const version = identityChange
-                ? await bumpConfigurationVersion(
-                    tx,
-                    ownerId,
-                    envelopeId,
-                    requireExpectedConfigurationVersion(
-                        request.expectedConfigurationVersion
-                    )
-                )
-                : await incrementConfigurationVersion(
-                    tx,
-                    ownerId,
-                    envelopeId
-                );
+            if (identityChange) {
+                await bumpConfigurationVersion(tx, ownerId, envelopeId,
+                    requireExpectedConfigurationVersion(request.expectedConfigurationVersion));
+            } else if (!colorOnly) {
+                await incrementConfigurationVersion(tx, ownerId, envelopeId);
+            }
             const data = {
+                ...(request.colorIndex !== undefined && { colorIndex: request.colorIndex }),
                 ...(request.name !== undefined && { name: request.name }),
                 ...(request.email !== undefined && { email: request.email }),
                 ...(request.phone !== undefined && { phone: request.phone }),

@@ -29,27 +29,30 @@ export const templateRepository = {
             select: templateSelect,
         });
     },
-    listOwned(ownerId: string, filters: { status?: "DRAFT" | "ACTIVE" | "ARCHIVED"; search?: string }, first: number, cursor?: { createdAt: Date; id: string }) {
+    listOwned(ownerId: string, filters: { status?: "DRAFT" | "ACTIVE" | "ARCHIVED"; search?: string; sort: "NEWEST" | "OLDEST" }, first: number, cursor?: { createdAt: Date; id: string }) {
+        const direction = filters.sort === "OLDEST" ? "asc" : "desc";
+        const comparison = direction === "asc" ? "gt" : "lt";
         return prisma.template.findMany({
             where: {
                 creatorId: ownerId,
                 deletedAt: null,
                 ...(filters.status && { status: filters.status }),
-                ...(filters.search && {
-                    OR: [
-                        { name: { contains: filters.search, mode: "insensitive" } },
-                        { description: { contains: filters.search, mode: "insensitive" } },
-                    ],
-                }),
-                ...(cursor && {
-                    OR: [
-                        { createdAt: { lt: cursor.createdAt } },
-                        { createdAt: cursor.createdAt, id: { lt: cursor.id } },
-                    ],
-                }),
+                AND: [
+                    ...(filters.search ? [{ OR: [
+                        { name: { contains: filters.search, mode: "insensitive" as const } },
+                        { description: { contains: filters.search, mode: "insensitive" as const } },
+                    ] }] : []),
+                    ...(cursor ? [{ OR: [
+                        { createdAt: { [comparison]: cursor.createdAt } },
+                        { createdAt: cursor.createdAt, id: { [comparison]: cursor.id } },
+                    ] }] : []),
+                ],
             },
-            select: templateSelect,
-            orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+            select: {
+                ...templateSelect,
+                _count: { select: { recipients: { where: { deletedAt: null } } } },
+            },
+            orderBy: [{ createdAt: direction }, { id: direction }],
             take: first + 1,
         });
     },

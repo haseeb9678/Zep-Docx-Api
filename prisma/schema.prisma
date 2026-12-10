@@ -236,6 +236,7 @@ model AuthSecurityToken {
 
 // Registered platform users
 model User {
+  contacts Contact[]
   id        String  @id @default(uuid()) @db.Uuid
   email     String  @unique @db.VarChar(254)
   firstName String  @map("first_name") @db.VarChar(100)
@@ -384,6 +385,7 @@ model Document {
 }
 
 model Recipient {
+  colorIndex Int? @map("color_index")
   id            String          @id @default(uuid()) @db.Uuid
   envelopeId    String          @map("envelope_id") @db.Uuid
   userId        String?         @map("user_id") @db.Uuid
@@ -564,6 +566,7 @@ model TemplateDocument {
 }
 
 model TemplateRecipient {
+  colorIndex Int? @map("color_index")
   id           String        @id @default(uuid()) @db.Uuid
   templateId   String        @map("template_id") @db.Uuid
   roleName     String        @map("role_name") @db.VarChar(100)
@@ -581,6 +584,27 @@ model TemplateRecipient {
   @@unique([id, templateId])
   @@index([templateId, signingOrder, id])
   @@map("template_recipients")
+}
+
+model Contact {
+  id        String   @id @default(uuid()) @db.Uuid
+  ownerId   String   @map("owner_id") @db.Uuid
+  firstName String   @map("first_name") @db.VarChar(100)
+  lastName  String?  @map("last_name") @db.VarChar(100)
+  email     String   @db.VarChar(254)
+  phone     String?  @db.VarChar(50)
+  company   String?  @db.VarChar(200)
+  jobTitle  String?  @map("job_title") @db.VarChar(200)
+  notes     String?
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@unique([ownerId, email])
+  @@index([ownerId, firstName, id])
+  @@index([ownerId, updatedAt, id])
+  @@map("contacts")
 }
 
 model TemplateField {

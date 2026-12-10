@@ -171,6 +171,26 @@ describe("Express deployment application", () => {
         expect(extensions.details.retryAfterSeconds).toBeLessThanOrEqual(60);
     });
 
+    it("requires authentication for template preparation and personal contacts on both transports", async () => {
+        const id = "10000000-0000-4000-8000-000000000002";
+        const [contacts, template, graphql] = await Promise.all([
+            fetch(`${baseUrl}/api/v1/contacts`),
+            fetch(`${baseUrl}/api/v1/templates/${id}/preparation`),
+            fetch(`${baseUrl}/graphql`, {
+                method: "POST",
+                headers: { "content-type": "application/json" },
+                body: JSON.stringify({
+                    query: "query Workflows($id: ID!) { myContacts { items { id } } templatePreparation(id: $id) { template { id } } }",
+                    variables: { id },
+                }),
+            }),
+        ]);
+        expect(contacts.status).toBe(401);
+        expect(template.status).toBe(401);
+        const response = await graphql.json();
+        expect(response.errors[0].extensions.code).toBe("UNAUTHENTICATED");
+    });
+
     it("requires authentication on both Phase 2 REST resources", async () => {
         const [envelopes, upload] = await Promise.all([
             fetch(`${baseUrl}/api/v1/envelopes`),

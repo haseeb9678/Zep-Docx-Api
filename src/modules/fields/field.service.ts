@@ -546,7 +546,7 @@ const applyUpdate = async (
     return refreshed;
 };
 
-const assertRadioGroups = (fields: readonly FieldRecord[]): void => {
+export const assertRadioGroups = (fields: readonly Pick<FieldRecord, "type" | "recipientId" | "radioGroupId" | "configuration" | "required" | "valueSource">[]): void => {
     const groups = new Map<string, {
         values: Set<string>;
         required: boolean;

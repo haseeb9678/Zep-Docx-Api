@@ -1,0 +1,469 @@
+{
+  "info": {
+    "name": "Zep-Dot Phase 8.17 Templates and Contacts",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Set the token and returned IDs. Replace the sample versions with the latest preparation view. Generate new keys for deliberate new operations and keep each key on retries."
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{accessToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:5000"
+    },
+    {
+      "key": "accessToken",
+      "value": ""
+    },
+    {
+      "key": "templateId",
+      "value": ""
+    },
+    {
+      "key": "sourceAssetId",
+      "value": ""
+    },
+    {
+      "key": "placeholderId",
+      "value": ""
+    },
+    {
+      "key": "contactId",
+      "value": ""
+    },
+    {
+      "key": "createTemplateKey",
+      "value": "replace-create-template-key"
+    },
+    {
+      "key": "templateBatchKey",
+      "value": "replace-template-field-batch-key"
+    },
+    {
+      "key": "convertTemplateKey",
+      "value": "replace-template-conversion-key"
+    }
+  ],
+  "item": [
+    {
+      "name": "REST",
+      "item": [
+        {
+          "name": "Create draft template",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{createTemplateKey}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/templates",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"name\": \"Employment Agreement\",\n  \"subject\": \"Please review and sign\",\n  \"signingMode\": \"SEQUENTIAL\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Search and sort templates",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/templates?search=Employment&sort=NEWEST&first=20"
+          }
+        },
+        {
+          "name": "Get preparation and versions",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/templates/{{templateId}}/preparation"
+          }
+        },
+        {
+          "name": "Attach a verified PDF",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/templates/{{templateId}}/document",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sourceAssetId\": \"{{sourceAssetId}}\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Add placeholder",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/templates/{{templateId}}/recipients",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"roleName\": \"Employee\",\n  \"role\": \"SIGNER\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Rename and recolor placeholder",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/templates/{{templateId}}/recipients/{{placeholderId}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"roleName\": \"Employee\",\n  \"colorIndex\": 0\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Reorder placeholders",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/templates/{{templateId}}/recipients/order",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"recipientIds\": [\n    \"{{placeholderId}}\"\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Remove placeholder and assigned fields",
+          "request": {
+            "method": "DELETE",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/templates/{{templateId}}/recipients/{{placeholderId}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"clearAssignedFields\": true\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Save field batch",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{templateBatchKey}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/templates/{{templateId}}/fields/batch",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedStructuralVersion\": 3,\n  \"operations\": [\n    {\n      \"operation\": \"CREATE\",\n      \"clientId\": \"10000000-0000-4000-8000-000000000020\",\n      \"field\": {\n        \"recipientId\": \"{{placeholderId}}\",\n        \"type\": \"SIGNATURE\",\n        \"pageNumber\": 1,\n        \"x\": 0.15,\n        \"y\": 0.7,\n        \"width\": 0.25,\n        \"height\": 0.08,\n        \"required\": true,\n        \"readOnly\": false,\n        \"valueSource\": \"MANUAL\"\n      }\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Check readiness",
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/templates/{{templateId}}/validate"
+          }
+        },
+        {
+          "name": "Activate template",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/templates/{{templateId}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"ACTIVE\",\n  \"expectedConfigurationVersion\": 8\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Create contact",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/contacts",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Ahmed\",\n  \"lastName\": \"Khan\",\n  \"email\": \"ahmed@example.test\",\n  \"company\": \"Example\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Find contacts",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/contacts?search=Ahmed&sort=NAME&first=10"
+          }
+        },
+        {
+          "name": "Get contact",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/contacts/{{contactId}}"
+          }
+        },
+        {
+          "name": "Edit contact",
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/contacts/{{contactId}}",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"company\": \"Example Inc.\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Convert template to draft",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{convertTemplateKey}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/v1/templates/{{templateId}}/envelopes",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"expectedConfigurationVersion\": 8,\n  \"title\": \"Employment Agreement\",\n  \"recipientAssignments\": [\n    {\n      \"templateRecipientId\": \"{{placeholderId}}\",\n      \"contactId\": \"{{contactId}}\",\n      \"name\": \"Ahmed Khan\",\n      \"email\": \"ahmed@example.test\"\n    }\n  ]\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Delete contact",
+          "request": {
+            "method": "DELETE",
+            "header": [],
+            "url": "{{baseUrl}}/api/v1/contacts/{{contactId}}"
+          }
+        }
+      ]
+    },
+    {
+      "name": "GraphQL",
+      "item": [
+        {
+          "name": "Template preparation",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/graphql",
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query TemplatePreparation($id: ID!) { templatePreparation(id: $id) { template { id status configurationVersion structuralVersion } document { id sourceAssetId name pageCount } recipients { id roleName colorIndex role signingOrder } fields { id recipientId type pageNumber x y width height } } }",
+                "variables": "{\n  \"id\": \"{{templateId}}\"\n}"
+              }
+            }
+          }
+        },
+        {
+          "name": "Create contact",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/graphql",
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation CreateContact($input: CreateContactInput!) { createContact(input: $input) { id firstName lastName email company } }",
+                "variables": "{\n  \"input\": {\n    \"firstName\": \"Ahmed\",\n    \"lastName\": \"Khan\",\n    \"email\": \"ahmed@example.test\",\n    \"company\": \"Example\"\n  }\n}"
+              }
+            }
+          }
+        },
+        {
+          "name": "Search contacts",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/graphql",
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "query MyContacts($search: String, $first: Int) { myContacts(search: $search, first: $first) { items { id firstName lastName email company } pageInfo { hasNextPage endCursor } } }",
+                "variables": "{\n  \"search\": \"Ahmed\",\n  \"first\": 10\n}"
+              }
+            }
+          }
+        },
+        {
+          "name": "Save field batch",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/graphql",
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation SaveTemplateFields($id: ID!, $input: SaveDocumentFieldsInput!, $key: String!) { saveTemplateFields(id: $id, input: $input, idempotencyKey: $key) { structuralVersion fields { id recipientId type pageNumber x y width height } } }",
+                "variables": "{\n  \"id\": \"{{templateId}}\",\n  \"input\": {\n    \"expectedStructuralVersion\": 3,\n    \"operations\": [\n      {\n        \"operation\": \"CREATE\",\n        \"clientId\": \"10000000-0000-4000-8000-000000000020\",\n        \"field\": {\n          \"recipientId\": \"{{placeholderId}}\",\n          \"type\": \"SIGNATURE\",\n          \"pageNumber\": 1,\n          \"x\": 0.15,\n          \"y\": 0.7,\n          \"width\": 0.25,\n          \"height\": 0.08,\n          \"required\": true,\n          \"readOnly\": false,\n          \"valueSource\": \"MANUAL\"\n        }\n      }\n    ]\n  },\n  \"key\": \"{{templateBatchKey}}\"\n}"
+              }
+            }
+          }
+        },
+        {
+          "name": "Convert template to draft",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{baseUrl}}/graphql",
+            "body": {
+              "mode": "graphql",
+              "graphql": {
+                "query": "mutation Convert($id: ID!, $input: CreateEnvelopeFromTemplateInput!, $key: String!) { createEnvelopeFromTemplate(templateId: $id, input: $input, idempotencyKey: $key) { envelopeId configurationVersion } }",
+                "variables": "{\n  \"id\": \"{{templateId}}\",\n  \"input\": {\n    \"expectedConfigurationVersion\": 8,\n    \"title\": \"Employment Agreement\",\n    \"recipientAssignments\": [\n      {\n        \"templateRecipientId\": \"{{placeholderId}}\",\n        \"contactId\": \"{{contactId}}\",\n        \"name\": \"Ahmed Khan\",\n        \"email\": \"ahmed@example.test\"\n      }\n    ]\n  },\n  \"key\": \"{{convertTemplateKey}}\"\n}"
+              }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

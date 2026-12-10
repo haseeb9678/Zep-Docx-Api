@@ -19,6 +19,8 @@ import { signingTypeDefs } from "../modules/signing/signing.schema.js";
 import { finalizationTypeDefs } from "../modules/finalization/finalization.schema.js";
 import { activityTypeDefs } from "../modules/activity/activity.schema.js";
 
+import { contactTypeDefs } from "../modules/contacts/contact.graphql.js";
+
 // Base GraphQL schema
 const baseTypeDefs = /* GraphQL */ `
     type Query {
@@ -42,6 +44,7 @@ export const typeDefs = mergeTypeDefs([
     fieldTypeDefs,
     revisionTypeDefs,
     templateTypeDefs,
+    contactTypeDefs,
     signingTypeDefs,
     finalizationTypeDefs,
     fileTypeDefs,

@@ -5,9 +5,12 @@ export const templateTypeDefs = /* GraphQL */ `
         ARCHIVED
     }
 
+    enum TemplateSort { NEWEST OLDEST }
+
     type Template {
         id: ID!
         name: String!
+        recipientCount: Int
         description: String
         subject: String!
         message: String
@@ -75,6 +78,7 @@ export const templateTypeDefs = /* GraphQL */ `
         templateRecipientId: ID!
         name: String!
         email: String!
+        contactId: ID
     }
 
     input CreateEnvelopeFromTemplateInput {
@@ -91,12 +95,94 @@ export const templateTypeDefs = /* GraphQL */ `
         description: String
     }
 
+    type TemplateDocument {
+        id: ID!
+        name: String!
+        sourceAssetId: ID!
+        pageCount: Int!
+    }
+
+    type TemplateRecipient {
+        id: ID!
+        roleName: String!
+        role: RecipientRole!
+        signingOrder: Int!
+        colorIndex: Int
+        defaultName: String
+        defaultEmail: String
+    }
+
+    type TemplateField {
+        id: ID!
+        templateId: ID!
+        templateDocumentId: ID!
+        recipientId: ID!
+        type: DocumentFieldType!
+        label: String
+        placeholder: String
+        pageNumber: Int!
+        x: Float!
+        y: Float!
+        width: Float!
+        height: Float!
+        required: Boolean!
+        readOnly: Boolean!
+        valueSource: DocumentFieldValueSource!
+        configuration: JSON
+        radioGroupId: String
+        createdAt: String!
+        updatedAt: String!
+    }
+
+    type TemplatePreparation {
+        template: Template!
+        document: TemplateDocument
+        recipients: [TemplateRecipient!]!
+        fields: [TemplateField!]!
+    }
+
+    type TemplateFieldBatchResult {
+        structuralVersion: Int!
+        configurationVersion: Int!
+        fields: [TemplateField!]!
+    }
+
+    input AddTemplateRecipientInput {
+        roleName: String!
+        role: RecipientRole!
+        signingOrder: Int
+        colorIndex: Int
+        defaultName: String
+        defaultEmail: String
+    }
+
+    input UpdateTemplateRecipientInput {
+        roleName: String
+        role: RecipientRole
+        signingOrder: Int
+        colorIndex: Int
+        defaultName: String
+        defaultEmail: String
+    }
+
+    input RemoveTemplateRecipientInput {
+        reassignTo: ID
+        clearAssignedFields: Boolean
+    }
+
     extend type Query {
-        myTemplates(first: Int = 20, after: String, status: TemplateStatus, search: String): TemplatePage!
+        templatePreparation(id: ID!): TemplatePreparation!
+        myTemplates(first: Int = 20, after: String, status: TemplateStatus, search: String, sort: TemplateSort = NEWEST): TemplatePage!
         template(id: ID!): Template!
     }
 
     extend type Mutation {
+        attachTemplateDocument(id: ID!, sourceAssetId: ID!): TemplateDocument!
+        addTemplateRecipient(id: ID!, input: AddTemplateRecipientInput!): TemplateRecipient!
+        updateTemplateRecipient(id: ID!, recipientId: ID!, input: UpdateTemplateRecipientInput!): TemplateRecipient!
+        removeTemplateRecipient(id: ID!, recipientId: ID!, input: RemoveTemplateRecipientInput): Boolean!
+        reorderTemplateRecipients(id: ID!, recipientIds: [ID!]!): [TemplateRecipient!]!
+        saveTemplateFields(id: ID!, input: SaveDocumentFieldsInput!, idempotencyKey: String!): TemplateFieldBatchResult!
         createTemplate(input: CreateTemplateInput!, idempotencyKey: String!): Template!
         updateTemplate(id: ID!, input: UpdateTemplateInput!): Template!
         deleteTemplate(id: ID!): Boolean!

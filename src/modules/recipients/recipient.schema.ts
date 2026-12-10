@@ -23,6 +23,7 @@ export const recipientTypeDefs = /* GraphQL */ `
         company: String
         jobTitle: String
         role: RecipientRole!
+        colorIndex: Int
         signingOrder: Int!
         status: RecipientStatus!
         viewedAt: String
@@ -50,6 +51,7 @@ export const recipientTypeDefs = /* GraphQL */ `
         phone: String
         company: String
         jobTitle: String
+        colorIndex: Int
     }
 
     input UpdateRecipientInput {
@@ -60,6 +62,7 @@ export const recipientTypeDefs = /* GraphQL */ `
         jobTitle: String
         role: RecipientRole
         expectedConfigurationVersion: Int
+        colorIndex: Int
         clearAssignedFields: Boolean = false
     }
 

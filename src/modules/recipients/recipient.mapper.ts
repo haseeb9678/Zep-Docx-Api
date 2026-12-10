@@ -10,6 +10,7 @@ export const toRecipientView = (recipient: RecipientRecord): RecipientView => ({
     jobTitle: recipient.jobTitle,
     role: recipient.role,
     signingOrder: recipient.signingOrder,
+    colorIndex: recipient.colorIndex,
     status: recipient.status,
     viewedAt: recipient.viewedAt?.toISOString() ?? null,
     signedAt: recipient.signedAt?.toISOString() ?? null,

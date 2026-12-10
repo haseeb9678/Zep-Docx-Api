@@ -1,5 +1,7 @@
 # Phase 6: templates and frontend integration
 
+See [Phase 8.17 template workflows and contacts](phase-8.17-template-workflows.md) for the preparation and recipient mapping APIs.
+
 ## Frontend independence
 
 The backend exposes framework-neutral REST and GraphQL contracts. The Next.js

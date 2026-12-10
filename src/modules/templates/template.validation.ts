@@ -35,10 +35,14 @@ export const createEnvelopeFromTemplateSchema = z.strictObject({
     subject: z.string().trim().min(1).max(255).optional(),
     message: z.string().trim().max(10_000).nullable().optional(),
     recipientAssignments: z.array(z.strictObject({
+        contactId: z.uuid().optional(),
         templateRecipientId: z.uuid(),
         name: z.string().trim().min(1).max(200),
         email: z.string().trim().email().max(254).transform((value) => value.toLowerCase()),
-    })).max(100).optional().default([]),
+    })).max(100).default([]).refine(
+        (items) => new Set(items.map(({ templateRecipientId }) => templateRecipientId)).size === items.length,
+        "Each placeholder may be mapped only once"
+    ),
 });
 
 export const saveEnvelopeAsTemplateSchema = z.strictObject({
@@ -50,6 +54,7 @@ export const saveEnvelopeAsTemplateSchema = z.strictObject({
 export const listTemplatesSchema = z.strictObject({
     first: z.coerce.number().int().min(1).max(100).default(20),
     after: z.string().max(2048).optional(),
+    sort: z.enum(["NEWEST", "OLDEST"]).default("NEWEST"),
     status: z.enum(["DRAFT", "ACTIVE", "ARCHIVED"]).optional(),
     search: z.string().trim().max(100).optional(),
 });

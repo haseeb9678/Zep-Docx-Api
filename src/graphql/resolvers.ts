@@ -19,6 +19,8 @@ import { signingResolvers } from "../modules/signing/signing.resolvers.js";
 import { finalizationResolvers } from "../modules/finalization/finalization.resolvers.js";
 import { activityResolvers } from "../modules/activity/activity.resolvers.js";
 
+import { contactResolvers } from "../modules/contacts/contact.graphql.js";
+
 // Merge feature resolvers
 export const resolvers = mergeResolvers([
     healthResolvers,
@@ -30,6 +32,7 @@ export const resolvers = mergeResolvers([
     fieldResolvers,
     revisionResolvers,
     templateResolvers,
+    contactResolvers,
     signingResolvers,
     finalizationResolvers,
     fileResolvers,

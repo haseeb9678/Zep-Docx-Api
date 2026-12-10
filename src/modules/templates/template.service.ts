@@ -1,13 +1,17 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 
+import { lockOwnedEnvelope } from "../../common/envelopes/envelope-lock.js";
 import { AppError } from "../../common/errors/app.error.js";
 import { executeIdempotentOperation } from "../../common/idempotency/idempotency.service.js";
 import { prisma } from "../../infrastructure/database/prisma.js";
-import type { Prisma } from "../../generated/prisma/client.js";
+import { Prisma } from "../../generated/prisma/client.js";
 import { env } from "../../config/env.js";
 import { templateRepository } from "./template.repository.js";
-import { addFieldSchema } from "../fields/field.validation.js";
+import { addFieldSchema, saveFieldsSchema } from "../fields/field.validation.js";
+import { ensureVerifiedPdfPageCount } from "../files/file.service.js";
+import { nextRecipientColor, recipientColorIndex, recipientColorSchema } from "../recipients/recipient-color.js";
+import { assertRadioGroups } from "../fields/field.service.js";
 import {
     createEnvelopeFromTemplateSchema,
     createTemplateSchema,
@@ -80,32 +84,261 @@ const toTemplateView = (template: {
     updatedAt: template.updatedAt.toISOString(),
 });
 
+const templateRecipientInput = z.strictObject({
+    roleName: z.string().trim().min(1).max(100),
+    role: z.enum(["SIGNER", "APPROVER", "CC"]),
+    defaultName: z.string().trim().min(1).max(200).nullable().optional(),
+    defaultEmail: z.string().trim().email().max(254).nullable().optional()
+        .transform((email) => email?.toLowerCase() ?? email),
+    signingOrder: z.number().int().nonnegative().max(100),
+    colorIndex: recipientColorSchema.optional(),
+});
+
+const templateDocumentView = {
+    id: true, sourceAssetId: true, name: true, pageCount: true,
+} satisfies Prisma.TemplateDocumentSelect;
+
+const bumpTemplate = (tx: Prisma.TransactionClient, id: string, structural = false) =>
+    tx.template.update({
+        where: { id },
+        data: {
+            configurationVersion: { increment: 1 },
+            ...(structural && { structuralVersion: { increment: 1 } }),
+        },
+    });
+
+const readTemplateConfiguration = async (tx: Prisma.TransactionClient, id: string) => {
+    const [document, recipients] = await Promise.all([
+        templateRepository.findDocument(tx, id),
+        templateRepository.findRecipients(tx, id),
+    ]);
+    const fields = document ? await templateRepository.findFields(tx, id, document.id) : [];
+    return { document, recipients, fields };
+};
+
+const compactSigningOrder = async (tx: Prisma.TransactionClient, templateId: string) => {
+    const remaining = (await templateRepository.findRecipients(tx, templateId)).filter(({ role }) => role !== "CC");
+    for (const [index, recipient] of remaining.entries()) {
+        if (recipient.signingOrder !== index + 1) {
+            await tx.templateRecipient.update({ where: { id: recipient.id }, data: { signingOrder: index + 1 } });
+        }
+    }
+};
+
+const templateFieldView = (field: Awaited<ReturnType<typeof templateRepository.findFields>>[number]) => {
+    const { templateId, templateDocumentId, templateRecipientId, createdAt, updatedAt, deletedAt: _deleted, ...data } = field;
+    return {
+        ...data, templateId, templateDocumentId, recipientId: templateRecipientId,
+        createdAt: createdAt.toISOString(), updatedAt: updatedAt.toISOString(),
+    };
+};
+
+const editableTemplate = async (tx: Prisma.TransactionClient, ownerId: string, id: string) => {
+    if (!await lockTemplate(tx, ownerId, id)) throw templateNotFound();
+    const template = await templateRepository.findOwnedInTransaction(tx, ownerId, id);
+    if (!template) throw templateNotFound();
+    if (template.status === "ARCHIVED") throw new AppError("Restore this template before editing its preparation", 409, "CONFLICT");
+    return template;
+};
+
 export const templateService = {
-    async addRecipient(ownerId: string, templateIdValue: unknown, input: unknown) {
-        const templateId = templateIdSchema.parse(templateIdValue);
-        const request = z.strictObject({
-            roleName: z.string().trim().min(1).max(100),
-            role: z.enum(["SIGNER", "APPROVER", "CC"]),
-            defaultName: z.string().trim().min(1).max(200).nullable().optional(),
-            defaultEmail: z.string().trim().email().max(254).nullable().optional(),
-            signingOrder: z.number().int().nonnegative(),
-        }).parse(input);
+    async preparation(ownerId: string, id: unknown) {
+        const templateId = templateIdSchema.parse(id);
         return prisma.$transaction(async (tx) => {
-            if (!await lockTemplate(tx, ownerId, templateId)) throw templateNotFound();
             const template = await templateRepository.findOwnedInTransaction(tx, ownerId, templateId);
             if (!template) throw templateNotFound();
-            const count = await tx.templateRecipient.count({ where: { templateId, deletedAt: null } });
-            if (count >= env.MAX_RECIPIENTS_PER_ENVELOPE) throw new AppError("Template recipient limit reached", 409, "CONFLICT");
-            return tx.templateRecipient.create({
+            const { document, recipients, fields } = await readTemplateConfiguration(tx, templateId);
+            return {
+                template: toTemplateView(template),
+                document: document && {
+                    id: document.id, sourceAssetId: document.sourceAssetId,
+                    name: document.name, pageCount: document.pageCount,
+                },
+                recipients,
+                fields: fields.map(templateFieldView),
+            };
+        }, { isolationLevel: "RepeatableRead" });
+    },
+
+    async attachDocument(ownerId: string, id: unknown, input: unknown) {
+        const templateId = templateIdSchema.parse(id);
+        const { sourceAssetId } = z.strictObject({ sourceAssetId: z.uuid() }).parse(input);
+        if (!await templateRepository.findOwned(ownerId, templateId)) throw templateNotFound();
+        const asset = await prisma.fileAsset.findFirst({ where: { id: sourceAssetId, ownerId, deletedAt: null } });
+        if (!asset) throw new AppError("Source PDF not found", 404, "NOT_FOUND");
+        const pageCount = await ensureVerifiedPdfPageCount(asset);
+        return prisma.$transaction(async (tx) => {
+            await editableTemplate(tx, ownerId, templateId);
+            const current = await tx.templateDocument.findUnique({ where: { templateId }, select: templateDocumentView });
+            if (current?.sourceAssetId === sourceAssetId) return current;
+            if (current && await tx.templateField.count({ where: { templateId, deletedAt: null } })) {
+                throw new AppError("Remove existing fields before replacing the source PDF", 409, "CONFLICT");
+            }
+            const data = { sourceAssetId, name: asset.originalFilename, pageCount };
+            const document = await tx.templateDocument.upsert({
+                where: { templateId }, create: { ...data, templateId, sortOrder: 0 },
+                update: { ...data, originalAssetId: null, deletedAt: null }, select: templateDocumentView,
+            });
+            await bumpTemplate(tx, templateId, true);
+            return document;
+        });
+    },
+
+    async updateRecipient(ownerId: string, templateIdValue: unknown, id: unknown, input: unknown) {
+        const templateId = templateIdSchema.parse(templateIdValue);
+        const recipientId = z.uuid().parse(id);
+        const patch = templateRecipientInput.partial().refine((data) => Object.keys(data).length > 0).parse(input);
+        return prisma.$transaction(async (tx) => {
+            await editableTemplate(tx, ownerId, templateId);
+            const where = { id: recipientId, templateId, deletedAt: null };
+            const current = await tx.templateRecipient.findFirst({ where });
+            if (!current) throw templateNotFound();
+            if (patch.role === "CC" && await tx.templateField.count({
+                where: { templateId, templateRecipientId: recipientId, deletedAt: null },
+            })) {
+                throw new AppError("Reassign or remove this placeholder's fields before changing its role to CC", 409, "CONFLICT");
+            }
+            let signingOrder = patch.signingOrder;
+            if (patch.role === "CC") signingOrder = 0;
+            if (patch.role && patch.role !== "CC" && current.role === "CC" && signingOrder === undefined) {
+                const recipients = await templateRepository.findRecipients(tx, templateId);
+                signingOrder = Math.max(0, ...recipients.filter(({ role }) => role !== "CC").map((item) => item.signingOrder)) + 1;
+            }
+            const recipient = await tx.templateRecipient.update({
+                where, data: { ...patch, ...(signingOrder !== undefined && { signingOrder }) },
+            });
+            if (patch.role === "CC" && current.role !== "CC") await compactSigningOrder(tx, templateId);
+            await bumpTemplate(tx, templateId, recipient.role !== current.role || recipient.signingOrder !== current.signingOrder);
+            return recipient;
+        });
+    },
+
+    async reorderRecipients(ownerId: string, id: unknown, input: unknown) {
+        const templateId = templateIdSchema.parse(id);
+        const { recipientIds } = z.strictObject({
+            recipientIds: z.array(z.uuid()).max(100).refine((ids) => new Set(ids).size === ids.length),
+        }).parse(input);
+        return prisma.$transaction(async (tx) => {
+            await editableTemplate(tx, ownerId, templateId);
+            const recipients = await templateRepository.findRecipients(tx, templateId);
+            const required = new Set(recipients.filter(({ role }) => role !== "CC").map(({ id }) => id));
+            if (recipientIds.length !== required.size || recipientIds.some((recipientId) => !required.has(recipientId))) {
+                throw new AppError("Provide the complete order of signers and approvers", 400, "BAD_USER_INPUT");
+            }
+            for (const [index, recipientId] of recipientIds.entries()) {
+                await tx.templateRecipient.update({ where: { id: recipientId }, data: { signingOrder: index + 1 } });
+            }
+            await bumpTemplate(tx, templateId, true);
+            return templateRepository.findRecipients(tx, templateId);
+        });
+    },
+
+    async removeRecipient(ownerId: string, templateIdValue: unknown, id: unknown, input: unknown) {
+        const templateId = templateIdSchema.parse(templateIdValue);
+        const recipientId = z.uuid().parse(id);
+        const request = z.strictObject({
+            reassignTo: z.uuid().optional(),
+            clearAssignedFields: z.boolean().default(false),
+        }).refine(({ reassignTo, clearAssignedFields }) => !(reassignTo && clearAssignedFields)).parse(input ?? {});
+        return prisma.$transaction(async (tx) => {
+            await editableTemplate(tx, ownerId, templateId);
+            const where = { templateId, id: recipientId, deletedAt: null };
+            if (!await tx.templateRecipient.findFirst({ where })) throw templateNotFound();
+            const fields = { templateId, templateRecipientId: recipientId, deletedAt: null };
+            const deletedAt = new Date();
+            if (request.reassignTo) {
+                const destination = await tx.templateRecipient.findFirst({
+                    where: { templateId, id: request.reassignTo, deletedAt: null, role: { not: "CC" } },
+                });
+                if (!destination || destination.id === recipientId) {
+                    throw new AppError("Choose another active signer or approver", 400, "BAD_USER_INPUT");
+                }
+                await tx.templateField.updateMany({ where: fields, data: { templateRecipientId: destination.id } });
+            } else if (request.clearAssignedFields) {
+                await tx.templateField.updateMany({ where: fields, data: { deletedAt } });
+            } else if (await tx.templateField.count({ where: fields })) {
+                throw new AppError("Choose how to handle the assigned fields", 409, "CONFLICT");
+            }
+            await tx.templateRecipient.update({ where, data: { deletedAt } });
+            await compactSigningOrder(tx, templateId);
+            await bumpTemplate(tx, templateId, true);
+            return true;
+        });
+    },
+
+    async saveFields(ownerId: string, value: unknown, input: unknown, key: unknown) {
+        const templateId = templateIdSchema.parse(value);
+        const request = saveFieldsSchema.parse(input);
+        const resultSchema = z.object({
+            structuralVersion: z.number().int().positive(),
+            configurationVersion: z.number().int().positive(),
+            fields: z.array(z.custom<ReturnType<typeof templateFieldView>>()),
+        });
+        return executeIdempotentOperation({
+            userId: ownerId, operation: "SAVE_TEMPLATE_FIELDS", key, request: { templateId, ...request },
+            parseResponse: (value) => resultSchema.parse(value),
+            execute: async (tx) => {
+                const template = await editableTemplate(tx, ownerId, templateId);
+                if (template.structuralVersion !== request.expectedStructuralVersion) throw staleTemplateConflict();
+                const { document, recipients, fields } = await readTemplateConfiguration(tx, templateId);
+                if (!document) throw new AppError("Template has no active document", 409, "CONFLICT");
+                const eligible = new Set(recipients.filter(({ role }) => role !== "CC").map(({ id }) => id));
+                const active = new Set(fields.map(({ id }) => id));
+                let count = active.size;
+                for (const operation of request.operations) {
+                    if (operation.operation === "DELETE") {
+                        if (!active.has(operation.id)) throw new AppError("Template field not found", 404, "NOT_FOUND");
+                        await tx.templateField.update({ where: { id: operation.id }, data: { deletedAt: new Date() } });
+                        count--;
+                        continue;
+                    }
+                    const { recipientId, configuration, ...props } = operation.field;
+                    if (!eligible.has(recipientId) || props.pageNumber > document.pageCount) {
+                        throw new AppError("Choose an active signer or approver and a valid PDF page", 400, "BAD_USER_INPUT");
+                    }
+                    const data = {
+                        ...props, templateRecipientId: recipientId,
+                        configuration: configuration === null || configuration === undefined ? Prisma.DbNull : configuration,
+                        label: props.label ?? null, placeholder: props.placeholder ?? null, radioGroupId: props.radioGroupId ?? null,
+                    };
+                    if (operation.operation === "CREATE") {
+                        await tx.templateField.create({
+                            data: { ...data, id: operation.clientId, templateId, templateDocumentId: document.id },
+                        });
+                        count++;
+                    } else {
+                        if (!active.has(operation.field.id)) throw new AppError("Template field not found", 404, "NOT_FOUND");
+                        await tx.templateField.update({ where: { id: operation.field.id }, data });
+                    }
+                }
+                if (count > env.MAX_FIELDS_PER_ENVELOPE) throw new AppError("Template field limit reached", 409, "CONFLICT");
+                const updated = await bumpTemplate(tx, templateId);
+                const saved = await templateRepository.findFields(tx, templateId, document.id);
+                return { resourceId: templateId, responseStatus: 200, responseBody: {
+                    structuralVersion: template.structuralVersion, configurationVersion: updated.configurationVersion,
+                    fields: saved.map(templateFieldView),
+                } };
+            },
+        });
+    },
+    async addRecipient(ownerId: string, templateIdValue: unknown, input: unknown) {
+        const templateId = templateIdSchema.parse(templateIdValue);
+        const request = templateRecipientInput.extend({ signingOrder: templateRecipientInput.shape.signingOrder.optional() }).parse(input);
+        return prisma.$transaction(async (tx) => {
+            await editableTemplate(tx, ownerId, templateId);
+            const recipients = await templateRepository.findRecipients(tx, templateId);
+            if (recipients.length >= env.MAX_RECIPIENTS_PER_ENVELOPE) {
+                throw new AppError("Template recipient limit reached", 409, "CONFLICT");
+            }
+            const recipient = await tx.templateRecipient.create({
                 data: {
-                    templateId,
-                    roleName: request.roleName,
-                    role: request.role,
-                    defaultName: request.defaultName ?? null,
-                    defaultEmail: request.defaultEmail?.toLowerCase() ?? null,
-                    signingOrder: request.signingOrder,
+                    ...request, templateId, colorIndex: request.colorIndex ?? nextRecipientColor(recipients),
+                    signingOrder: request.role === "CC" ? 0 : request.signingOrder ??
+                        Math.max(0, ...recipients.filter(({ role }) => role !== "CC").map(({ signingOrder }) => signingOrder)) + 1,
                 },
             });
+            await bumpTemplate(tx, templateId, true);
+            return recipient;
         });
     },
 
@@ -176,7 +409,7 @@ export const templateService = {
                     required: request.required,
                     readOnly: request.readOnly,
                     valueSource: request.valueSource,
-                    configuration: request.configuration as Prisma.InputJsonValue | undefined,
+                    configuration: request.configuration ?? Prisma.DbNull,
                     radioGroupId: request.radioGroupId ?? null,
                 },
             });
@@ -190,7 +423,7 @@ export const templateService = {
 
     async listTemplates(ownerId: string, input: unknown) {
         const filters = listTemplatesSchema.parse(input);
-        const cursor = decodeTemplateCursor(filters.after);
+        const cursor = decodeTemplateCursor(filters.after, filters.sort);
         const records = await templateRepository.listOwned(
             ownerId,
             filters,
@@ -198,14 +431,16 @@ export const templateService = {
             cursor
         );
         const hasNextPage = records.length > filters.first;
-        const items = records.slice(0, filters.first).map(toTemplateView);
+        const items = records.slice(0, filters.first).map((record) => ({
+            ...toTemplateView(record), recipientCount: record._count.recipients,
+        }));
         const last = items.at(-1);
         return {
             items,
             pageInfo: {
                 hasNextPage,
                 endCursor: hasNextPage && last
-                    ? encodeTemplateCursor(records[filters.first - 1])
+                    ? encodeTemplateCursor(records[filters.first - 1], filters.sort)
                     : null,
             },
         };
@@ -279,6 +514,13 @@ export const templateService = {
             ) {
                 throw staleTemplateConflict();
             }
+            if (request.status === "ACTIVE") {
+                const validation = validateConfiguration(
+                    { ...current, signingMode: request.signingMode ?? current.signingMode },
+                    await readTemplateConfiguration(tx, templateId),
+                );
+                if (!validation.valid) throw new AppError("Template is not ready", 422, "BAD_USER_INPUT", validation.errors);
+            }
             const structuralChange =
                 request.signingMode !== undefined && request.signingMode !== current.signingMode;
             const data: Prisma.TemplateUncheckedUpdateManyInput = {
@@ -335,81 +577,8 @@ export const templateService = {
         return prisma.$transaction(async (tx) => {
             const template = await templateRepository.findOwnedInTransaction(tx, ownerId, templateId);
             if (!template) throw templateNotFound();
-            const document = await templateRepository.findDocument(tx, templateId);
-            const recipients = await templateRepository.findRecipients(tx, templateId);
-            const fields = document
-                ? await templateRepository.findFields(tx, templateId, document.id)
-                : [];
-            const errors: TemplateValidationResult["errors"] = [];
-            const warnings: TemplateValidationResult["warnings"] = [];
-            if (!document) {
-                errors.push({ code: "DOCUMENT_MISSING", message: "An active verified template PDF is required" });
-            } else {
-                const asset = document.sourceAsset;
-                if (
-                    asset.status !== "READY" ||
-                    asset.purpose !== "SOURCE_PDF" ||
-                    !asset.checksum ||
-                    !asset.verifiedAt ||
-                    asset.pdfPageCount !== document.pageCount
-                ) {
-                    errors.push({ code: "SOURCE_PDF_UNVERIFIED", message: "The template source PDF is not verified" });
-                }
-            }
-            if (recipients.length > env.MAX_RECIPIENTS_PER_ENVELOPE) {
-                errors.push({ code: "RECIPIENT_LIMIT_EXCEEDED", message: "Recipient role count exceeds the configured limit" });
-            }
-            const required = recipients.filter(({ role }) => role !== "CC");
-            if (!recipients.some(({ role }) => role === "SIGNER")) {
-                errors.push({ code: "SIGNER_MISSING", message: "At least one reusable signer role is required" });
-            }
-            if (template.signingMode === "SEQUENTIAL") {
-                const ordered = required.map(({ signingOrder }) => signingOrder).sort((a, b) => a - b);
-                if (
-                    required.some(({ signingOrder }) => signingOrder <= 0) ||
-                    ordered.some((order, index) => order !== index + 1)
-                ) {
-                    errors.push({ code: "INVALID_SIGNING_ORDER", message: "Sequential role orders must be unique and complete" });
-                }
-            }
-            const recipientIds = new Set(recipients.map(({ id }) => id));
-            for (const field of fields) {
-                if (!recipientIds.has(field.templateRecipientId)) {
-                    errors.push({ code: "FIELD_RECIPIENT_MISSING", fieldId: field.id, message: "Field references a removed recipient role" });
-                }
-                const recipient = recipients.find(({ id }) => id === field.templateRecipientId);
-                if (recipient?.role === "CC") {
-                    errors.push({ code: "CC_FIELD_NOT_ALLOWED", fieldId: field.id, recipientId: recipient.id, message: "CC roles cannot own fields" });
-                }
-                if (
-                    document &&
-                    (
-                        field.pageNumber < 1 ||
-                        field.pageNumber > document.pageCount ||
-                        field.x < 0 ||
-                        field.y < 0 ||
-                        field.width <= 0 ||
-                        field.height <= 0 ||
-                        field.x + field.width > 1 ||
-                        field.y + field.height > 1
-                    )
-                ) {
-                    errors.push({ code: "INVALID_FIELD_GEOMETRY", fieldId: field.id, recipientId: field.templateRecipientId, message: "Field geometry or page is invalid" });
-                }
-            }
-            for (const signer of recipients.filter(({ role }) => role === "SIGNER")) {
-                if (!fields.some((field) => field.templateRecipientId === signer.id && field.type === "SIGNATURE" && field.required)) {
-                    errors.push({ code: "SIGNER_SIGNATURE_FIELD_MISSING", recipientId: signer.id, message: "Reusable signer role requires a required signature field" });
-                }
-            }
-            return {
-                valid: errors.length === 0,
-                configurationVersion: template.configurationVersion,
-                structuralVersion: template.structuralVersion,
-                errors,
-                warnings,
-            };
-        });
+            return validateConfiguration(template, await readTemplateConfiguration(tx, templateId));
+        }, { isolationLevel: "RepeatableRead" });
     },
 
     async duplicateTemplate(
@@ -473,6 +642,7 @@ export const templateService = {
                             defaultName: recipient.defaultName,
                             defaultEmail: recipient.defaultEmail,
                             signingOrder: recipient.signingOrder,
+                            colorIndex: recipient.colorIndex ?? recipientColorIndex(recipient.id),
                         },
                     });
                 }
@@ -494,8 +664,8 @@ export const templateService = {
                                 width: field.width,
                                 height: field.height,
                                 required: field.required,
-                                readOnly: field.readOnly,
-                                valueSource: field.valueSource,
+                                readOnly: field.valueSource === "PREFILLED" ? false : field.readOnly,
+                                valueSource: field.valueSource === "PREFILLED" ? "MANUAL" : field.valueSource,
                                 configuration: stripSensitiveTemplateConfig(field.configuration, field.valueSource),
                                 radioGroupId: field.radioGroupId,
                             },
@@ -547,12 +717,9 @@ export const templateService = {
                 if (template.configurationVersion !== request.expectedConfigurationVersion) {
                     throw staleTemplateConflict();
                 }
-                const document = await templateRepository.findDocument(tx, template.id);
-                const recipientRoles = await templateRepository.findRecipients(tx, template.id);
-                const fields = document
-                    ? await templateRepository.findFields(tx, template.id, document.id)
-                    : [];
-                const validation = await templateService.validateTemplate(ownerId, template.id);
+                const configuration = await readTemplateConfiguration(tx, template.id);
+                const { document, recipients: recipientRoles, fields } = configuration;
+                const validation = validateConfiguration(template, configuration);
                 if (!validation.valid) {
                     throw new AppError("Template is not ready", 422, "BAD_USER_INPUT", validation.errors);
                 }
@@ -563,6 +730,21 @@ export const templateService = {
                         assignment,
                     ])
                 );
+                const known = new Set(recipientRoles.map(({ id }) => id));
+                if ([...assignments.keys()].some((id) => !known.has(id))) {
+                    throw new AppError("Assignment references an unknown placeholder", 400, "BAD_USER_INPUT");
+                }
+                const contactIds = [...new Set(request.recipientAssignments.flatMap(({ contactId }) => contactId ? [contactId] : []))];
+                if (contactIds.length) {
+                    const contacts = await tx.$queryRaw<Array<{ id: string }>>`
+                        SELECT id FROM contacts WHERE owner_id = ${ownerId}::uuid
+                        AND id IN (${Prisma.join(contactIds.map((id) => Prisma.sql`${id}::uuid`))})
+                        ORDER BY id FOR KEY SHARE
+                    `;
+                    if (contacts.length !== contactIds.length) {
+                        throw new AppError("A selected contact is no longer available", 404, "NOT_FOUND");
+                    }
+                }
                 for (const role of recipientRoles.filter(({ role }) => role !== "CC")) {
                     if (!assignments.has(role.id)) {
                         throw new AppError(
@@ -596,49 +778,33 @@ export const templateService = {
                     select: { id: true },
                 });
                 const recipientMap = new Map<string, string>();
+                const recipientRows: Prisma.RecipientCreateManyInput[] = [];
                 for (const role of recipientRoles) {
                     const assignment = assignments.get(role.id);
-                    if (role.role === "CC" && !assignment) {
-                        continue;
-                    }
-                    const recipientId = randomUUID();
-                    recipientMap.set(role.id, recipientId);
-                    await tx.recipient.create({
-                        data: {
-                            id: recipientId,
-                            envelopeId: envelope.id,
-                            name: assignment?.name ?? role.defaultName ?? role.roleName,
-                            email: assignment?.email ?? role.defaultEmail ?? `${role.id}@unassigned.local`,
-                            role: role.role,
-                            signingOrder: role.signingOrder,
-                            status: "PENDING",
-                        },
+                    if (!assignment) continue;
+                    const id = randomUUID();
+                    recipientMap.set(role.id, id);
+                    recipientRows.push({
+                        id, envelopeId: envelope.id, name: assignment.name, email: assignment.email,
+                        colorIndex: role.colorIndex ?? recipientColorIndex(role.id), role: role.role,
+                        signingOrder: role.signingOrder, status: "PENDING",
                     });
                 }
-                for (const field of fields) {
+                await tx.recipient.createMany({ data: recipientRows });
+                const fieldRows = fields.map((field): Prisma.DocumentFieldCreateManyInput => {
                     const recipientId = recipientMap.get(field.templateRecipientId);
-                    if (!recipientId) continue;
-                    await tx.documentField.create({
-                        data: {
-                            envelopeId: envelope.id,
-                            documentId: envelopeDocument.id,
-                            recipientId,
-                            type: field.type,
-                            label: field.label,
-                            placeholder: field.placeholder,
-                            pageNumber: field.pageNumber,
-                            x: field.x,
-                            y: field.y,
-                            width: field.width,
-                            height: field.height,
-                            required: field.required,
-                            readOnly: field.readOnly,
-                            valueSource: field.valueSource,
-                            configuration: stripSensitiveTemplateConfig(field.configuration, field.valueSource),
-                            radioGroupId: field.radioGroupId,
-                        },
-                    });
-                }
+                    if (!recipientId) throw new AppError("Template field has no mapped recipient", 409, "CONFLICT");
+                    return {
+                        envelopeId: envelope.id, documentId: envelopeDocument.id, recipientId,
+                        type: field.type, label: field.label, placeholder: field.placeholder,
+                        pageNumber: field.pageNumber, x: field.x, y: field.y, width: field.width, height: field.height,
+                        required: field.required, readOnly: field.valueSource === "PREFILLED" ? false : field.readOnly,
+                        valueSource: field.valueSource === "PREFILLED" ? "MANUAL" : field.valueSource,
+                        configuration: stripSensitiveTemplateConfig(field.configuration, field.valueSource),
+                        radioGroupId: field.radioGroupId,
+                    };
+                });
+                if (fieldRows.length) await tx.documentField.createMany({ data: fieldRows });
                 await templateRepository.createAudit(tx, {
                     envelopeId: envelope.id,
                     templateId: template.id,
@@ -647,7 +813,7 @@ export const templateService = {
                     eventType: "ENVELOPE_CREATED_FROM_TEMPLATE",
                     entityType: "Envelope",
                     entityId: envelope.id,
-                    metadata: { templateId: template.id },
+                    metadata: { templateId: template.id, configurationVersion: template.configurationVersion },
                     ...auditData(audit),
                 });
                 return {
@@ -676,6 +842,9 @@ export const templateService = {
             request,
             parseResponse: parseTemplateView,
             execute: async (tx) => {
+                if (!await lockOwnedEnvelope(tx, ownerId, request.envelopeId)) {
+                    throw new AppError("Envelope not found", 404, "NOT_FOUND");
+                }
                 const envelope = await tx.envelope.findFirst({
                     where: { id: request.envelopeId, creatorId: ownerId, deletedAt: null },
                     select: {
@@ -685,7 +854,7 @@ export const templateService = {
                         message: true,
                         signingMode: true,
                         document: { select: { id: true, sourceAssetId: true, originalAssetId: true, name: true, pageCount: true, deletedAt: true } },
-                        recipients: { where: { deletedAt: null }, select: { id: true, name: true, email: true, role: true, signingOrder: true } },
+                        recipients: { where: { deletedAt: null }, select: { id: true, name: true, email: true, role: true, signingOrder: true, colorIndex: true } },
                     },
                 });
                 if (!envelope) throw new AppError("Envelope not found", 404, "NOT_FOUND");
@@ -726,6 +895,7 @@ export const templateService = {
                             defaultName: null,
                             defaultEmail: null,
                             signingOrder: recipient.signingOrder,
+                            colorIndex: recipient.colorIndex ?? recipientColorIndex(recipient.id),
                         },
                     });
                 }
@@ -749,9 +919,10 @@ export const templateService = {
                             width: field.width,
                             height: field.height,
                             required: field.required,
-                            readOnly: field.readOnly,
-                            valueSource: field.valueSource,
-                            configuration: field.configuration as Prisma.InputJsonValue | undefined,
+                            readOnly: field.valueSource === "PREFILLED" ? false : field.readOnly,
+                            valueSource: field.valueSource === "PREFILLED" ? "MANUAL" : field.valueSource,
+                            configuration: stripSensitiveTemplateConfig(field.configuration, field.valueSource),
+                            radioGroupId: field.radioGroupId,
                         },
                     });
                 }
@@ -805,29 +976,117 @@ const stripSensitiveTemplateConfig = (
         return undefined;
     }
     const result = { ...(configuration as Record<string, unknown>) };
-    if (valueSource === "PREFILLED") {
-        delete result.prefilledValue;
-    }
+    if (valueSource === "PREFILLED" || "prefilledValue" in result) delete result.prefilledValue;
     return result as Prisma.InputJsonValue;
 };
 
-const encodeTemplateCursor = (record: { createdAt: Date; id: string }): string =>
+type TemplateSort = "NEWEST" | "OLDEST";
+
+const encodeTemplateCursor = (record: { createdAt: Date; id: string }, sort: TemplateSort): string =>
     Buffer.from(JSON.stringify({
         version: 1,
+        sort,
         createdAt: record.createdAt.toISOString(),
         id: record.id,
     })).toString("base64url");
 
-const decodeTemplateCursor = (value?: string): { createdAt: Date; id: string } | undefined => {
+const decodeTemplateCursor = (value: string | undefined, sort: TemplateSort): { createdAt: Date; id: string } | undefined => {
     if (!value) return undefined;
     try {
         const parsed = z.strictObject({
             version: z.literal(1),
+            sort: z.enum(["NEWEST", "OLDEST"]).default("NEWEST"),
             createdAt: z.iso.datetime(),
             id: z.uuid(),
         }).parse(JSON.parse(Buffer.from(value, "base64url").toString("utf8")));
+        if (parsed.sort !== sort) throw new Error();
         return { createdAt: new Date(parsed.createdAt), id: parsed.id };
     } catch {
         throw new AppError("Invalid or incompatible template cursor", 400, "BAD_USER_INPUT");
     }
+};
+
+const validateConfiguration = (
+    template: { signingMode: string; configurationVersion: number; structuralVersion: number; creatorId: string },
+    { document, recipients, fields }: Awaited<ReturnType<typeof readTemplateConfiguration>>,
+): TemplateValidationResult => {
+    const errors: TemplateValidationResult["errors"] = [];
+    const warnings: TemplateValidationResult["warnings"] = [];
+    if (!document) {
+        errors.push({ code: "DOCUMENT_MISSING", message: "An active verified template PDF is required" });
+    } else {
+        const asset = document.sourceAsset;
+        if (
+            asset.ownerId !== template.creatorId ||
+            asset.deletedAt !== null ||
+            asset.status !== "READY" ||
+            asset.purpose !== "SOURCE_PDF" ||
+            asset.mimeType !== "application/pdf" ||
+            !asset.checksum ||
+            !asset.verifiedAt ||
+            asset.pdfPageCount !== document.pageCount
+        ) {
+            errors.push({ code: "SOURCE_PDF_UNVERIFIED", message: "The template source PDF is not verified" });
+        }
+    }
+    if (recipients.length > env.MAX_RECIPIENTS_PER_ENVELOPE) {
+        errors.push({ code: "RECIPIENT_LIMIT_EXCEEDED", message: "Recipient role count exceeds the configured limit" });
+    }
+    const required = recipients.filter(({ role }) => role !== "CC");
+    if (!recipients.some(({ role }) => role === "SIGNER")) {
+        errors.push({ code: "SIGNER_MISSING", message: "At least one reusable signer role is required" });
+    }
+    if (template.signingMode === "SEQUENTIAL") {
+        const ordered = required.map(({ signingOrder }) => signingOrder).sort((a, b) => a - b);
+        if (
+            required.some(({ signingOrder }) => signingOrder <= 0) ||
+            ordered.some((order, index) => order !== index + 1)
+        ) {
+            errors.push({ code: "INVALID_SIGNING_ORDER", message: "Sequential role orders must be unique and complete" });
+        }
+    }
+    const recipientById = new Map(recipients.map((recipient) => [recipient.id, recipient]));
+    if (fields.length > env.MAX_FIELDS_PER_ENVELOPE) errors.push({ code: "FIELD_LIMIT_EXCEEDED", message: "Template field count exceeds the configured limit" });
+    try {
+        assertRadioGroups(fields.map(templateFieldView));
+    } catch (error) {
+        if (!(error instanceof AppError)) throw error;
+        errors.push({ code: "INVALID_RADIO_GROUP", message: error.message });
+    }
+    for (const field of fields) {
+        if (!recipientById.has(field.templateRecipientId)) {
+            errors.push({ code: "FIELD_RECIPIENT_MISSING", fieldId: field.id, message: "Field references a removed recipient role" });
+        }
+        const recipient = recipientById.get(field.templateRecipientId);
+        if (recipient?.role === "CC") {
+            errors.push({ code: "CC_FIELD_NOT_ALLOWED", fieldId: field.id, recipientId: recipient.id, message: "CC roles cannot own fields" });
+        }
+        if (
+            document &&
+            (
+                field.pageNumber < 1 ||
+                field.pageNumber > document.pageCount ||
+                field.x < 0 ||
+                field.y < 0 ||
+                field.width <= 0 ||
+                field.height <= 0 ||
+                Math.round(field.x * 1_000_000) + Math.round(field.width * 1_000_000) > 1_000_000 ||
+                Math.round(field.y * 1_000_000) + Math.round(field.height * 1_000_000) > 1_000_000
+            )
+        ) {
+            errors.push({ code: "INVALID_FIELD_GEOMETRY", fieldId: field.id, recipientId: field.templateRecipientId, message: "Field geometry or page is invalid" });
+        }
+    }
+    for (const signer of recipients.filter(({ role }) => role === "SIGNER")) {
+        if (!fields.some((field) => field.templateRecipientId === signer.id && field.type === "SIGNATURE" && field.required)) {
+            errors.push({ code: "SIGNER_SIGNATURE_FIELD_MISSING", recipientId: signer.id, message: "Reusable signer role requires a required signature field" });
+        }
+    }
+    return {
+        valid: errors.length === 0,
+        configurationVersion: template.configurationVersion,
+        structuralVersion: template.structuralVersion,
+        errors,
+        warnings,
+    };
 };

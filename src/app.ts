@@ -38,6 +38,7 @@ import { errorMiddleware } from "./common/middleware/error.middleware.js";
 import { AppError } from "./common/errors/app.error.js";
 import { fileRouter } from "./modules/files/file.routes.js";
 import { envelopeRouter } from "./modules/envelopes/envelope.routes.js";
+import { contactRouter } from "./modules/contacts/contact.routes.js";
 import { templateRouter } from "./modules/templates/template.routes.js";
 import { signingRouter } from "./modules/signing/signing.routes.js";
 import { newsletterRouter } from "./modules/newsletter/newsletter.routes.js";
@@ -165,6 +166,7 @@ app.use("/health", healthRouter);
 app.use("/api/v1/files", fileRouter);
 app.use("/api/v1/envelopes", envelopeRouter);
 app.use("/api/v1/templates", templateRouter);
+app.use("/api/v1/contacts", contactRouter);
 app.use("/api/v1/newsletter", newsletterRouter);
 app.use("/api/v1/signing", (_req, res, next) => {
     res.set("Cache-Control", "private, no-store");

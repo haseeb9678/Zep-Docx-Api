@@ -1,6 +1,7 @@
 export interface TemplateView {
     id: string;
     name: string;
+    recipientCount?: number;
     description: string | null;
     subject: string;
     message: string | null;

@@ -15,6 +15,7 @@ export interface RecipientView {
     company: string | null;
     jobTitle: string | null;
     role: "SIGNER" | "APPROVER" | "CC";
+    colorIndex?: number | null;
     signingOrder: number;
     status: Recipient["status"];
     viewedAt: string | null;
@@ -45,6 +46,7 @@ export const recipientSelect = {
     jobTitle: true,
     role: true,
     signingOrder: true,
+    colorIndex: true,
     status: true,
     viewedAt: true,
     signedAt: true,
