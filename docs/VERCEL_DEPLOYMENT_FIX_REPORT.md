@@ -140,6 +140,24 @@ Configure as applicable:
 
 The `.env` file is not deployed; set values in Vercel's Preview and Production environment settings. The current app has no production email provider, so email-dependent registration/recovery must remain unavailable until one is implemented and configured.
 
+## Frontend origin configuration
+
+In the **backend** Vercel project, open **Settings → Environment Variables**. Set `CORS_ALLOWED_ORIGINS` separately for Production and Preview, using full, exact browser origins. Scope testing origins to the appropriate preview environment or branch. Apply the settings with a new deployment for that environment. [Vercel environment variables](https://vercel.com/docs/environment-variables)
+
+| Variable | Value for the backend deployment |
+| --- | --- |
+| `CORS_ALLOWED_ORIGINS` | Exact comma-separated frontend origins. For example, `https://app.example.com,https://angular.example.com` when both are authorized. |
+| `CLIENT_URL` | Existing primary HTTPS frontend URL for account links and the default OAuth return. |
+| `SIGNING_FRONTEND_URL` | Existing public signing frontend URL if configured separately. |
+| `PUBLIC_BACKEND_URL` | Existing backend HTTPS origin for QStash when enabled. |
+| `COOKIE_SECURE` | `true`. |
+| `COOKIE_SAMESITE` | `lax` for same-site browser access, or `none` for direct cross-site access that requires refresh cookies. |
+| `COOKIE_DOMAIN` | Leave unset for the API host's cookie unless the existing deployment deliberately shares it across owned domains. |
+| `TRUSTED_FRONTEND_ORIGINS` | Optional exact origins for additional OAuth returns. Preserve any existing approved entries. |
+| `GOOGLE_REDIRECT_URI`, `GITHUB_REDIRECT_URI` | Existing exact provider callback URLs on the API, ending in `/auth/google/callback` and `/auth/github/callback` respectively. Update provider registrations if the API hostname changes. |
+
+When an authorized frontend moves to AWS, add its exact HTTPS origin to the relevant backend environment. If the backend later runs on Lambda, set the same variables on the function and roll out its updated version using the existing deployment process. Keep Express responsible for CORS on gateways or proxies serving this app and forward `Origin` and preflight requests to it. [AWS Lambda environment variables](https://docs.aws.amazon.com/lambda/latest/dg/configuration-envvars.html)
+
 ## Redeployment steps
 
 1. Rotate the exposed JWT secret in local `.env` and Vercel environment settings; existing access JWTs will be invalidated.

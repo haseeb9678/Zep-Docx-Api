@@ -3,6 +3,7 @@ import { createServer } from "node:http";
 import express from "express";
 import { SignJWT } from "jose";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { corsMiddleware } from "../../common/middleware/cors.middleware.js";
 import { QStashAdapter } from "./qstash.adapter.js";
 import { createJobRouter } from "./job.routes.js";
 
@@ -27,6 +28,7 @@ describe("QStash job HTTP adapter", () => {
     it("verifies the original bytes and both signing keys, destination and job shape", async () => {
         const process = vi.fn();
         const app = express();
+        app.use(corsMiddleware);
         app.use(createJobRouter(queue.verify.bind(queue), process));
         app.use(express.json());
         const server = createServer(app);
@@ -38,7 +40,9 @@ describe("QStash job HTTP adapter", () => {
                 method: "POST", headers: { "Content-Type": "application/json", ...(signature && { "Upstash-Signature": signature }) }, body,
             });
             const body = JSON.stringify(job, null, 2);
-            expect((await post(body, await sign(body))).status).toBe(204);
+            const signed = await post(body, await sign(body));
+            expect(signed.status).toBe(204);
+            expect(signed.headers.get("access-control-allow-origin")).toBeNull();
             expect((await post(body, await sign(body, next))).status).toBe(204);
             expect((await post(body)).status).toBe(401);
             expect((await post(body, "invalid")).status).toBe(401);

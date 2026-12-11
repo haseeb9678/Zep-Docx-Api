@@ -15,7 +15,6 @@ import {
     xPoweredBy,
     xXssProtection,
 } from "helmet";
-import cors from "cors";
 import { pinoHttp } from "pino-http";
 
 import { randomUUID } from "node:crypto";
@@ -35,7 +34,7 @@ import { authRouter } from "./modules/auth/auth.routes.js";
 import { graphQLRequestHandler } from "./graphql/express.js";
 import { notFoundMiddleware } from "./common/middleware/not-found.middleware.js";
 import { errorMiddleware } from "./common/middleware/error.middleware.js";
-import { AppError } from "./common/errors/app.error.js";
+import { corsMiddleware } from "./common/middleware/cors.middleware.js";
 import { fileRouter } from "./modules/files/file.routes.js";
 import { envelopeRouter } from "./modules/envelopes/envelope.routes.js";
 import { contactRouter } from "./modules/contacts/contact.routes.js";
@@ -102,48 +101,7 @@ app.use(
     xXssProtection()
 );
 
-// CORS configuration
-app.use(
-    cors({
-        origin: (origin, callback) => {
-            const trusted = [
-                env.CLIENT_URL,
-                ...(env.TRUSTED_FRONTEND_ORIGINS?.split(",").map((item) => item.trim()).filter(Boolean) ?? []),
-            ];
-            if (!origin || trusted.includes(origin)) {
-                callback(null, true);
-                return;
-            }
-            callback(new AppError("Origin is not allowed", 403, "FORBIDDEN"));
-        },
-
-        methods: [
-            "GET",
-            "POST",
-            "PUT",
-            "PATCH",
-            "DELETE",
-            "OPTIONS",
-        ],
-
-        allowedHeaders: [
-            "Content-Type",
-            "Authorization",
-            "Apollo-Require-Preflight",
-            "X-Apollo-Operation-Name",
-            "Idempotency-Key",
-        ],
-
-        exposedHeaders: [
-            "X-Request-Id",
-            "RateLimit",
-            "RateLimit-Policy",
-            "Retry-After",
-        ],
-
-        credentials: true,
-    })
-);
+app.use(corsMiddleware);
 
 // Signed callbacks have their own parser and authentication, before the public API limiter and parser.
 const jobs = initializeJobRuntime();

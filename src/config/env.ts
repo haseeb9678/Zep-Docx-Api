@@ -26,6 +26,31 @@ const optionalStorageStringSchema = z.preprocess(
     z.string().trim().min(1).optional()
 );
 
+export const parseFrontendOrigin = (value: string): string | undefined => {
+    // Check the original text before URL normalization can erase a path or empty credentials.
+    const hasOriginSyntax = /^https?:\/\/(?:\[[a-f0-9:.]+\]|[^\s:/@\\?#*%\[\]]+)(?::[0-9]+)?\/?$/iu.test(value);
+    const url = hasOriginSyntax ? URL.parse(value) : null;
+    return url && !url.hostname.includes("*") ? url.origin : undefined;
+};
+
+const originListSchema = z.string().transform((value, context) => {
+    const origins = new Set<string>();
+    for (const [index, entry] of value.split(",").entries()) {
+        const origin = parseFrontendOrigin(entry.trim());
+        if (!origin) {
+            context.addIssue({
+                code: "custom",
+                message: `Entry ${index + 1} must be an HTTP(S) origin without a path, query, fragment, credentials, or wildcard`,
+            });
+        } else {
+            origins.add(origin);
+        }
+    }
+    return [...origins];
+});
+
+const loopbackHosts = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
 export const envSchema = z.object({
     // Application configuration
     NODE_ENV: z
@@ -50,6 +75,7 @@ export const envSchema = z.object({
     CLIENT_URL: z.url({
         protocol: /^https?$/,
     }),
+    CORS_ALLOWED_ORIGINS: originListSchema.optional(),
 
     // Logging configuration
     LOG_LEVEL: z
@@ -297,7 +323,10 @@ export const envSchema = z.object({
     GITHUB_CLIENT_ID: z.string().trim().optional(),
     GITHUB_CLIENT_SECRET: z.string().trim().optional(),
     GITHUB_REDIRECT_URI: z.url().optional(),
-    TRUSTED_FRONTEND_ORIGINS: z.string().optional(),
+    TRUSTED_FRONTEND_ORIGINS: z.preprocess(
+        (value) => typeof value === "string" && value.trim() === "" ? undefined : value,
+        originListSchema.default([])
+    ),
 }).transform((config) => {
     const provider = config.EMAIL_PROVIDER ?? config.EMAIL_DELIVERY_MODE ?? "console";
     return { ...config, EMAIL_PROVIDER: provider, EMAIL_DELIVERY_MODE: provider };
@@ -324,12 +353,27 @@ export const envSchema = z.object({
             message: "INVITATION_ENCRYPTION_KEY is required outside test environments",
         });
     }
-    if (config.NODE_ENV === "production" && config.CLIENT_URL.startsWith("http://")) {
+    const client = new URL(config.CLIENT_URL);
+    if (client.hostname.includes("*") || client.username || client.password) {
+        context.addIssue({ code: "custom", path: ["CLIENT_URL"], message: "CLIENT_URL must use a concrete host without credentials" });
+    }
+    if (config.NODE_ENV === "production" && client.protocol !== "https:") {
         context.addIssue({
             code: "custom",
             path: ["CLIENT_URL"],
             message: "CLIENT_URL must use HTTPS in production",
         });
+    }
+    if (config.NODE_ENV === "production") {
+        for (const key of ["CORS_ALLOWED_ORIGINS", "TRUSTED_FRONTEND_ORIGINS"] as const) {
+            const hasInsecureOrigin = config[key]?.some((origin) => {
+                const url = new URL(origin);
+                return url.protocol !== "https:" && !loopbackHosts.has(url.hostname);
+            });
+            if (hasInsecureOrigin) {
+                context.addIssue({ code: "custom", path: [key], message: "Production origins must use HTTPS, except explicitly listed loopback origins" });
+            }
+        }
     }
     if (config.NODE_ENV === "production" && config.EMAIL_PROVIDER === "console") {
         context.addIssue({
@@ -437,7 +481,12 @@ export const envSchema = z.object({
             });
         }
     }
-});
+}).transform((config) => ({
+    ...config,
+    CORS_ALLOWED_ORIGINS: config.CORS_ALLOWED_ORIGINS ?? [
+        ...new Set([new URL(config.CLIENT_URL).origin, ...config.TRUSTED_FRONTEND_ORIGINS]),
+    ],
+}));
 
 // Validate environment variables
 const parsedSchema = envSchema.safeParse(process.env);

@@ -101,7 +101,34 @@ REST JSON successes use `{"success":true,"message":"…","data":…}` when the c
 
 GraphQL uses `{"query":"…","operationName":"…","variables":{…}}`. Successful GraphQL JSON has `data` keyed by the selected root field. A resolver-level application error generally returns transport HTTP 200, with `errors[].extensions.code`, `statusCode`, optional `details`, a resolver path and source locations. The root operation’s nullability controls null propagation. A single non-null failing root commonly yields `data:null`; historical or other nullable query fields can produce partial data. A parse, schema validation, coercion, or operation-limit error occurs before resolver execution and may produce HTTP 400 without `data` or application `statusCode`. Global HTTP rejection, including rate limiting, can return the REST-shaped error body to the GraphQL URL. GraphQL responses use private/no-store. Production disables introspection; HTTP batching is disabled. Default limits are depth 8, 15 aliases, 150 fields, 2,000 parser tokens. [REST serialization](../../src/common/utils/api-response.ts) · [normalizer](../../src/common/errors/error.normalizer.ts) · [Apollo configuration](../../src/graphql/apollo.ts) · [operation limits](../../src/graphql/plugins/operation-limits.plugin.ts)
 
-The global per-client limiter defaults to 200 requests per 60 seconds and counts successes and failures. The exact `/health` path is excluded. Login also has rate limits keyed through the auth limiter (default 5 per 15 minutes), with `Retry-After` when supplied by the limiter. Browser CORS allows the configured frontend and trusted origins, with credentials. The configured allow-header list omits X-Signing-Credential. Postman can use that header, while browser integration should use the implemented GraphQL credential argument or verify its same-origin/CORS setup. [CORS and routing](../../src/app.ts) · [HTTP limiter](../../src/common/middleware/rate-limit.middleware.ts) · [login limiter](../../src/common/rate-limit/auth.rate-limit.ts)
+The global per-client limiter defaults to 200 requests per 60 seconds and counts successes and failures. The exact `/health` path is excluded. Login also has rate limits keyed through the auth limiter (default 5 per 15 minutes), with `Retry-After` when supplied by the limiter. [HTTP limiter](../../src/common/middleware/rate-limit.middleware.ts) · [login limiter](../../src/common/rate-limit/auth.rate-limit.ts)
+
+### Browser integration
+
+Add the frontend's exact origin to the backend's `CORS_ALLOWED_ORIGINS`. Allowed browser requests can send `Authorization`, `Content-Type`, `Idempotency-Key`, the Apollo preflight headers and `X-Signing-Credential`. Browser code can read exposed request ID, rate-limit, retry and `Content-Disposition` headers when the API sends them. Direct transfers to presigned object-storage URLs use the bucket's own CORS settings. [Backend configuration](../../README.md#browser-origins) · [CORS middleware](../../src/common/middleware/cors.middleware.ts)
+
+Use credentialed requests for sign-in, refresh and other GraphQL calls that set or use the session cookie. For Angular `HttpClient`, pass `withCredentials: true` to requests scoped to the API. For Next.js browser calls, set `credentials: "include"` with Fetch or `withCredentials: true` with Axios.
+
+```ts
+// Angular HttpClient
+this.http.post(`${apiBaseUrl}/graphql`, { query, variables }, { withCredentials: true });
+
+// Next.js browser Fetch
+await fetch(`${apiBaseUrl}/graphql`, {
+  method: "POST",
+  headers: { "Content-Type": "application/json" },
+  credentials: "include",
+  body: JSON.stringify({ query, variables }),
+});
+```
+
+Send the bearer token for operations that require one. The refresh cookie is HttpOnly and defaults to Path `/` and the API host when `COOKIE_DOMAIN` is unset. Use HTTPS with `COOKIE_SECURE=true` and keep `COOKIE_SAMESITE=lax` when the frontend and API are same-site. Direct cross-site cookie requests require `COOKIE_SAMESITE=none` with Secure cookies, and browsers may still block third-party cookies. Clients sharing the same API cookie also share the refresh session. Coordinate refresh calls for that session to avoid reuse of a rotated cookie. [Browser credential and cookie rules](https://developer.mozilla.org/en-US/docs/Web/HTTP/Guides/CORS#third-party_cookies)
+
+The server rejects requests carrying an unlisted `Origin` before routing. Apollo also requires a request that passes its CSRF checks. Use JSON for GraphQL POST bodies. Requests without `Origin` still go through route authentication, authorization and applicable callback signature checks.
+
+For a preflight `403`, compare the browser's `Origin` with the deployed list, including scheme and port. Check that the `OPTIONS` request reaches Express and returns `204`, an exact `Access-Control-Allow-Origin`, and `Access-Control-Allow-Credentials: true`. For a successful preflight followed by a missing refresh session, check the browser's cookie diagnostics, API hostname, HTTPS, SameSite and the client credential option. For a presigned transfer failure, inspect the storage response and its bucket CORS settings.
+
+OAuth defaults to `CLIENT_URL`. If a provider callback supplies `returnTo`, its normalized origin must exactly match a separately configured `TRUSTED_FRONTEND_ORIGINS` entry to choose another frontend. Register the backend callback URLs with Google or GitHub. [Deployment configuration](../VERCEL_DEPLOYMENT_FIX_REPORT.md#frontend-origin-configuration)
 
 ### Idempotency and concurrent writes
 

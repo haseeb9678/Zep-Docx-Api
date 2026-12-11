@@ -1,7 +1,7 @@
 import { Router, type Request, type Response } from "express";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 
-import { env } from "../../config/env.js";
+import { env, parseFrontendOrigin } from "../../config/env.js";
 import { AppError } from "../../common/errors/app.error.js";
 import { generateOAuthState, verifyOAuthState } from "../../common/security/token.js";
 import { authService } from "./auth.service.js";
@@ -9,10 +9,9 @@ import { authService } from "./auth.service.js";
 export const authRouter = Router();
 
 const frontendRedirect = (req: Request, res: Response, success: boolean): void => {
-    const requestedOrigin = req.query.returnTo;
-    const trusted = env.TRUSTED_FRONTEND_ORIGINS?.split(",").map((item) => item.trim()).filter(Boolean) ?? [];
+    const requestedOrigin = typeof req.query.returnTo === "string" ? parseFrontendOrigin(req.query.returnTo) : undefined;
     let origin = env.CLIENT_URL;
-    if (typeof requestedOrigin === "string" && trusted.includes(requestedOrigin)) {
+    if (requestedOrigin && env.TRUSTED_FRONTEND_ORIGINS.includes(requestedOrigin)) {
         origin = requestedOrigin;
     }
     res.redirect(`${origin.replace(/\/$/, "")}/oauth/callback?status=${success ? "success" : "failed"}`);

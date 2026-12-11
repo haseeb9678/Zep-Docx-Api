@@ -48,7 +48,8 @@ Configure `.env` with:
 
 | Variable | Purpose |
 |---|---|
-| `CLIENT_URL` | Trusted frontend origin |
+| `CLIENT_URL` | Primary frontend base URL for email links and the default OAuth return |
+| `CORS_ALLOWED_ORIGINS` | Comma-separated browser origins allowed to call REST and GraphQL |
 | `DATABASE_URL` | PostgreSQL connection used by the application |
 | `DIRECT_URL` | Direct PostgreSQL connection used by Prisma commands |
 | `JWT_SECRET` | 128-character hexadecimal signing secret |
@@ -76,6 +77,25 @@ npm run dev
 ```
 
 The server listens at `http://localhost:5000` with the example configuration. Prisma commands, including Studio, should be run from the `server` directory.
+
+## Browser origins
+
+Set `CORS_ALLOWED_ORIGINS` on the backend. Each entry is an exact scheme, host, and port. To add a frontend, append its origin with a comma. To remove one, delete its entry and keep the rest of the list. Restart the standalone server or roll out updated environment settings to hosted instances. Include `CLIENT_URL`'s origin explicitly whenever that frontend makes direct browser calls. Omitting the variable restores the legacy list derived from `CLIENT_URL` and `TRUSTED_FRONTEND_ORIGINS`. An empty or invalid explicit list fails startup.
+
+```dotenv
+# Local development
+CORS_ALLOWED_ORIGINS=http://localhost:3000,http://localhost:4200,http://localhost:5173
+
+# Isolated hosted testing
+CORS_ALLOWED_ORIGINS=http://localhost:3000,http://localhost:4200,https://testing.example.com
+
+# Production
+CORS_ALLOWED_ORIGINS=https://app.example.com
+```
+
+Use one example per environment. Whitespace and duplicate origins are normalized. Origins can end in a single `/` and must be free of paths, queries, fragments, credentials, and wildcards. Use HTTPS in production and keep loopback addresses out of production unless explicitly approved for testing. Approved HTTP loopback entries may use `localhost`, `127.0.0.1`, or `[::1]`.
+
+See the [browser integration examples and CORS troubleshooting](./docs/8-12-26/Zep-docx-API-Reference.md#browser-integration) and [Vercel and AWS configuration](./docs/VERCEL_DEPLOYMENT_FIX_REPORT.md#frontend-origin-configuration).
 
 ## Available commands
 
