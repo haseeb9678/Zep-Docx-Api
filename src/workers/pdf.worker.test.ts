@@ -211,6 +211,20 @@ describe("PDF worker publication", () => {
         expect(objects.has(failedKey)).toBe(false);
     }, 30_000);
 
+    it("records a terminal PDF failure once when the active worker transitions the job", async () => {
+        mocks.storage.uploadStream.mockRejectedValue(new Error("Private upstream detail"));
+        const finalAttempt = { ...job, attempts: job.maxAttempts };
+        await processPdfJob(finalAttempt);
+        mocks.tx.pdfGenerationJob.updateMany.mockResolvedValue({ count: 0 });
+        await processPdfJob(finalAttempt);
+        expect(mocks.tx.auditEvent.create).toHaveBeenCalledOnce();
+        expect(mocks.tx.auditEvent.create.mock.calls[0][0].data).toMatchObject({
+            eventType: "PDF_GENERATION_FAILED", actorType: "SYSTEM",
+            envelopeRevisionId: job.envelopeRevisionId, entityId: job.id,
+        });
+        expect(JSON.stringify(mocks.tx.auditEvent.create.mock.calls)).not.toContain("Private upstream detail");
+    }, 30_000);
+
     it("reuses the verified signed-PDF checkpoint after certificate upload fails", async () => {
         mocks.storage.uploadStream.mockImplementationOnce(async ({ key, body }: { key: string; body: Readable }) => {
             const parts: Buffer[] = [];

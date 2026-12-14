@@ -1,8 +1,9 @@
 import { prisma } from "../../infrastructure/database/prisma.js";
-import type { AuthProvider, AuthTokenKind } from "../../generated/prisma/enums.js";
+import type { AuthProvider, AuthTokenKind, UserRole } from "../../generated/prisma/enums.js";
 import type { Prisma } from "../../generated/prisma/client.js";
 import { stageAccountEmail, type AccountEmail } from "./account-email.js";
 import type { AccountCodePurpose } from "./auth-otp.js";
+import { recordAudit } from "../activity/audit-events.js";
 
 type SecurityTokenInput = { id?: string; userId: string; kind: AuthTokenKind; tokenHash: string; expiresAt: Date };
 type TokenEmail =
@@ -16,6 +17,9 @@ type SessionInput = {
     ipAddress?: string;
     userAgent?: string;
     email?: AccountEmail;
+    loginProvider?: AuthProvider;
+    actorRole?: UserRole;
+    requestId?: string;
 };
 
 const createSecurityToken = async (tx: Prisma.TransactionClient, input: SecurityTokenInput, mail?: TokenEmail) => {
@@ -34,6 +38,9 @@ const createSecurityToken = async (tx: Prisma.TransactionClient, input: Security
                 expiresInMinutes: mail.expiresInMinutes,
             })
         : null;
+    if (input.kind === "PASSWORD_RESET" && mail && (!("code" in mail) || mail.purpose === "reset")) {
+        await recordAudit(tx, "AUTH_PASSWORD_RESET_REQUESTED", { userId: input.userId, provider: "LOCAL" });
+    }
     return { ...token, emailJobId };
 };
 
@@ -55,6 +62,12 @@ const createSessionInTransaction = async (tx: Prisma.TransactionClient, input: S
             expiresAt: input.absoluteExpiresAt,
         },
     });
+    const audit = { userId: input.userId, role: input.actorRole, entityType: "AuthSession" as const,
+        entityId: session.id, provider: input.loginProvider, userAgent: input.userAgent, requestId: input.requestId };
+    await recordAudit(tx, "AUTH_SESSION_CREATED", audit);
+    if (input.loginProvider) {
+        await recordAudit(tx, input.loginProvider === "LOCAL" ? "AUTH_LOGIN_SUCCEEDED" : "AUTH_OAUTH_SUCCEEDED", audit);
+    }
     const emailJobId = input.email ? await stageAccountEmail(tx, input.userId, input.email) : null;
     return { ...session, emailJobId };
 };
@@ -66,6 +79,7 @@ const revokeAllSessions = async (tx: Prisma.TransactionClient, userId: string) =
     await tx.authRefreshToken.updateMany({
         where: { sessionId: { in: sessions.map(({ id }) => id) }, revokedAt: null }, data: { revokedAt: now },
     });
+    if (sessions.length > 0) await recordAudit(tx, "AUTH_SESSIONS_REVOKED", { userId });
     return sessions.length;
 };
 
@@ -112,13 +126,17 @@ export const authRepository = {
                     avatarUrl: true, role: true, status: true, emailVerifiedAt: true,
                 },
             });
-            await tx.authIdentity.create({
+            const identity = await tx.authIdentity.create({
                 data: {
                     userId: user.id,
                     provider: input.provider,
                     provider_subject: input.providerSubject,
                 },
             });
+            const audit = { userId: user.id, role: user.role, provider: input.provider };
+            await recordAudit(tx, "AUTH_REGISTERED", audit);
+            await recordAudit(tx, "AUTH_IDENTITY_LINKED", { ...audit, entityType: "AuthIdentity", entityId: identity.id });
+            if (input.emailVerified) await recordAudit(tx, "AUTH_EMAIL_VERIFIED", audit);
             const emailJobId = input.emailVerified ? await stageAccountEmail(tx, user.id, { kind: "WELCOME" }) : null;
             return { ...user, emailJobId };
         });
@@ -134,6 +152,7 @@ export const authRepository = {
             const emailJobId = updated.count > 0
                 ? await stageAccountEmail(tx, userId, { kind: "WELCOME" })
                 : null;
+            if (updated.count > 0) await recordAudit(tx, "AUTH_EMAIL_VERIFIED", { userId });
             return { verifiedAt, emailJobId };
         });
     },
@@ -191,7 +210,7 @@ export const authRepository = {
                     avatarUrl: true, role: true, status: true, emailVerifiedAt: true,
                 },
             });
-            await tx.authIdentity.create({
+            const identity = await tx.authIdentity.create({
                 data: {
                     userId: user.id,
                     provider: "LOCAL",
@@ -199,6 +218,9 @@ export const authRepository = {
                     password_hash: input.passwordHash,
                 },
             });
+            const audit = { userId: user.id, role: user.role, provider: "LOCAL" as const };
+            await recordAudit(tx, "AUTH_REGISTERED", audit);
+            await recordAudit(tx, "AUTH_IDENTITY_LINKED", { ...audit, entityType: "AuthIdentity", entityId: identity.id });
             let emailJobId: string | null = null;
             let verificationChallengeId: string | null = null;
             if (input.verification) {
@@ -213,6 +235,7 @@ export const authRepository = {
             } else if (input.emailVerified) {
                 emailJobId = await stageAccountEmail(tx, user.id, { kind: "WELCOME" });
             }
+            if (input.emailVerified) await recordAudit(tx, "AUTH_EMAIL_VERIFIED", audit);
             return { ...user, emailJobId, verificationChallengeId };
         });
     },
@@ -236,13 +259,16 @@ export const authRepository = {
             }
             if (old.consumedAt || old.revokedAt) {
                 if (old.sessionId) {
-                    await tx.authSession.update({
-                        where: { id: old.sessionId },
+                    const updated = await tx.authSession.updateMany({
+                        where: { id: old.sessionId, revoked_at: null },
                         data: { revoked_at: new Date() },
                     });
                     await tx.authRefreshToken.updateMany({
                         where: { sessionId: old.sessionId, revokedAt: null },
                         data: { revokedAt: new Date() },
+                    });
+                    if (updated.count > 0) await recordAudit(tx, "AUTH_REFRESH_REPLAY", {
+                        userId: old.session.userId, role: old.session.user.role, entityType: "AuthSession", entityId: old.sessionId,
                     });
                 }
                 return { replayed: true, invalid: false as const, sessionId: old.sessionId, user: null };
@@ -278,7 +304,7 @@ export const authRepository = {
         });
     },
 
-    async revokeSession(sessionId: string, userId: string) {
+    async revokeSession(sessionId: string, userId: string, eventType: "AUTH_LOGOUT" | "AUTH_SESSION_REVOKED" = "AUTH_SESSION_REVOKED") {
         return prisma.$transaction(async (tx) => {
             const result = await tx.authSession.updateMany({
                 where: { id: sessionId, userId, revoked_at: null },
@@ -289,6 +315,7 @@ export const authRepository = {
                     where: { sessionId, revokedAt: null },
                     data: { revokedAt: new Date() },
                 });
+                await recordAudit(tx, eventType, { userId, entityType: "AuthSession", entityId: sessionId });
             }
             return result.count;
         });
@@ -318,7 +345,9 @@ export const authRepository = {
         return prisma.$transaction(async (tx) => {
             const usable = await tx.authIdentity.count({ where: { userId } });
             if (usable <= 1) return 0;
-            return (await tx.authIdentity.deleteMany({ where: { userId, provider } })).count;
+            const { count } = await tx.authIdentity.deleteMany({ where: { userId, provider } });
+            if (count > 0) await recordAudit(tx, "AUTH_IDENTITY_UNLINKED", { userId, provider });
+            return count;
         });
     },
 
@@ -451,6 +480,7 @@ export const authRepository = {
         ipAddress?: string;
         userAgent?: string;
         email?: AccountEmail;
+        requestId?: string;
     }) {
         return prisma.$transaction(async (tx) => {
             const now = new Date();
@@ -500,7 +530,8 @@ export const authRepository = {
             const welcomeEmailJobId = userBefore.emailVerifiedAt
                 ? null
                 : await stageAccountEmail(tx, input.userId, { kind: "WELCOME" });
-            const session = await createSessionInTransaction(tx, input);
+            if (!userBefore.emailVerifiedAt) await recordAudit(tx, "AUTH_EMAIL_VERIFIED", { userId: input.userId, role: user.role, provider: "LOCAL" });
+            const session = await createSessionInTransaction(tx, { ...input, loginProvider: "LOCAL", actorRole: user.role });
             return {
                 user,
                 sessionId: session.id,
@@ -550,11 +581,13 @@ export const authRepository = {
                 data: { emailVerifiedAt: now },
             });
             const emailJobId = verified.count > 0 ? await stageAccountEmail(tx, userId, { kind: "WELCOME" }) : null;
+            if (verified.count > 0) await recordAudit(tx, "AUTH_EMAIL_VERIFIED", { userId, provider: "LOCAL" });
             return { verified: verified.count > 0, emailJobId };
         });
     },
 
-    changePasswordAndRevoke(userId: string, passwordHash: string, resetTokenId?: string, expectedTokenHash?: string) {
+    changePasswordAndRevoke(userId: string, passwordHash: string, resetTokenId?: string, expectedTokenHash?: string,
+        eventType: "AUTH_PASSWORD_RESET" | "AUTH_PASSWORD_CHANGED" = "AUTH_PASSWORD_RESET") {
         return prisma.$transaction(async (tx) => {
             const now = new Date();
             if (resetTokenId) {
@@ -569,6 +602,7 @@ export const authRepository = {
             }
             await tx.authIdentity.updateMany({ where: { userId, provider: "LOCAL" }, data: { password_hash: passwordHash } });
             await revokeAllSessions(tx, userId);
+            await recordAudit(tx, eventType, { userId, provider: "LOCAL" });
             const emailJobId = await stageAccountEmail(tx, userId, { kind: "PASSWORD_CHANGED", at: now.toISOString() });
             return { emailJobId };
         });

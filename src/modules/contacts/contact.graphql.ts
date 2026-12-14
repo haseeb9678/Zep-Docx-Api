@@ -1,4 +1,4 @@
-import { requireAuth } from "../../common/guards/auth.guard.js";
+import { requireUserWorkspace } from "../../common/guards/auth.guard.js";
 import type { GraphQLContext } from "../../graphql/context.js";
 import { contactService } from "./contact.service.js";
 
@@ -50,16 +50,16 @@ export const contactTypeDefs = /* GraphQL */ `
 export const contactResolvers = {
     Query: {
         myContacts: (_: unknown, args: unknown, context: GraphQLContext) =>
-            contactService.list(requireAuth(context.user).id, args),
+            contactService.list(requireUserWorkspace(context.user).id, args),
         contact: (_: unknown, { id }: { id: string }, context: GraphQLContext) =>
-            contactService.get(requireAuth(context.user).id, id),
+            contactService.get(requireUserWorkspace(context.user).id, id),
     },
     Mutation: {
         createContact: (_: unknown, { input }: { input: unknown }, context: GraphQLContext) =>
-            contactService.create(requireAuth(context.user).id, input),
+            contactService.create(requireUserWorkspace(context.user).id, input),
         updateContact: (_: unknown, { id, input }: { id: string; input: unknown }, context: GraphQLContext) =>
-            contactService.update(requireAuth(context.user).id, id, input),
+            contactService.update(requireUserWorkspace(context.user).id, id, input),
         deleteContact: (_: unknown, { id }: { id: string }, context: GraphQLContext) =>
-            contactService.remove(requireAuth(context.user).id, id),
+            contactService.remove(requireUserWorkspace(context.user).id, id),
     },
 };

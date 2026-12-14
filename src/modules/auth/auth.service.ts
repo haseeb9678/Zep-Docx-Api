@@ -17,6 +17,8 @@ import { authRepository } from "./auth.repository.js";
 import type { AuthChallengePayload, AuthPayload, AuthRegistrationResult, AuthUser, AuthSessionInfo, AuthIdentityInfo, LoginInput, PasswordSignInResult } from "./auth.types.js";
 import { dispatchAccountEmail, queueAccountEmails } from "./account-email.js";
 import { hashAuthOtp, isValidAuthOtp } from "./auth-otp.js";
+import { recordAuthenticationFailure } from "../activity/audit-events.js";
+import type { AuthProvider, UserRole } from "../../generated/prisma/enums.js";
 
 const toAuthUser = (user: {
     id: string; firstName: string; lastName: string | null;
@@ -114,18 +116,26 @@ const validatePasswordLogin = async (input: LoginInput, req: Request) => {
     const clientIp = requestIp(req);
     await enforceLoginRateLimit(clientIp, input.email);
     const user = await authRepository.findUserByEmail(input.email);
+    const recordFailure = () => recordAuthenticationFailure("AUTH_LOGIN_FAILED", {
+        userId: user?.id, role: user?.role, provider: "LOCAL", userAgent: req.get("user-agent"),
+        requestId: typeof req.id === "string" ? req.id : undefined,
+    });
     if (!user) {
+        await recordFailure();
         throw new AppError("Invalid email or password", 401, "UNAUTHENTICATED");
     }
     const identity = await authRepository.findLocalIdentity(user.id);
     if (!identity?.password_hash) {
+        await recordFailure();
         throw new AppError("Invalid email or password", 401, "UNAUTHENTICATED");
     }
     const valid = await verifyPassword(input.password, identity.password_hash);
     if (!valid) {
+        await recordFailure();
         throw new AppError("Invalid email or password", 401, "UNAUTHENTICATED");
     }
     if (user.status !== "ACTIVE") {
+        await recordFailure();
         throw new AppError("This account is not active", 403, "FORBIDDEN");
     }
     if (needsPasswordRehash(identity.password_hash)) {
@@ -210,7 +220,7 @@ export const authService = {
         }
         const newDevice = await isNewDevice(user.id, req);
         await authRepository.updateLastLogin(user.id);
-        const issued = await this.issueSession(user, req, res, newDevice);
+        const issued = await this.issueSession(user, req, res, newDevice, input.provider);
         const emailStatuses: AuthPayload["emailDeliveryStatus"][] = [];
         if (isNewAccount || newlyVerified) {
             await dispatchAccountEmail(welcomeJobId);
@@ -287,7 +297,7 @@ export const authService = {
         };
     },
 
-    async issueSession(user: { id: string }, req: Request, res: Response, newDevice = false) {
+    async issueSession(user: { id: string; role?: UserRole }, req: Request, res: Response, newDevice = false, loginProvider?: AuthProvider) {
         const refreshToken = generateRefreshToken();
         const refreshTokenHash = hashRefreshToken(refreshToken);
         const expiresAt = getRefreshTokenExpiry();
@@ -298,6 +308,9 @@ export const authService = {
             expiresAt,
             absoluteExpiresAt: absoluteSessionExpiry(),
             ...info,
+            loginProvider,
+            actorRole: user.role,
+            requestId: typeof req.id === "string" ? req.id : undefined,
             ...(newDevice && queueAccountEmails() && info.ipAddress && info.userAgent && {
                 email: { kind: "LOGIN", at: new Date().toISOString(), ipAddress: info.ipAddress, userAgent: info.userAgent },
             }),
@@ -319,7 +332,7 @@ export const authService = {
         const user = await validatePasswordLogin(input, req);
         const newDevice = await isNewDevice(user.id, req);
         await authRepository.updateLastLogin(user.id);
-        const issued = await this.issueSession(user, req, res, newDevice);
+        const issued = await this.issueSession(user, req, res, newDevice, "LOCAL");
         const emailDeliveryStatus = !newDevice ? "NOT_SENT"
             : issued.emailJobId ? "QUEUED" : await notifyNewLogin(user, req);
         return {
@@ -352,6 +365,10 @@ export const authService = {
         const recordedHash = digest + "." + (attempts + 1);
         if (!await authRepository.rotateSecurityToken(challengeId, challenge.tokenHash, recordedHash)
             || !isValidAuthOtp(challengeId, code, digest)) {
+            await recordAuthenticationFailure("AUTH_LOGIN_FAILED", {
+                userId: challenge.user.id, role: challenge.user.role, provider: "LOCAL", userAgent: req.get("user-agent"),
+                requestId: typeof req.id === "string" ? req.id : undefined,
+            });
             throw new AppError("Invalid or expired verification code", 400, "BAD_USER_INPUT");
         }
 
@@ -367,6 +384,7 @@ export const authService = {
             expiresAt,
             absoluteExpiresAt: absoluteSessionExpiry(),
             ...info,
+            requestId: typeof req.id === "string" ? req.id : undefined,
             ...(newDevice && queueAccountEmails() && info.ipAddress && info.userAgent && {
                 email: {
                     kind: "LOGIN",
@@ -485,7 +503,7 @@ export const authService = {
     },
 
     async logout(userId: string, sessionId: string, res: Response) {
-        await authRepository.revokeSession(sessionId, userId);
+        await authRepository.revokeSession(sessionId, userId, "AUTH_LOGOUT");
         clearRefreshCookie(res);
     },
 
@@ -616,7 +634,7 @@ export const authService = {
 
     async changePassword(userId: string, currentPassword: string, newPassword: string, res: Response, proof: { id: string; hash: string }) {
         await this.requireCurrentPassword(userId, currentPassword);
-        const result = await authRepository.changePasswordAndRevoke(userId, await hashPassword(newPassword), proof.id, proof.hash);
+        const result = await authRepository.changePasswordAndRevoke(userId, await hashPassword(newPassword), proof.id, proof.hash, "AUTH_PASSWORD_CHANGED");
         if (!result) throw new AppError("Invalid or expired verification code", 400, "BAD_USER_INPUT");
         clearRefreshCookie(res);
         if (result.emailJobId) await dispatchAccountEmail(result.emailJobId);

@@ -3,7 +3,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 const contact = vi.hoisted(() => ({
     create: vi.fn(), update: vi.fn(), deleteMany: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(),
 }));
-vi.mock("../../infrastructure/database/prisma.js", () => ({ prisma: { contact } }));
+const createAudit = vi.hoisted(() => vi.fn());
+vi.mock("../../infrastructure/database/prisma.js", () => {
+    const tx = { contact, auditEvent: { create: createAudit } };
+    return { prisma: { ...tx, $transaction: (run: (client: typeof tx) => unknown) => run(tx) } };
+});
 
 import { contactService } from "./contact.service.js";
 
@@ -25,6 +29,9 @@ describe("personal contacts", () => {
         await expect(contactService.create(ownerId, input)).rejects.toMatchObject({ statusCode: 409 });
         await expect(contactService.create(ownerId, { ...input, ownerId: stranger })).rejects.toThrow();
         expect(contact.create).toHaveBeenCalledTimes(2);
+        expect(createAudit).toHaveBeenCalledTimes(1);
+        expect(createAudit.mock.calls[0][0].data).toMatchObject({ actorUserId: ownerId, entityId: id, eventType: "CONTACT_CREATED" });
+        expect(JSON.stringify(createAudit.mock.calls[0])).not.toContain("alice@example.test");
     });
 
     it("searches by name, email and company within owner scope and uses a filter-bound cursor", async () => {
@@ -60,5 +67,6 @@ describe("personal contacts", () => {
         await expect(contactService.get(ownerId, id)).resolves.toMatchObject({ id });
         await expect(contactService.update(ownerId, id, { phone: "123" })).resolves.toMatchObject({ phone: "123" });
         await expect(contactService.remove(ownerId, id)).resolves.toBe(true);
+        expect(createAudit.mock.calls.map(([event]) => event.data.eventType)).toEqual(["CONTACT_UPDATED", "CONTACT_DELETED"]);
     });
 });

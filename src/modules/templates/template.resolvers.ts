@@ -1,4 +1,4 @@
-import { requireAuth } from "../../common/guards/auth.guard.js";
+import { requireUserWorkspace } from "../../common/guards/auth.guard.js";
 import type { GraphQLContext } from "../../graphql/context.js";
 import { templateService } from "./template.service.js";
 
@@ -20,31 +20,31 @@ interface TemplateArgs {
 export const templateResolvers = {
     Query: {
         templatePreparation: (_: unknown, args: TemplateArgs, context: GraphQLContext) =>
-            templateService.preparation(requireAuth(context.user).id, args.id),
+            templateService.preparation(requireUserWorkspace(context.user).id, args.id),
         myTemplates(_parent: unknown, args: TemplateArgs, context: GraphQLContext) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return templateService.listTemplates(user.id, args);
         },
         template(_parent: unknown, args: TemplateArgs, context: GraphQLContext) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return templateService.getTemplate(user.id, args.id);
         },
     },
     Mutation: {
         attachTemplateDocument: (_: unknown, args: TemplateArgs, context: GraphQLContext) =>
-            templateService.attachDocument(requireAuth(context.user).id, args.id, { sourceAssetId: args.sourceAssetId }),
+            templateService.attachDocument(requireUserWorkspace(context.user).id, args.id, { sourceAssetId: args.sourceAssetId }),
         addTemplateRecipient: (_: unknown, args: TemplateArgs, context: GraphQLContext) =>
-            templateService.addRecipient(requireAuth(context.user).id, args.id, args.input),
+            templateService.addRecipient(requireUserWorkspace(context.user).id, args.id, args.input),
         updateTemplateRecipient: (_: unknown, args: TemplateArgs, context: GraphQLContext) =>
-            templateService.updateRecipient(requireAuth(context.user).id, args.id, args.recipientId, args.input),
+            templateService.updateRecipient(requireUserWorkspace(context.user).id, args.id, args.recipientId, args.input),
         removeTemplateRecipient: (_: unknown, args: TemplateArgs, context: GraphQLContext) =>
-            templateService.removeRecipient(requireAuth(context.user).id, args.id, args.recipientId, args.input),
+            templateService.removeRecipient(requireUserWorkspace(context.user).id, args.id, args.recipientId, args.input),
         reorderTemplateRecipients: (_: unknown, args: TemplateArgs, context: GraphQLContext) =>
-            templateService.reorderRecipients(requireAuth(context.user).id, args.id, { recipientIds: args.recipientIds }),
+            templateService.reorderRecipients(requireUserWorkspace(context.user).id, args.id, { recipientIds: args.recipientIds }),
         saveTemplateFields: (_: unknown, args: TemplateArgs, context: GraphQLContext) =>
-            templateService.saveFields(requireAuth(context.user).id, args.id, args.input, args.idempotencyKey),
+            templateService.saveFields(requireUserWorkspace(context.user).id, args.id, args.input, args.idempotencyKey),
         createTemplate(_parent: unknown, args: TemplateArgs, context: GraphQLContext) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return templateService.createTemplate(
                 user.id,
                 args.input,
@@ -53,7 +53,7 @@ export const templateResolvers = {
             );
         },
         updateTemplate(_parent: unknown, args: TemplateArgs, context: GraphQLContext) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return templateService.updateTemplate(
                 user.id,
                 args.id,
@@ -62,7 +62,7 @@ export const templateResolvers = {
             );
         },
         async deleteTemplate(_parent: unknown, args: TemplateArgs, context: GraphQLContext) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             await templateService.deleteTemplate(
                 user.id,
                 args.id,
@@ -71,7 +71,7 @@ export const templateResolvers = {
             return true;
         },
         duplicateTemplate(_parent: unknown, args: TemplateArgs, context: GraphQLContext) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return templateService.duplicateTemplate(
                 user.id,
                 args.id,
@@ -81,11 +81,11 @@ export const templateResolvers = {
             );
         },
         validateTemplate(_parent: unknown, args: TemplateArgs, context: GraphQLContext) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return templateService.validateTemplate(user.id, args.id);
         },
         createEnvelopeFromTemplate(_parent: unknown, args: TemplateArgs, context: GraphQLContext) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return templateService.createEnvelopeFromTemplate(
                 user.id,
                 { ...(args.input as object), templateId: args.templateId },
@@ -94,7 +94,7 @@ export const templateResolvers = {
             );
         },
         saveEnvelopeAsTemplate(_parent: unknown, args: TemplateArgs, context: GraphQLContext) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return templateService.saveEnvelopeAsTemplate(
                 user.id,
                 args.input,

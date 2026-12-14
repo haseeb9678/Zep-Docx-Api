@@ -1,5 +1,5 @@
 import { Router } from "express";
-import { requireRestAuth } from "../../common/middleware/auth.middleware.js";
+import { requireRestUserWorkspace } from "../../common/middleware/auth.middleware.js";
 import { documentController } from "../documents/document.controller.js";
 import { recipientController } from "../recipients/recipient.controller.js";
 import { envelopeController } from "./envelope.controller.js";
@@ -10,7 +10,7 @@ import { finalizationController } from "../finalization/finalization.controller.
 
 export const envelopeRouter = Router();
 
-envelopeRouter.use(requireRestAuth);
+envelopeRouter.use(requireRestUserWorkspace);
 
 envelopeRouter.get("/:id/revisions/:revisionId/finalization", finalizationController.status);
 envelopeRouter.get("/:id/revisions/:revisionId/artifacts", finalizationController.artifacts);

@@ -1,6 +1,6 @@
 import { GraphQLScalarType, valueFromASTUntyped } from "graphql";
 
-import { requireAuth } from "../../common/guards/auth.guard.js";
+import { requireUserWorkspace } from "../../common/guards/auth.guard.js";
 import type { GraphQLContext } from "../../graphql/context.js";
 import { fieldService } from "./field.service.js";
 import type { FieldAuditContext } from "./field.types.js";
@@ -25,7 +25,7 @@ export const fieldResolvers = {
             args: FieldResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return fieldService.listFields(user.id, args.envelopeId);
         },
         field(
@@ -33,7 +33,7 @@ export const fieldResolvers = {
             args: FieldResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return fieldService.getField(user.id, args.envelopeId, args.fieldId);
         },
     },
@@ -43,7 +43,7 @@ export const fieldResolvers = {
             args: FieldResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             context.loaders.fieldsByDocument.clearAll();
             return fieldService.addField(
                 user.id,
@@ -58,7 +58,7 @@ export const fieldResolvers = {
             args: FieldResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             context.loaders.fieldsByDocument.clearAll();
             return fieldService.updateField(
                 user.id,
@@ -73,7 +73,7 @@ export const fieldResolvers = {
             args: FieldResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             context.loaders.fieldsByDocument.clearAll();
             return fieldService.removeField(
                 user.id,
@@ -87,7 +87,7 @@ export const fieldResolvers = {
             args: FieldResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             context.loaders.fieldsByDocument.clearAll();
             return fieldService.saveFields(
                 user.id,

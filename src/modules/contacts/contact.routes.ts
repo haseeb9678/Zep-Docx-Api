@@ -1,10 +1,10 @@
 import { Router } from "express";
-import { requireRestAuth } from "../../common/middleware/auth.middleware.js";
+import { requireRestUserWorkspace } from "../../common/middleware/auth.middleware.js";
 import { apiResponse } from "../../common/utils/api-response.js";
 import { contactService } from "./contact.service.js";
 
 export const contactRouter = Router();
-contactRouter.use(requireRestAuth);
+contactRouter.use(requireRestUserWorkspace);
 contactRouter.get("/", async (req, res) => {
     apiResponse.success(res, "Contacts retrieved", await contactService.list(res.locals.authenticatedUser.id, req.query));
 });

@@ -1,4 +1,4 @@
-import { requireAuth } from "../../common/guards/auth.guard.js";
+import { requireUserWorkspace } from "../../common/guards/auth.guard.js";
 import type { GraphQLContext } from "../../graphql/context.js";
 import { finalizationService } from "./finalization.service.js";
 
@@ -15,15 +15,15 @@ interface Args {
 export const finalizationResolvers = {
     Query: {
         finalizationStatus(_parent: unknown, args: Args, context: GraphQLContext) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return finalizationService.getStatus(user.id, args.envelopeId, args.revisionId);
         },
         envelopeArtifacts(_parent: unknown, args: Args, context: GraphQLContext) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return finalizationService.listArtifacts(user.id, args.envelopeId, args.revisionId);
         },
         signedDocumentDownloadUrl(_parent: unknown, args: Args, context: GraphQLContext) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return finalizationService.getDownloadUrl(
                 user.id,
                 args.envelopeId,
@@ -33,7 +33,7 @@ export const finalizationResolvers = {
             );
         },
         auditCertificateDownloadUrl(_parent: unknown, args: Args, context: GraphQLContext) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return finalizationService.getDownloadUrl(
                 user.id,
                 args.envelopeId,
@@ -43,7 +43,7 @@ export const finalizationResolvers = {
             );
         },
         verifyDocumentIntegrity(_parent: unknown, args: Args, context: GraphQLContext) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return finalizationService.verifyIntegrity(
                 user.id,
                 args.envelopeId,
@@ -67,7 +67,7 @@ export const finalizationResolvers = {
     },
     Mutation: {
         retryFinalization(_parent: unknown, args: Args, context: GraphQLContext) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return finalizationService.retry(
                 user.id,
                 args.envelopeId,

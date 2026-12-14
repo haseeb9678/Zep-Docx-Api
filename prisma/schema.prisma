@@ -773,6 +773,9 @@ model AuditEvent {
   @@index([envelopeRevisionId])
   @@index([actorUserId])
   @@index([actorRecipientId])
+  @@index([createdAt, id])
+  @@index([actorUserId, createdAt, id])
+  @@index([entityType, entityId, createdAt, id])
   @@map("audit_events")
 }
 

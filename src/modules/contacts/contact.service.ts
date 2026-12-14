@@ -2,6 +2,7 @@ import { z } from "zod";
 import { AppError } from "../../common/errors/app.error.js";
 import type { Prisma } from "../../generated/prisma/client.js";
 import { prisma } from "../../infrastructure/database/prisma.js";
+import { recordAudit } from "../activity/audit-events.js";
 
 const optionalText = (max: number) => z.string().trim().max(max).nullable().optional()
     .transform((value) => value === "" ? null : value);
@@ -86,7 +87,11 @@ export const contactService = {
     async create(ownerId: string, input: unknown) {
         const data = contactInput.parse(input);
         try {
-            return view(await prisma.contact.create({ data: { ...data, ownerId } }));
+            return await prisma.$transaction(async (tx) => {
+                const contact = await tx.contact.create({ data: { ...data, ownerId } });
+                await recordAudit(tx, "CONTACT_CREATED", { userId: ownerId, role: "USER", entityType: "Contact", entityId: contact.id });
+                return view(contact);
+            });
         } catch (error) {
             return handleWriteError(error);
         }
@@ -95,15 +100,24 @@ export const contactService = {
     async update(ownerId: string, id: unknown, input: unknown) {
         const data = updateInput.parse(input);
         try {
-            return view(await prisma.contact.update({ where: { id: z.uuid().parse(id), ownerId }, data }));
+            const contactId = z.uuid().parse(id);
+            return await prisma.$transaction(async (tx) => {
+                const contact = await tx.contact.update({ where: { id: contactId, ownerId }, data });
+                await recordAudit(tx, "CONTACT_UPDATED", { userId: ownerId, role: "USER", entityType: "Contact", entityId: contactId });
+                return view(contact);
+            });
         } catch (error) {
             return handleWriteError(error);
         }
     },
 
     async remove(ownerId: string, id: unknown) {
-        const result = await prisma.contact.deleteMany({ where: { ownerId, id: z.uuid().parse(id) } });
-        if (result.count !== 1) throw notFound();
-        return true;
+        const contactId = z.uuid().parse(id);
+        return prisma.$transaction(async (tx) => {
+            const result = await tx.contact.deleteMany({ where: { ownerId, id: contactId } });
+            if (result.count !== 1) throw notFound();
+            await recordAudit(tx, "CONTACT_DELETED", { userId: ownerId, role: "USER", entityType: "Contact", entityId: contactId });
+            return true;
+        });
     },
 };

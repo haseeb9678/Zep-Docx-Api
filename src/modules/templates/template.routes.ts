@@ -1,13 +1,13 @@
 import { Router } from "express";
 
-import { requireRestAuth } from "../../common/middleware/auth.middleware.js";
+import { requireRestUserWorkspace } from "../../common/middleware/auth.middleware.js";
 import { apiResponse } from "../../common/utils/api-response.js";
 import { templateService } from "./template.service.js";
 import { templateController } from "./template.controller.js";
 
 export const templateRouter = Router();
 
-templateRouter.use(requireRestAuth);
+templateRouter.use(requireRestUserWorkspace);
 
 templateRouter.get("/", templateController.list);
 templateRouter.post("/", templateController.create);

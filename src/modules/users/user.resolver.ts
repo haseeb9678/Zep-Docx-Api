@@ -1,4 +1,4 @@
-import { requireAuth } from "../../common/guards/auth.guard.js";
+import { requireAuth, requireUserWorkspace } from "../../common/guards/auth.guard.js";
 
 import type {
     GraphQLContext,
@@ -18,13 +18,21 @@ interface UpdateMyProfileArgs {
 export const userResolvers = {
     // GraphQL queries
     Query: {
+        workspaceRole(_parent: unknown, _args: unknown, context: GraphQLContext) {
+            return requireAuth(context.user ?? context.unverifiedUser ?? null).role;
+        },
+        async accountVerification(_parent: unknown, _args: unknown, context: GraphQLContext) {
+            const actor = requireAuth(context.user ?? context.unverifiedUser ?? null);
+            const profile = await userService.getMyProfile(actor.id);
+            return { email: profile.email, emailVerified: Boolean(profile.emailVerifiedAt), role: actor.role };
+        },
         // Get authenticated user's profile
         me(
             _parent: unknown,
             _args: unknown,
             context: GraphQLContext
         ): Promise<UserProfile> {
-            const user = requireAuth(context.user ?? context.unverifiedUser ?? null);
+            const user = requireUserWorkspace(context.user ?? context.unverifiedUser ?? null);
 
             return userService.getMyProfile(user.id);
         },
@@ -38,7 +46,7 @@ export const userResolvers = {
             args: UpdateMyProfileArgs,
             context: GraphQLContext
         ): Promise<UserProfile> {
-            const user = requireAuth(context.user ?? context.unverifiedUser ?? null);
+            const user = requireUserWorkspace(context.user ?? context.unverifiedUser ?? null);
 
             return userService.updateMyProfile(
                 user.id,

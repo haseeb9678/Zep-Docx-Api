@@ -1,4 +1,4 @@
-import { requireAuth } from "../../common/guards/auth.guard.js";
+import { requireUserWorkspace } from "../../common/guards/auth.guard.js";
 import type { GraphQLContext } from "../../graphql/context.js";
 import { envelopeService } from "./envelope.service.js";
 import { getEnvelopeDashboard } from "./envelope-dashboard.service.js";
@@ -22,14 +22,14 @@ interface EnvelopeResolverArgs {
 export const envelopeResolvers = {
     Query: {
         myEnvelopeDashboard(_parent: unknown, args: { range: unknown }, context: GraphQLContext) {
-            return getEnvelopeDashboard(requireAuth(context.user).id, args.range);
+            return getEnvelopeDashboard(requireUserWorkspace(context.user).id, args.range);
         },
         myEnvelopes(
             _parent: unknown,
             args: EnvelopeResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return envelopeService.listMyEnvelopes(user.id, args);
         },
         envelope(
@@ -37,7 +37,7 @@ export const envelopeResolvers = {
             args: EnvelopeResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return envelopeService.getEnvelope(user.id, args.id);
         },
     },
@@ -47,7 +47,7 @@ export const envelopeResolvers = {
             args: EnvelopeResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return envelopeService.createEnvelope(
                 user.id,
                 args.input,
@@ -60,7 +60,7 @@ export const envelopeResolvers = {
             args: EnvelopeResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return envelopeService.updateEnvelope(
                 user.id,
                 args.id,
@@ -73,7 +73,7 @@ export const envelopeResolvers = {
             args: EnvelopeResolverArgs,
             context: GraphQLContext
         ): Promise<boolean> {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             await envelopeService.deleteEnvelope(
                 user.id,
                 args.id,

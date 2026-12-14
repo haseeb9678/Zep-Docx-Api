@@ -20,6 +20,8 @@ import { finalizationResolvers } from "../modules/finalization/finalization.reso
 import { activityResolvers } from "../modules/activity/activity.resolvers.js";
 
 import { contactResolvers } from "../modules/contacts/contact.graphql.js";
+import { adminResolvers } from "../modules/admin/admin.graphql.js";
+import { adminAuditResolvers } from "../modules/admin/admin-audit.graphql.js";
 
 // Merge feature resolvers
 export const resolvers = mergeResolvers([
@@ -37,4 +39,6 @@ export const resolvers = mergeResolvers([
     finalizationResolvers,
     fileResolvers,
     activityResolvers,
+    adminResolvers,
+    adminAuditResolvers,
 ]);

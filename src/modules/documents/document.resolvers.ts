@@ -1,4 +1,4 @@
-import { requireAuth } from "../../common/guards/auth.guard.js";
+import { requireUserWorkspace } from "../../common/guards/auth.guard.js";
 import type { GraphQLContext } from "../../graphql/context.js";
 import { documentService } from "./document.service.js";
 import type { DocumentAuditContext } from "./document.types.js";
@@ -16,7 +16,7 @@ export const documentResolvers = {
             args: DocumentResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return documentService.getDocument(user.id, args.envelopeId);
         },
     },
@@ -26,7 +26,7 @@ export const documentResolvers = {
             args: DocumentResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             const envelopeId = String(args.envelopeId);
             context.loaders.documentByEnvelope.clear(envelopeId);
             context.loaders.fieldsByDocument.clearAll();
@@ -43,7 +43,7 @@ export const documentResolvers = {
             args: DocumentResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             const envelopeId = String(args.envelopeId);
             context.loaders.documentByEnvelope.clear(envelopeId);
             context.loaders.fieldsByDocument.clearAll();
@@ -59,7 +59,7 @@ export const documentResolvers = {
             args: DocumentResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             const envelopeId = String(args.envelopeId);
             context.loaders.documentByEnvelope.clear(envelopeId);
             context.loaders.fieldsByDocument.clearAll();
@@ -75,7 +75,7 @@ export const documentResolvers = {
             args: DocumentResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             const envelopeId = String(args.envelopeId);
             context.loaders.documentByEnvelope.clear(envelopeId);
             context.loaders.fieldsByDocument.clearAll();

@@ -1,4 +1,4 @@
-import { requireAuth } from "../../common/guards/auth.guard.js";
+import { requireUserWorkspace } from "../../common/guards/auth.guard.js";
 import type { GraphQLContext } from "../../graphql/context.js";
 import { recipientService } from "./recipient.service.js";
 import type { RecipientAuditContext } from "./recipient.types.js";
@@ -17,7 +17,7 @@ export const recipientResolvers = {
             args: RecipientResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return recipientService.listRecipients(user.id, args.envelopeId);
         },
         recipient(
@@ -25,7 +25,7 @@ export const recipientResolvers = {
             args: RecipientResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return recipientService.getRecipient(
                 user.id,
                 args.envelopeId,
@@ -39,7 +39,7 @@ export const recipientResolvers = {
             args: RecipientResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             const envelopeId = String(args.envelopeId);
             context.loaders.recipientsByEnvelope.clear(envelopeId);
             context.loaders.fieldsByDocument.clearAll();
@@ -56,7 +56,7 @@ export const recipientResolvers = {
             args: RecipientResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             const envelopeId = String(args.envelopeId);
             context.loaders.recipientsByEnvelope.clear(envelopeId);
             context.loaders.fieldsByDocument.clearAll();
@@ -73,7 +73,7 @@ export const recipientResolvers = {
             args: RecipientResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             const envelopeId = String(args.envelopeId);
             context.loaders.recipientsByEnvelope.clear(envelopeId);
             context.loaders.fieldsByDocument.clearAll();
@@ -90,7 +90,7 @@ export const recipientResolvers = {
             args: RecipientResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             const envelopeId = String(args.envelopeId);
             context.loaders.recipientsByEnvelope.clear(envelopeId);
             context.loaders.fieldsByDocument.clearAll();

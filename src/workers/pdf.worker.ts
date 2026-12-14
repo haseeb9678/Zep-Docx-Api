@@ -12,6 +12,7 @@ import { getRecipientAssetPrefix } from "../modules/signing/signing-asset.servic
 import { SIGNATURE_IMAGE_RENDERING_VERSION, signatureImageChecksum } from "../modules/signing/signature-image-checksum.js";
 import { fieldConfig, requiresRecipientValue } from "../modules/signing/signing-field-values.js";
 import { pdfRetryDelayMs, shouldRetryPdfJob } from "../modules/finalization/pdf-job-policy.js";
+import { recordAudit } from "../modules/activity/audit-events.js";
 
 interface PdfJob {
     id: string;
@@ -803,32 +804,24 @@ const failPdfJob = async (job: PdfJob, error: unknown): Promise<void> => {
         errorName: error instanceof Error ? error.name : "UnknownError",
         retrying: shouldRetry,
     }, "PDF generation attempt failed");
-    await prisma.pdfGenerationJob.updateMany({
-        where: {
-            id: job.id,
-            status: "PROCESSING",
-            lockToken: job.lockToken,
-            claimVersion: job.claimVersion,
-            lockExpiresAt: { gt: new Date() },
-        },
-        data: !shouldRetry
-            ? {
-                status: "FAILED",
-                lastErrorCode: classified.code,
-                lastError: classified.message,
-                completedAt: new Date(),
-                lockToken: null,
-                lockExpiresAt: null,
-            }
-            : {
-                status: "PENDING",
-                availableAt: new Date(Date.now() + pdfRetryDelayMs(job.attempts)),
-                lockedAt: null,
-                lastErrorCode: classified.code,
-                lastError: classified.message,
-                lockToken: null,
-                lockExpiresAt: null,
-            },
+    const where = {
+        id: job.id, status: "PROCESSING" as const, lockToken: job.lockToken,
+        claimVersion: job.claimVersion, lockExpiresAt: { gt: new Date() },
+    };
+    const failure = { lastErrorCode: classified.code, lastError: classified.message, lockToken: null, lockExpiresAt: null };
+    if (shouldRetry) {
+        await prisma.pdfGenerationJob.updateMany({
+            where, data: { ...failure, status: "PENDING", lockedAt: null, availableAt: new Date(Date.now() + pdfRetryDelayMs(job.attempts)) },
+        });
+        return;
+    }
+    await prisma.$transaction(async (tx) => {
+        const changed = await tx.pdfGenerationJob.updateMany({
+            where, data: { ...failure, status: "FAILED", completedAt: new Date() },
+        });
+        if (changed.count === 1) await recordAudit(tx, "PDF_GENERATION_FAILED", {
+            entityType: "PdfGenerationJob", entityId: job.id, envelopeRevisionId: job.envelopeRevisionId,
+        });
     });
 };
 

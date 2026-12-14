@@ -1,4 +1,4 @@
-import { requireAuth } from "../../common/guards/auth.guard.js";
+import { requireUserWorkspace } from "../../common/guards/auth.guard.js";
 import type { GraphQLContext } from "../../graphql/context.js";
 import { revisionService } from "./revision.service.js";
 
@@ -19,7 +19,7 @@ export const revisionResolvers = {
             args: RevisionResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return revisionService.listRevisions(user.id, args.envelopeId, args);
         },
         envelopeRevision(
@@ -27,7 +27,7 @@ export const revisionResolvers = {
             args: RevisionResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return revisionService.getRevision(
                 user.id,
                 args.envelopeId,
@@ -39,7 +39,7 @@ export const revisionResolvers = {
             args: RevisionResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return revisionService.getCreatorSigningPreview(
                 user.id,
                 args.envelopeId,
@@ -53,7 +53,7 @@ export const revisionResolvers = {
             args: RevisionResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return revisionService.validateEnvelope(user.id, args.envelopeId);
         },
         sendEnvelope(
@@ -61,7 +61,7 @@ export const revisionResolvers = {
             args: RevisionResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return revisionService.sendEnvelope(
                 user.id,
                 { ...(args.input as object), envelopeId: args.envelopeId },
@@ -74,7 +74,7 @@ export const revisionResolvers = {
             args: RevisionResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return revisionService.reissueEnvelope(
                 user.id,
                 { ...(args.input as object), envelopeId: args.envelopeId },
@@ -87,7 +87,7 @@ export const revisionResolvers = {
             args: RevisionResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return revisionService.resendInvitation(
                 user.id,
                 args.envelopeId,
@@ -101,7 +101,7 @@ export const revisionResolvers = {
             args: RevisionResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return revisionService.voidEnvelope(
                 user.id,
                 { ...(args.input as object), envelopeId: args.envelopeId },

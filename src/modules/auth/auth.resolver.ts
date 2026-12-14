@@ -1,4 +1,4 @@
-import { requireAuth } from "../../common/guards/auth.guard.js";
+import { requireAuth, requireUserWorkspace } from "../../common/guards/auth.guard.js";
 import type { GraphQLContext } from "../../graphql/context.js";
 import { registerSchema, loginSchema, changePasswordSchema, requestPasswordChangeCodeSchema, resetPasswordSchema, emailTokenSchema, revokeSessionSchema, forgotPasswordSchema, unlinkIdentitySchema, authOtpChallengeSchema, authOtpVerificationSchema } from "./auth.validation.js";
 import { authService, requestIp } from "./auth.service.js";
@@ -8,11 +8,11 @@ import { enforceAccountCodeRequestLimit, enforceAuthOtpVerificationRateLimit, ge
 export const authResolvers = {
     Query: {
         mySessions(_parent: unknown, _args: unknown, context: GraphQLContext) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return authService.mySessions(user.id, user.sessionId);
         },
         myAuthIdentities(_parent: unknown, _args: unknown, context: GraphQLContext) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return authService.myAuthIdentities(user.id);
         },
     },

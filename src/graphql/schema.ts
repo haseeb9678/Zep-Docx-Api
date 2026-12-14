@@ -20,6 +20,8 @@ import { finalizationTypeDefs } from "../modules/finalization/finalization.schem
 import { activityTypeDefs } from "../modules/activity/activity.schema.js";
 
 import { contactTypeDefs } from "../modules/contacts/contact.graphql.js";
+import { adminTypeDefs } from "../modules/admin/admin.graphql.js";
+import { adminAuditTypeDefs } from "../modules/admin/admin-audit.graphql.js";
 
 // Base GraphQL schema
 const baseTypeDefs = /* GraphQL */ `
@@ -49,4 +51,6 @@ export const typeDefs = mergeTypeDefs([
     finalizationTypeDefs,
     fileTypeDefs,
     activityTypeDefs,
+    adminTypeDefs,
+    adminAuditTypeDefs,
 ]);

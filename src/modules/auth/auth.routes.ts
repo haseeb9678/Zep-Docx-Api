@@ -5,6 +5,7 @@ import { env, parseFrontendOrigin } from "../../config/env.js";
 import { AppError } from "../../common/errors/app.error.js";
 import { generateOAuthState, verifyOAuthState } from "../../common/security/token.js";
 import { authService } from "./auth.service.js";
+import { recordAuthenticationFailure } from "../activity/audit-events.js";
 
 export const authRouter = Router();
 
@@ -81,6 +82,9 @@ authRouter.get("/auth/google/callback", async (req, res, next) => {
         }, req, res);
         frontendRedirect(req, res, true);
     } catch (error) {
+        await recordAuthenticationFailure("AUTH_OAUTH_FAILED", {
+            provider: "GOOGLE", userAgent: req.get("user-agent"), requestId: typeof req.id === "string" ? req.id : undefined,
+        });
         next(error);
     }
 });
@@ -167,6 +171,9 @@ authRouter.get("/auth/github/callback", async (req, res, next) => {
         }, req, res);
         frontendRedirect(req, res, true);
     } catch (error) {
+        await recordAuthenticationFailure("AUTH_OAUTH_FAILED", {
+            provider: "GITHUB", userAgent: req.get("user-agent"), requestId: typeof req.id === "string" ? req.id : undefined,
+        });
         next(error);
     }
 });

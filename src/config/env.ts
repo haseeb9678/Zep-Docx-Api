@@ -338,7 +338,8 @@ export const envSchema = z.object({
     }
     if (
         config.NODE_ENV === "production" &&
-        config.SIGNING_FRONTEND_URL?.startsWith("http://")
+        config.SIGNING_FRONTEND_URL?.startsWith("http://") &&
+        !loopbackHosts.has(new URL(config.SIGNING_FRONTEND_URL).hostname)
     ) {
         context.addIssue({
             code: "custom",

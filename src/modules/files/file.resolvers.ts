@@ -1,4 +1,4 @@
-import { requireAuth } from "../../common/guards/auth.guard.js";
+import { requireUserWorkspace } from "../../common/guards/auth.guard.js";
 import type { GraphQLContext } from "../../graphql/context.js";
 import { fileService } from "./file.service.js";
 import type { FileAuditContext } from "./file.types.js";
@@ -16,7 +16,7 @@ export const fileResolvers = {
             args: FileResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return fileService.getOwnedAsset(user.id, args.id);
         },
     },
@@ -26,7 +26,7 @@ export const fileResolvers = {
             args: FileResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return fileService.requestUpload(
                 user.id,
                 args.input,
@@ -38,7 +38,7 @@ export const fileResolvers = {
             args: FileResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return fileService.confirmUpload(
                 user.id,
                 args.assetId,
@@ -50,7 +50,7 @@ export const fileResolvers = {
             args: FileResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             return fileService.requestDownload(
                 user.id,
                 args.assetId,
@@ -62,7 +62,7 @@ export const fileResolvers = {
             args: FileResolverArgs,
             context: GraphQLContext
         ): Promise<boolean> {
-            const user = requireAuth(context.user);
+            const user = requireUserWorkspace(context.user);
             await fileService.cancelUpload(
                 user.id,
                 args.assetId,

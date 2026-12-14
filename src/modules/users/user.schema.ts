@@ -43,11 +43,19 @@ export const userTypeDefs = /* GraphQL */ `
         avatarUrl: String
     }
 
+    type AccountVerification {
+        email: String!
+        emailVerified: Boolean!
+        role: UserRole!
+    }
+
     extend type Query {
         """
         Retrieve the authenticated user's profile.
         """
         me: User!
+        workspaceRole: UserRole!
+        accountVerification: AccountVerification!
     }
 
     extend type Mutation {

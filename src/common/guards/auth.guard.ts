@@ -33,3 +33,6 @@ export const requireRole = (
     }
     return authenticated;
 };
+
+export const requireUserWorkspace = (user: AuthenticatedUser | null) =>
+    requireRole(user, ["USER"]);
