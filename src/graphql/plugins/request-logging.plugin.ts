@@ -91,6 +91,10 @@ export const requestLoggingPlugin:
                                     /^P\d{4}$/.test(originalError.code)
                                         ? originalError.code
                                         : undefined,
+                                errorMessage:
+                                    originalError instanceof Error
+                                        ? originalError.message
+                                        : undefined,
                                 code: normalizedError.code,
 
                                 statusCode:
