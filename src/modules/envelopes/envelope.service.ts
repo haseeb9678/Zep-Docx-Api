@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { assertDraftEnvelope } from "../../common/envelopes/envelope-editability.js";
 import { AppError } from "../../common/errors/app.error.js";
 import { executeIdempotentOperation } from "../../common/idempotency/idempotency.service.js";
 import { prisma } from "../../infrastructure/database/prisma.js";
@@ -175,6 +176,7 @@ export const envelopeService = {
                 envelopeId
             );
             if (!existing) throw envelopeNotFound();
+            assertDraftEnvelope(existing.status);
 
             const updated = await envelopeRepository.updateOwnedInTransaction(
                 tx,
@@ -182,6 +184,7 @@ export const envelopeService = {
                     id: envelopeId,
                     creatorId: ownerId,
                     deletedAt: null,
+                    status: "DRAFT",
                     ...(structuralChange && {
                         configurationVersion:
                             request.expectedConfigurationVersion,
@@ -193,6 +196,7 @@ export const envelopeService = {
                 const stillOwned = await envelopeRepository
                     .findOwnedEnvelopeInTransaction(tx, ownerId, envelopeId);
                 if (!stillOwned) throw envelopeNotFound();
+                assertDraftEnvelope(stillOwned.status);
                 throw new AppError(
                     "Envelope configuration changed; reload before retrying",
                     409,
@@ -233,39 +237,33 @@ export const envelopeService = {
         await prisma.$transaction(async (tx) => {
             const envelope = await tx.envelope.findFirst({
                 where: { id: envelopeId, creatorId: ownerId },
-                select: { id: true, deletedAt: true },
+                select: { deletedAt: true, status: true },
             });
             if (!envelope) throw envelopeNotFound();
             if (envelope.deletedAt) return;
+            assertDraftEnvelope(envelope.status);
 
             const deletedAt = new Date();
-            await envelopeRepository.revokeActiveSigningSessions(
-                tx,
-                envelopeId,
-                deletedAt
-            );
             const deleted = await tx.envelope.updateMany({
                 where: {
                     id: envelopeId,
                     creatorId: ownerId,
                     deletedAt: null,
+                    status: "DRAFT",
                 },
                 data: { deletedAt },
             });
             if (deleted.count !== 1) {
                 const latest = await tx.envelope.findFirst({
                     where: { id: envelopeId, creatorId: ownerId },
-                    select: { deletedAt: true },
+                    select: { deletedAt: true, status: true },
                 });
-                if (!latest?.deletedAt) {
-                    throw new AppError(
-                        "Envelope could not be deleted",
-                        409,
-                        "CONFLICT"
-                    );
-                }
-                return;
+                if (!latest) throw envelopeNotFound();
+                if (latest.deletedAt) return;
+                assertDraftEnvelope(latest.status);
+                throw new AppError("Envelope could not be deleted", 409, "CONFLICT");
             }
+            await envelopeRepository.revokeActiveSigningSessions(tx, envelopeId, deletedAt);
             await envelopeRepository.createAuditEvent(tx, {
                 envelopeId,
                 actorType: "USER",

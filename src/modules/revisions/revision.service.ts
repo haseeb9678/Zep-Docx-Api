@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { assertDraftEnvelope } from "../../common/envelopes/envelope-editability.js";
 import { AppError } from "../../common/errors/app.error.js";
 import { executeIdempotentOperation } from "../../common/idempotency/idempotency.service.js";
 import { env } from "../../config/env.js";
@@ -299,16 +300,14 @@ export const revisionService = {
                     request.envelopeId
                 );
                 if (!envelope) throw envelopeNotFound();
+                if (envelope.status !== "DRAFT") {
+                    throw lifecycleConflict("Only draft envelopes can be sent");
+                }
                 if (envelope.currentRevisionId) {
-                    throw lifecycleConflict(
-                        "Envelope already has an issued revision; use reissue instead"
-                    );
+                    throw lifecycleConflict("Envelope already has an issued revision");
                 }
                 if (envelope.configurationVersion !== request.expectedConfigurationVersion) {
                     throw staleConflict();
-                }
-                if (!["DRAFT", "SENT"].includes(envelope.status)) {
-                    throw lifecycleConflict("Envelope cannot be sent in its current lifecycle state");
                 }
 
                 const recipients = await revisionRepository.findRecipients(tx, envelope.id);
@@ -428,6 +427,7 @@ export const revisionService = {
                     request.envelopeId
                 );
                 if (!envelope) throw envelopeNotFound();
+                assertDraftEnvelope(envelope.status);
                 if (!envelope.currentRevisionId) {
                     throw lifecycleConflict("Envelope has no issued revision to reissue");
                 }

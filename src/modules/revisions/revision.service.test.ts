@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+    executeIdempotentOperation: vi.fn(),
     prisma: {
         envelopeRevision: { findFirst: vi.fn() },
         fieldValue: { findMany: vi.fn() },
@@ -8,6 +9,9 @@ const mocks = vi.hoisted(() => ({
     getStorageProvider: vi.fn(),
 }));
 
+vi.mock("../../common/idempotency/idempotency.service.js", () => ({
+    executeIdempotentOperation: mocks.executeIdempotentOperation,
+}));
 vi.mock("../../infrastructure/database/prisma.js", () => ({
     prisma: mocks.prisma,
 }));
@@ -27,6 +31,37 @@ const revisionId = "c57d2be2-51d9-4d27-99e9-c7f6ce4363ec";
 const recipientId = "f5f8ec79-85d0-41fc-9527-71a5d6cd8758";
 const revisionRecipientId = "ecff0718-5cc8-4490-a866-7718ce613c72";
 const issuedSourceId = "06e9a494-c53b-43cc-a452-ecc20b41bccb";
+
+describe("envelope issuance", () => {
+    const input = { envelopeId, expectedConfigurationVersion: 2 };
+
+    it("rejects sending an envelope already marked sent", async () => {
+        mocks.executeIdempotentOperation.mockImplementationOnce(({ execute }) => execute({
+            $queryRaw: vi.fn().mockResolvedValue([{ id: envelopeId }]),
+            envelope: { findFirst: vi.fn().mockResolvedValue({
+                id: envelopeId, status: "SENT", configurationVersion: 2, currentRevisionId: null,
+            }) },
+        }));
+
+        await expect(revisionService.sendEnvelope(ownerId, input, "send-envelope-test"))
+            .rejects.toMatchObject({ statusCode: 409, message: "Only draft envelopes can be sent" });
+    });
+
+    it("rejects reissuing a completed envelope even when its working configuration differs", async () => {
+        mocks.executeIdempotentOperation.mockImplementationOnce(({ execute }) => execute({
+            $queryRaw: vi.fn().mockResolvedValue([{ id: envelopeId }]),
+            envelope: { findFirst: vi.fn().mockResolvedValue({
+                id: envelopeId, status: "COMPLETED", configurationVersion: 2,
+                issuedConfigurationVersion: 1, currentRevisionId: revisionId,
+            }) },
+        }));
+
+        await expect(revisionService.reissueEnvelope(ownerId, {
+            ...input, expectedCurrentRevisionId: revisionId, reason: "Change requested", confirmReissue: true,
+        }, "reissue-envelope-test"))
+            .rejects.toMatchObject({ statusCode: 409, message: "Only draft envelopes can be modified" });
+    });
+});
 
 describe("creator signing preview", () => {
     beforeEach(() => {

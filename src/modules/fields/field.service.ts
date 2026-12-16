@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { assertDraftEnvelope } from "../../common/envelopes/envelope-editability.js";
 import { lockOwnedEnvelope } from "../../common/envelopes/envelope-lock.js";
 import { AppError } from "../../common/errors/app.error.js";
 import { executeIdempotentOperation } from "../../common/idempotency/idempotency.service.js";
@@ -384,6 +385,7 @@ const requireWorkingEnvelope = async (
 ) => {
     const envelope = await fieldRepository.findOwnedEnvelope(tx, ownerId, envelopeId);
     if (!envelope) throw notFound();
+    assertDraftEnvelope(envelope.status);
     if (!envelope.document || envelope.document.deletedAt !== null) {
         throw new AppError("Envelope has no active document", 409, "CONFLICT");
     }

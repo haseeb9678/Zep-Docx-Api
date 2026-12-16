@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { assertDraftEnvelope } from "../../common/envelopes/envelope-editability.js";
 import { AppError } from "../../common/errors/app.error.js";
 import {
     incrementEnvelopeStructuralVersion,
@@ -90,6 +91,7 @@ export const documentService = {
                         envelopeId
                     );
                     if (!envelope) throw notFound();
+                    assertDraftEnvelope(envelope.status);
 
                     const currentAsset = await documentRepository.findOwnedAsset(
                         tx,
@@ -214,6 +216,7 @@ export const documentService = {
                 envelopeId
             );
             if (!envelope) throw notFound();
+            assertDraftEnvelope(envelope.status);
             const current = await documentRepository.findActiveEnvelopeDocument(
                 tx,
                 envelopeId
@@ -286,6 +289,7 @@ export const documentService = {
                 envelopeId
             );
             if (!envelope) throw notFound();
+            assertDraftEnvelope(envelope.status);
             if (envelope.configurationVersion !== request.expectedConfigurationVersion) {
                 throw configurationConflict();
             }
@@ -386,6 +390,7 @@ export const documentService = {
                 envelopeId
             );
             if (!envelope) throw notFound();
+            assertDraftEnvelope(envelope.status);
             const document = await documentRepository.findEnvelopeDocument(
                 tx,
                 envelopeId

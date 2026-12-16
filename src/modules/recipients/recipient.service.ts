@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { nextRecipientColor, recipientColorSchema } from "./recipient-color.js";
+import { assertDraftEnvelope } from "../../common/envelopes/envelope-editability.js";
 
 import { AppError } from "../../common/errors/app.error.js";
 import {
@@ -98,6 +99,7 @@ export const recipientService = {
                     envelopeId
                 );
                 if (!envelope) throw notFound();
+                assertDraftEnvelope(envelope.status);
                 const active = await tx.recipient.findMany({
                     where: { envelopeId, deletedAt: null }, select: { id: true, colorIndex: true },
                 });
@@ -222,6 +224,7 @@ export const recipientService = {
                 envelopeId
             );
             if (!envelope) throw notFound();
+            assertDraftEnvelope(envelope.status);
             const current = await recipientRepository.findRecipient(
                 tx,
                 envelopeId,
@@ -353,6 +356,7 @@ export const recipientService = {
                 envelopeId
             );
             if (!envelope) throw notFound();
+            assertDraftEnvelope(envelope.status);
             const recipient = await recipientRepository.findRecipient(
                 tx,
                 envelopeId,
@@ -445,6 +449,7 @@ export const recipientService = {
                 envelopeId
             );
             if (!envelope) throw notFound();
+            assertDraftEnvelope(envelope.status);
             const required = await recipientRepository.findActiveRecipients(
                 tx,
                 envelopeId,

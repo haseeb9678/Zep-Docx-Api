@@ -17,7 +17,7 @@ export const recipientRepository = {
     ) {
         return tx.envelope.findFirst({
             where: { id: envelopeId, creatorId: ownerId, deletedAt: null },
-            select: { id: true, configurationVersion: true, signingMode: true },
+            select: { id: true, status: true, configurationVersion: true, signingMode: true },
         });
     },
 

@@ -27,6 +27,9 @@ const mocks = vi.hoisted(() => {
         repository: {
             createInTransaction: vi.fn(),
             createAuditEvent: vi.fn(),
+            findOwnedEnvelopeInTransaction: vi.fn(),
+            updateOwnedInTransaction: vi.fn(),
+            revokeActiveSigningSessions: vi.fn(),
         },
         prisma: {
             $transaction: vi.fn(),
@@ -37,6 +40,38 @@ const mocks = vi.hoisted(() => {
             idempotencyRecord = null;
         },
     };
+});
+
+describe("envelope editing", () => {
+    const envelope = { findFirst: vi.fn(), updateMany: vi.fn() };
+
+    beforeEach(() => {
+        vi.clearAllMocks();
+        mocks.prisma.$transaction.mockImplementation(async (operation) => operation({ envelope }));
+    });
+
+    it("rejects a details update when issuance wins the write race", async () => {
+        mocks.repository.findOwnedEnvelopeInTransaction
+            .mockResolvedValueOnce(envelopeRecord)
+            .mockResolvedValueOnce({ ...envelopeRecord, status: "SENT" });
+        mocks.repository.updateOwnedInTransaction.mockResolvedValue({ count: 0 });
+
+        await expect(envelopeService.updateEnvelope(ownerId, envelopeId, { title: "Renamed" }))
+            .rejects.toMatchObject({ statusCode: 409, message: "Only draft envelopes can be modified" });
+        expect(mocks.repository.updateOwnedInTransaction).toHaveBeenCalledWith(
+            expect.anything(), expect.objectContaining({ id: envelopeId, status: "DRAFT" }), expect.anything()
+        );
+        expect(mocks.repository.createAuditEvent).not.toHaveBeenCalled();
+    });
+
+    it("rejects deleting a completed envelope", async () => {
+        envelope.findFirst.mockResolvedValue({ status: "COMPLETED", deletedAt: null });
+
+        await expect(envelopeService.deleteEnvelope(ownerId, envelopeId))
+            .rejects.toMatchObject({ statusCode: 409, message: "Only draft envelopes can be modified" });
+        expect(envelope.updateMany).not.toHaveBeenCalled();
+        expect(mocks.repository.revokeActiveSigningSessions).not.toHaveBeenCalled();
+    });
 });
 
 vi.mock("./envelope.repository.js", () => ({

@@ -175,7 +175,7 @@ describe("field batch concurrency", () => {
         );
     });
 
-    it("allows the owner to edit working fields after completion", async () => {
+    it("allows the owner to edit working fields in a draft", async () => {
         const fieldId = "50d0ac68-1619-4bf1-91e3-48b4eab8146d";
         const current = {
             id: fieldId,
@@ -203,7 +203,7 @@ describe("field batch concurrency", () => {
             .mockResolvedValueOnce({ ...current, label: "New label" });
         mocks.repository.findOwnedEnvelope.mockResolvedValue({
             id: envelopeId,
-            status: "COMPLETED",
+            status: "DRAFT",
             structuralVersion: 3,
             document: {
                 id: "c35ea467-c53d-479e-a61b-59d9a95e8a7f",
@@ -237,4 +237,16 @@ describe("field batch concurrency", () => {
             })
         );
     });
+
+    it.each(["SENT", "IN_PROGRESS", "FINALIZING", "COMPLETED", "DECLINED", "VOIDED", "EXPIRED"])(
+        "rejects field edits in %s envelopes",
+        async (status) => {
+            mocks.repository.findOwnedEnvelope.mockResolvedValue({ id: envelopeId, status });
+
+            await expect(fieldService.updateField(
+                ownerId, envelopeId, "50d0ac68-1619-4bf1-91e3-48b4eab8146d", { label: "New label" }
+            )).rejects.toMatchObject({ statusCode: 409, message: "Only draft envelopes can be modified" });
+            expect(mocks.repository.update).not.toHaveBeenCalled();
+        }
+    );
 });

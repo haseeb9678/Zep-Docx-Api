@@ -42,6 +42,7 @@ describe("document removal", () => {
         );
         mocks.repository.findOwnedEnvelope.mockResolvedValue({
             id: envelopeId,
+            status: "DRAFT",
             configurationVersion: 4,
         });
         mocks.repository.findEnvelopeDocument.mockResolvedValue({
@@ -64,6 +65,15 @@ describe("document removal", () => {
         expect(mocks.repository.updateEnvelopeConfiguration)
             .not.toHaveBeenCalled();
         expect(mocks.repository.clearActiveFields).not.toHaveBeenCalled();
+        expect(mocks.repository.update).not.toHaveBeenCalled();
+    });
+
+    it("rejects removing the source PDF after issuance", async () => {
+        mocks.repository.findOwnedEnvelope.mockResolvedValue({ id: envelopeId, status: "SENT" });
+
+        await expect(documentService.removeDocument(
+            ownerId, envelopeId, { clearExistingFields: true }
+        )).rejects.toMatchObject({ statusCode: 409, message: "Only draft envelopes can be modified" });
         expect(mocks.repository.update).not.toHaveBeenCalled();
     });
 });
