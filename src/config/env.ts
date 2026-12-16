@@ -130,7 +130,7 @@ export const envSchema = z.object({
     STORAGE_DOWNLOAD_URL_TTL_SECONDS: z.coerce.number().int().min(30).max(900).default(300),
     STORAGE_PENDING_UPLOAD_TTL_SECONDS: z.coerce.number().int().min(300).max(86_400).default(3600),
     STORAGE_MAX_PENDING_UPLOADS: z.coerce.number().int().min(1).max(25).default(5),
-    STORAGE_MAX_DAILY_UPLOAD_MB: z.coerce.number().int().min(25).max(5_000).default(100),
+    STORAGE_MAX_DAILY_UPLOAD_MB: z.coerce.number().int().min(25).max(6_000).default(100),
     SIGNING_FRONTEND_URL: z.preprocess(
         (value) => typeof value === "string" && value.trim() === "" ? undefined : value,
         z.url({ protocol: /^https?$/ }).optional()
