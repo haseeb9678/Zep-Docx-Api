@@ -32,8 +32,7 @@ const metricCard = (
     title: string,
     value: string,
     description: string,
-    usage: number,
-    theme: string = "blue"
+    usage: number
 ): string => {
     const width = Math.min(
         100,
@@ -53,7 +52,7 @@ const metricCard = (
 
             <div class="progress">
                 <div
-                    class="progress-fill ${escapeHtml(theme)}"
+                    class="progress-fill purple"
                     style="width: ${width}%"
                 ></div>
             </div>
@@ -65,15 +64,49 @@ const metricCard = (
     `;
 };
 
+const historyChart = (
+    history: ServerMetrics["history"],
+    metric: "rss" | "cpuUsage",
+    title: string,
+    unit: string,
+    scaleStep: number
+): string => {
+    if (!history.length) {
+        return '<p class="chart-empty description">Waiting for the first sample.</p>';
+    }
+
+    const peak = Math.max(...history.map(sample => sample[metric]));
+    const scale = Math.max(scaleStep, Math.ceil(peak / scaleStep) * scaleStep);
+    const bars = history.map(sample => {
+        const value = sample[metric];
+        const tooltip = `${sample.timestamp.slice(11, 19)} UTC · ${value}${unit}`;
+        const height = (value / scale) * 100;
+        return `<div class="chart-column" title="${escapeHtml(tooltip)}">
+            <div class="chart-bar" style="height: ${height}%"></div>
+        </div>`;
+    }).join("");
+
+    return `
+        <figure class="history-chart" role="img"
+                aria-label="${escapeHtml(`${title} across ${history.length} samples. Peak ${peak}${unit}.`)}">
+            <div class="chart-scale" aria-hidden="true"><span>${scale}${unit}</span><span>0</span></div>
+            <div class="chart-plot" aria-hidden="true">${bars}</div>
+            <figcaption class="chart-caption" aria-hidden="true">
+                <span>Older</span><span>Latest</span>
+            </figcaption>
+        </figure>
+    `;
+};
+
 export const getHealthTemplate = (
     metrics: ServerMetrics
 ): string => {
     const {
         runtime,
-        cpu,
+        cpuUsage,
         processMemory,
-        systemMemory,
-        storage,
+        history,
+        sampleIntervalSeconds,
     } = metrics;
 
     return `
@@ -87,7 +120,7 @@ export const getHealthTemplate = (
 
     <meta http-equiv="refresh" content="10" />
 
-    <title>Zep Docx | Infrastructure Monitoring</title>
+    <title>Zep Docx | Server Process</title>
 
     <style>
         :root {
@@ -201,14 +234,6 @@ export const getHealthTemplate = (
             padding: 38px 0 28px;
         }
 
-        .eyebrow {
-            color: var(--primary);
-            font-size: 11px;
-            font-weight: 700;
-            letter-spacing: 2px;
-            text-transform: uppercase;
-        }
-
         h1 {
             font-size: clamp(28px, 4vw, 42px);
             letter-spacing: -1.5px;
@@ -219,14 +244,6 @@ export const getHealthTemplate = (
             color: var(--muted);
             font-size: 14px;
             line-height: 1.7;
-        }
-
-        .grid {
-            display: grid;
-            grid-template-columns: repeat(
-                4, minmax(0, 1fr)
-            );
-            gap: 18px;
         }
 
         .grid-two {
@@ -315,28 +332,77 @@ export const getHealthTemplate = (
             border-radius: 10px;
         }
 
-        .blue {
-            background: linear-gradient(
-                90deg, #2563eb, #60a5fa
-            );
-        }
-
         .purple {
             background: linear-gradient(
                 90deg, #7c3aed, #c084fc
             );
         }
 
-        .teal {
-            background: linear-gradient(
-                90deg, #0d9488, #5eead4
+        .history-chart {
+            display: grid;
+            grid-template-columns: max-content minmax(0, 1fr);
+            gap: 8px 12px;
+            margin-top: 20px;
+        }
+
+        .chart-plot, .chart-empty {
+            height: 112px;
+        }
+
+        .chart-plot {
+            display: flex;
+            align-items: stretch;
+            gap: clamp(2px, .5vw, 6px);
+            border-bottom: 1px solid var(--border);
+            background: repeating-linear-gradient(
+                to top, transparent 0 calc(25% - 1px),
+                var(--border) calc(25% - 1px) 25%
             );
         }
 
-        .orange {
-            background: linear-gradient(
-                90deg, #d97706, #fbbf24
-            );
+        .chart-column {
+            flex: 1;
+            min-width: 0;
+            display: flex;
+            align-items: end;
+        }
+
+        .chart-bar {
+            width: 100%;
+            background: var(--chart-color, var(--primary));
+            border-radius: 4px 4px 0 0;
+        }
+
+        .chart-column:hover .chart-bar {
+            filter: brightness(1.3);
+        }
+
+        .cpu-card {
+            --chart-color: var(--green);
+        }
+
+        .chart-scale, .chart-caption {
+            display: flex;
+            justify-content: space-between;
+            color: var(--muted);
+            font-size: 11px;
+            font-variant-numeric: tabular-nums;
+        }
+
+        .chart-scale {
+            flex-direction: column;
+            align-items: flex-end;
+        }
+
+        .chart-caption {
+            grid-column: 2;
+        }
+
+        .chart-empty {
+            display: grid;
+            place-items: center;
+            margin-top: 20px;
+            border-bottom: 1px solid var(--border);
         }
 
         .section-title {
@@ -429,20 +495,11 @@ export const getHealthTemplate = (
             font-size: 12px;
         }
 
-        @media (max-width: 1100px) {
-            .grid {
-                grid-template-columns: repeat(
-                    2, minmax(0, 1fr)
-                );
-            }
-        }
-
         @media (max-width: 640px) {
             .container {
                 padding: 18px;
             }
 
-            .grid,
             .grid-two {
                 grid-template-columns: 1fr;
             }
@@ -484,7 +541,7 @@ export const getHealthTemplate = (
                     <div class="brand-name">Zep Docx</div>
 
                     <div class="brand-description">
-                        Infrastructure Monitoring
+                        Server Health
                     </div>
                 </div>
             </div>
@@ -496,52 +553,34 @@ export const getHealthTemplate = (
         </header>
 
         <section class="hero">
-            <div class="eyebrow">
-                System Observability
-            </div>
-
-            <h1>Server Overview</h1>
-
-            <p>
-                Monitor application runtime, memory
-                consumption, CPU utilization and
-                infrastructure resources.
-            </p>
+            <h1>Server Process</h1>
+            <p>Zep Docx API · PID ${runtime.pid} · Sampled every ${sampleIntervalSeconds} seconds</p>
         </section>
 
-        <section class="grid">
-
+        <section class="grid-two" aria-label="Process resource usage">
             <article class="card">
-                <div class="card-heading">
-                    Process Memory
-                    <span class="indicator healthy"></span>
-                </div>
-
-                <div class="metric-value">
-                    ${processMemory.rss} MB
-                </div>
-
-                <p class="description">
-                    Resident Set Size (RSS)
-                </p>
+                <h2 class="card-heading">Process RAM</h2>
+                <div class="metric-value">${processMemory.rss} MiB</div>
+                <p class="description">Resident set size (RSS) of the API process</p>
+                ${historyChart(history, "rss", "Process RAM", " MiB", 32)}
             </article>
 
+            <article class="card cpu-card">
+                <h2 class="card-heading">Process CPU</h2>
+                <div class="metric-value">${cpuUsage === null ? "Sampling…" : `${cpuUsage}%`}</div>
+                <p class="description">100% equals one fully used logical core</p>
+                ${historyChart(history, "cpuUsage", "Process CPU", "%", 1)}
+            </article>
+        </section>
+
+        <h2 class="section-title">Heap and Uptime</h2>
+
+        <section class="grid-two">
             ${metricCard(
         "Heap Utilization",
         `${processMemory.heapUsage}%`,
-        `${processMemory.heapUsed} MB of
-                 ${processMemory.heapTotal} MB allocated`,
-        processMemory.heapUsage,
-        "purple"
-    )}
-
-            ${metricCard(
-        "System Memory",
-        `${systemMemory.usage}%`,
-        `${systemMemory.used} GB of
-                 ${systemMemory.total} GB used`,
-        systemMemory.usage,
-        "blue"
+        `${processMemory.heapUsed} MiB of ${processMemory.heapTotal} MiB allocated`,
+        processMemory.heapUsage
     )}
 
             <article class="card">
@@ -562,34 +601,7 @@ export const getHealthTemplate = (
         </section>
 
         <h2 class="section-title">
-            Resource Utilization
-        </h2>
-
-        <section class="grid-two">
-
-            ${metricCard(
-        "Filesystem Storage",
-        `${storage.usage}%`,
-        `${storage.used} GB used ·
-                 ${storage.free} GB available ·
-                 ${storage.total} GB total`,
-        storage.usage,
-        "teal"
-    )}
-
-            ${metricCard(
-        "Process CPU",
-        `${cpu.usage}%`,
-        `${cpu.cores} available logical cores ·
-                 single-core equivalent`,
-        cpu.usage,
-        "orange"
-    )}
-
-        </section>
-
-        <h2 class="section-title">
-            System Information
+            Process Information
         </h2>
 
         <section class="grid-two">
@@ -648,42 +660,35 @@ export const getHealthTemplate = (
                 <div class="info-row">
                     <span class="info-label">RSS</span>
                     <span class="info-value">
-                        ${processMemory.rss} MB
+                        ${processMemory.rss} MiB
                     </span>
                 </div>
 
                 <div class="info-row">
                     <span class="info-label">Heap Total</span>
                     <span class="info-value">
-                        ${processMemory.heapTotal} MB
+                        ${processMemory.heapTotal} MiB
                     </span>
                 </div>
 
                 <div class="info-row">
                     <span class="info-label">Heap Used</span>
                     <span class="info-value">
-                        ${processMemory.heapUsed} MB
+                        ${processMemory.heapUsed} MiB
                     </span>
                 </div>
 
                 <div class="info-row">
                     <span class="info-label">External Memory</span>
                     <span class="info-value">
-                        ${processMemory.external} MB
+                        ${processMemory.external} MiB
                     </span>
                 </div>
 
                 <div class="info-row">
                     <span class="info-label">Array Buffers</span>
                     <span class="info-value">
-                        ${processMemory.arrayBuffers} MB
-                    </span>
-                </div>
-
-                <div class="info-row">
-                    <span class="info-label">Available System RAM</span>
-                    <span class="info-value">
-                        ${systemMemory.free} GB
+                        ${processMemory.arrayBuffers} MiB
                     </span>
                 </div>
             </article>
@@ -758,7 +763,7 @@ export const getHealthTemplate = (
 
         <footer class="footer">
             <span>
-                Zep Docx · Infrastructure Monitoring
+                Zep Docx · Server Health
             </span>
 
             <span>

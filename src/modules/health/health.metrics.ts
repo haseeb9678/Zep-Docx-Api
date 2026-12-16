@@ -1,127 +1,72 @@
 import os from "node:os";
-import { statfs } from "node:fs/promises";
 
 import { env } from "../../config/env.js";
 
-// Previous CPU measurement
-let previousCpuUsage = process.cpuUsage();
-let previousCpuTime = process.hrtime.bigint();
+const SAMPLE_INTERVAL_MS = 5_000;
+const HISTORY_LIMIT = 24;
 
-// Convert bytes into megabytes
-const toMB = (bytes: number): number =>
+const toMiB = (bytes: number): number =>
     Number((bytes / 1024 ** 2).toFixed(2));
 
-// Convert bytes into gigabytes
-const toGB = (bytes: number): number =>
-    Number((bytes / 1024 ** 3).toFixed(2));
+const percentage = (used: number, total: number): number =>
+    total > 0 ? Number(((used / total) * 100).toFixed(2)) : 0;
 
-// Calculate percentage
-const percentage = (
-    used: number,
-    total: number
-): number => {
-    if (total <= 0) return 0;
-
-    return Number(((used / total) * 100).toFixed(2));
-};
-
-// Calculate process CPU utilization
-const getCpuUsage = (): number => {
-    const currentCpuUsage = process.cpuUsage();
-    const currentTime = process.hrtime.bigint();
-
-    const elapsedMicroseconds =
-        Number(currentTime - previousCpuTime) / 1000;
-
-    const usedMicroseconds =
-        currentCpuUsage.user -
-        previousCpuUsage.user +
-        currentCpuUsage.system -
-        previousCpuUsage.system;
-
-    previousCpuUsage = currentCpuUsage;
-    previousCpuTime = currentTime;
-
-    return percentage(
-        usedMicroseconds,
-        elapsedMicroseconds
-    );
-};
-
-// Collect server metrics
-export const getServerMetrics = async () => {
+const getProcessMemory = () => {
     const memory = process.memoryUsage();
-
-    const totalMemory = os.totalmem();
-    const freeMemory = os.freemem();
-    const usedMemory = totalMemory - freeMemory;
-
-    const cpuUsage = getCpuUsage();
-
-    // Storage volume containing the application
-    const disk = await statfs(process.cwd());
-
-    const totalStorage = disk.blocks * disk.bsize;
-    const freeStorage = disk.bavail * disk.bsize;
-    const usedStorage = totalStorage - freeStorage;
-
     return {
-        application: "Zep Docx API",
-        status: "RUNNING",
-
-        runtime: {
-            nodeVersion: process.version,
-            environment: env.NODE_ENV,
-            platform: os.platform(),
-            architecture: os.arch(),
-            port: env.PORT,
-            uptime: Math.floor(process.uptime()),
-            timestamp: new Date().toISOString(),
-        },
-
-        cpu: {
-            cores: os.availableParallelism(),
-            usage: cpuUsage,
-        },
-
-        processMemory: {
-            rss: toMB(memory.rss),
-            heapTotal: toMB(memory.heapTotal),
-            heapUsed: toMB(memory.heapUsed),
-            external: toMB(memory.external),
-            arrayBuffers: toMB(memory.arrayBuffers),
-
-            heapUsage: percentage(
-                memory.heapUsed,
-                memory.heapTotal
-            ),
-        },
-
-        systemMemory: {
-            total: toGB(totalMemory),
-            used: toGB(usedMemory),
-            free: toGB(freeMemory),
-
-            usage: percentage(
-                usedMemory,
-                totalMemory
-            ),
-        },
-
-        storage: {
-            total: toGB(totalStorage),
-            used: toGB(usedStorage),
-            free: toGB(freeStorage),
-
-            usage: percentage(
-                usedStorage,
-                totalStorage
-            ),
-        },
+        rss: toMiB(memory.rss),
+        heapTotal: toMiB(memory.heapTotal),
+        heapUsed: toMiB(memory.heapUsed),
+        external: toMiB(memory.external),
+        arrayBuffers: toMiB(memory.arrayBuffers),
+        heapUsage: percentage(memory.heapUsed, memory.heapTotal),
     };
 };
 
-// Automatically infer metrics type
-export type ServerMetrics = Awaited<
-    ReturnType<typeof getServerMetrics>
->;
+let previousCpuUsage = process.cpuUsage();
+let previousCpuTime = process.hrtime.bigint();
+let processMemory = getProcessMemory();
+let cpuUsage: number | null = null;
+const history: Array<{ timestamp: string; rss: number; cpuUsage: number }> = [];
+
+const sampleProcess = (): void => {
+    const time = process.hrtime.bigint();
+    const usage = process.cpuUsage();
+    const elapsedMicroseconds = Number(time - previousCpuTime) / 1_000;
+    const cpuMicroseconds =
+        usage.user - previousCpuUsage.user + usage.system - previousCpuUsage.system;
+
+    previousCpuUsage = usage;
+    previousCpuTime = time;
+    cpuUsage = percentage(cpuMicroseconds, elapsedMicroseconds);
+    processMemory = getProcessMemory();
+    history.push({
+        timestamp: new Date().toISOString(),
+        rss: processMemory.rss,
+        cpuUsage,
+    });
+    if (history.length > HISTORY_LIMIT) history.shift();
+};
+
+if (env.NODE_ENV === "development") {
+    setInterval(sampleProcess, SAMPLE_INTERVAL_MS).unref();
+}
+
+export const getServerMetrics = () => ({
+    runtime: {
+        nodeVersion: process.version,
+        environment: env.NODE_ENV,
+        platform: os.platform(),
+        architecture: os.arch(),
+        port: env.PORT,
+        pid: process.pid,
+        uptime: Math.floor(process.uptime()),
+        timestamp: new Date().toISOString(),
+    },
+    cpuUsage,
+    processMemory,
+    history: [...history],
+    sampleIntervalSeconds: SAMPLE_INTERVAL_MS / 1_000,
+});
+
+export type ServerMetrics = ReturnType<typeof getServerMetrics>;

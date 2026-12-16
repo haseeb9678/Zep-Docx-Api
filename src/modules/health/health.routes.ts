@@ -43,8 +43,8 @@ if (env.NODE_ENV === "development") {
             },
         }),
 
-        async (req, res) => {
-            const metrics = await getServerMetrics();
+        (req, res) => {
+            const metrics = getServerMetrics();
 
             const html = getHealthTemplate(metrics);
 
