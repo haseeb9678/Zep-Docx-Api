@@ -18,11 +18,13 @@ status=$(curl --silent --show-error --max-time 20 -o /dev/null -w '%{http_code}'
 status=$(curl --silent --show-error --max-time 20 -o /dev/null -w '%{http_code}' \
     -H 'Content-Type: application/json' --data '{"query":"mutation { _empty }"}' "$api/graphql")
 [[ "$status" == 403 ]]
+status=$(curl --silent --show-error --max-time 20 -o /dev/null -w '%{http_code}' \
+    -H 'Content-Type: application/json' --data '[{"query":"{ health { success } }"},{"query":"{ health { success } }"}]' "$api/graphql")
+[[ "$status" == 403 ]]
+status=$(curl --silent --show-error --max-time 20 -o /dev/null -w '%{http_code}' \
+    -H 'Content-Type: application/json' --data '{"query":"{ me { id } }"}' "$api/graphql")
+[[ "$status" == 403 ]]
 status=$(curl --silent --show-error --max-time 20 -o /dev/null -w '%{http_code}' "$api/api/v1/envelopes")
 [[ "$status" == 404 ]]
-db_token=$(aws secretsmanager get-secret-value --secret-id zep-docx/dev/api \
-    --query SecretString --output text --no-cli-pager | jq -er '.DB_HEALTH_TOKEN')
-curl --fail --silent --show-error --max-time 20 -H "Authorization: Bearer $db_token" "$api/health/db" \
-    | jq -e '.success == true' >/dev/null
-unset db_token
-echo 'REST, GraphQL, protected database connectivity, and blocked-operation checks passed.'
+echo 'Public REST/GraphQL health and unauthorized-route checks passed.'
+echo 'Authenticated database connectivity is a separate authorized manual check; this workflow does not read Secrets Manager.'
