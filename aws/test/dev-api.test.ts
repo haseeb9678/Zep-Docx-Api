@@ -20,9 +20,6 @@ const app = new App({ analyticsReporting: false });
 const stack = new DevApiStack(app, "ZepDocxDevApiStack", {
     env: { region: "us-east-1" },
     lambdaZip: fixtureZip,
-    frontendOrigin: "https://frontend.dev.example.test",
-    workerOrigin: "https://worker.dev.example.test",
-    reservedConcurrency: 3,
 });
 const template = Template.fromStack(stack);
 
@@ -37,7 +34,7 @@ test("stages the Phase 3 ZIP for the Node.js 24 x86_64 Lambda", () => {
         MemorySize: 1024,
         Timeout: 29,
         EphemeralStorage: { Size: 512 },
-        ReservedConcurrentExecutions: 3,
+        ReservedConcurrentExecutions: Match.absent(),
         Code: { S3Bucket: Match.anyValue(), S3Key: Match.stringLikeRegexp("\\.zip$") },
         VpcConfig: Match.absent(),
         LoggingConfig: { LogGroup: Match.anyValue() },
@@ -59,6 +56,7 @@ test("integrates only public paths with HTTP API v2 on the default stage", () =>
     template.hasResourceProperties("AWS::ApiGatewayV2::Stage", {
         StageName: "$default",
         AutoDeploy: true,
+        DefaultRouteSettings: { ThrottlingRateLimit: 2, ThrottlingBurstLimit: 2 },
         AccessLogSettings: {
             DestinationArn: { "Fn::Join": ["", [
                 "arn:", { Ref: "AWS::Partition" }, ":logs:us-east-1:", { Ref: "AWS::AccountId" },
@@ -82,15 +80,11 @@ test("integrates only public paths with HTTP API v2 on the default stage", () =>
 
     const routes = Object.values(template.findResources("AWS::ApiGatewayV2::Route"));
     assert.deepEqual(routes.map(route => route.Properties.RouteKey).sort(), [
-        "ANY /",
-        "ANY /api/v1/{proxy+}",
-        "ANY /auth/{proxy+}",
-        "ANY /graphql",
-        "ANY /health",
+        "GET /health", "GET /health/db", "POST /graphql",
     ]);
     template.resourceCountIs("AWS::Lambda::Permission", routes.length);
     const apiId = template.getResourceId("AWS::ApiGatewayV2::Api");
-    for (const path of ["/", "/api/v1/*", "/auth/*", "/graphql", "/health"]) {
+    for (const path of ["/graphql", "/health", "/health/db"]) {
         template.hasResourceProperties("AWS::Lambda::Permission", {
             Principal: "apigateway.amazonaws.com",
             Action: "lambda:InvokeFunction",
@@ -151,15 +145,14 @@ test("uses development settings and dynamic references without creating other se
                 LOG_LEVEL: "info",
                 DB_POOL_MAX: "1",
                 TRUST_PROXY_HOPS: "0",
-                CLIENT_URL: "https://frontend.dev.example.test",
+                CLIENT_URL: "https://localhost",
                 COOKIE_SECURE: "true",
                 EMAIL_PROVIDER: "none",
                 STORAGE_ENABLED: "false",
-                JOB_PROVIDER: "qstash",
-                PUBLIC_BACKEND_URL: "https://worker.dev.example.test",
+                JOB_PROVIDER: "local",
                 ...Object.fromEntries([
                     "DATABASE_URL", "JWT_SECRET", "INVITATION_ENCRYPTION_KEY",
-                    "QSTASH_TOKEN", "QSTASH_CURRENT_SIGNING_KEY", "QSTASH_NEXT_SIGNING_KEY",
+                    "DB_HEALTH_TOKEN",
                 ].map(field => [field, `{{resolve:secretsmanager:zep-docx/dev/api:SecretString:${field}::}}`])),
             }),
         },

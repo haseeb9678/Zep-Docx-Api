@@ -8,7 +8,8 @@ import { env } from "./config/env.js";
 import { initializeGraphQL } from "./graphql/express.js";
 import { prisma } from "./infrastructure/database/prisma.js";
 import { handleJob } from "./infrastructure/jobs/job-handlers.js";
-import { handler } from "./lambda.js";
+import { createLambdaHandler } from "./lambda.js";
+import fullApplication from "./app.js";
 import { authRepository } from "./modules/auth/auth.repository.js";
 import { authService } from "./modules/auth/auth.service.js";
 
@@ -45,6 +46,7 @@ vi.mock("./infrastructure/database/prisma.js", () => ({
 vi.mock("./infrastructure/jobs/job-handlers.js", () => ({ handleJob: vi.fn() }));
 
 const binary = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x0a, 0x00, 0xff]);
+const handler = createLambdaHandler(fullApplication);
 
 // The production API returns presigned PDF URLs. This fixture exercises the
 // adapter's binary and multi-cookie response mapping without adding a live route.
