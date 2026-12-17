@@ -53,6 +53,8 @@ aws iam update-assume-role-policy --profile zep-docx-dev --region us-east-1 \
 
 ## Phase 5 authentication test
 
+GitHub includes the immutable owner and repository IDs in this repository's OIDC subject. For an STS denial, compare the CloudTrail event's federated principal with the exact audience and subject in `aws/iam/github-dev-trust.json`.
+
 Once the workflow is on `main`, open **Actions → Verify development AWS OIDC → Run workflow**, select `main`, and approve the pending `development` job as `haseeb9678`. Keep `DEV_PHASE6_READY=false`. The test needs only `DEV_AWS_ROLE_ARN` from the environment. Its 15-minute session is limited to STS caller identity, and the workflow checks the account and exact assumed-role session ARN.
 
 ## Phase 6 preflight and release
