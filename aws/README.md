@@ -64,4 +64,6 @@ The protected `SELECT 1` check succeeded against the deployed development API on
 
 The first development Lambda deployment and protected database connectivity smoke test are complete. Keep `DEV_PHASE6_READY=false` outside an explicitly approved deployment run. The temporary Neon connection, Prisma baseline, and migration work are deferred to the dedicated RDS integration phase. Independent reviewer approval, a separate protected environment, and exact OIDC trust are required for production.
 
+See [Phase 7 IAM and secret-management review](PHASE7_COMPLETION.md) before extending the deployment role or adding AWS service permissions.
+
 Independent approval by a reviewer other than the deployer remains a future production requirement. Production also needs its own protected environment and exact OIDC trust.

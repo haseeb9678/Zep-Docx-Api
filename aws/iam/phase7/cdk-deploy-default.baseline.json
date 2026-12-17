@@ -1,0 +1,102 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Action": [
+        "cloudformation:CreateChangeSet",
+        "cloudformation:DeleteChangeSet",
+        "cloudformation:ExecuteChangeSet",
+        "cloudformation:CreateStack",
+        "cloudformation:UpdateStack",
+        "cloudformation:RollbackStack",
+        "cloudformation:ContinueUpdateRollback"
+      ],
+      "Resource": "*",
+      "Effect": "Allow",
+      "Sid": "DeployPermissions"
+    },
+    {
+      "Condition": {
+        "StringNotEquals": {
+          "s3:ResourceAccount": "718468742783"
+        }
+      },
+      "Action": [
+        "s3:GetObject*",
+        "s3:GetBucket*",
+        "s3:List*",
+        "s3:Abort*",
+        "s3:DeleteObject*",
+        "s3:PutObject*"
+      ],
+      "Resource": "*",
+      "Effect": "Allow",
+      "Sid": "PipelineCrossAccountArtifactsBucket"
+    },
+    {
+      "Condition": {
+        "StringEquals": {
+          "kms:ViaService": "s3.us-east-1.amazonaws.com"
+        }
+      },
+      "Action": [
+        "kms:Decrypt",
+        "kms:DescribeKey",
+        "kms:Encrypt",
+        "kms:ReEncrypt*",
+        "kms:GenerateDataKey*"
+      ],
+      "Resource": "*",
+      "Effect": "Allow",
+      "Sid": "PipelineCrossAccountArtifactsKey"
+    },
+    {
+      "Action": "iam:PassRole",
+      "Resource": "arn:aws:iam::718468742783:role/cdk-hnb659fds-cfn-exec-role-718468742783-us-east-1",
+      "Effect": "Allow"
+    },
+    {
+      "Action": [
+        "cloudformation:DeleteStack",
+        "cloudformation:UpdateTerminationProtection",
+        "sts:GetCallerIdentity"
+      ],
+      "Resource": "*",
+      "Effect": "Allow",
+      "Sid": "CliPermissions"
+    },
+    {
+      "Action": [
+        "s3:GetObject*",
+        "s3:GetBucket*",
+        "s3:List*"
+      ],
+      "Resource": [
+        "arn:aws:s3:::cdk-hnb659fds-assets-718468742783-us-east-1",
+        "arn:aws:s3:::cdk-hnb659fds-assets-718468742783-us-east-1/*"
+      ],
+      "Effect": "Allow",
+      "Sid": "CliStagingBucket"
+    },
+    {
+      "Action": [
+        "ssm:GetParameter",
+        "ssm:GetParameters"
+      ],
+      "Resource": [
+        "arn:aws:ssm:us-east-1:718468742783:parameter/cdk-bootstrap/hnb659fds/version"
+      ],
+      "Effect": "Allow",
+      "Sid": "ReadVersion"
+    },
+    {
+      "Action": [
+        "cloudformation:CreateStackRefactor",
+        "cloudformation:ExecuteStackRefactor"
+      ],
+      "Resource": "*",
+      "Effect": "Allow",
+      "Sid": "Refactor"
+    }
+  ]
+}
