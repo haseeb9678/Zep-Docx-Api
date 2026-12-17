@@ -31,7 +31,7 @@ Before deployment, run the preflight below using a profile authorized to read th
 
 ## GitHub environment setup
 
-In repository `haseeb9678/Zep-Dot`, configure **Settings → Environments → development** with `haseeb9678` as the sole **Required reviewer**. Leave **Prevent self-review** unchecked and **Allow administrators to bypass configured protection rules** unchecked. Under **Selected branches and tags**, allow only the **Branch** rule `main`. The owner manually dispatches the workflow and then approves the pending `development` job through **Review deployments**. [GitHub environment protection](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
+In repository `haseeb9678/Zep-Docx-Api`, configure **Settings → Environments → development** with `haseeb9678` as the sole **Required reviewer**. Leave **Prevent self-review** unchecked and **Allow administrators to bypass configured protection rules** unchecked. Under **Selected branches and tags**, allow only the **Branch** rule `main`. The owner manually dispatches the workflow and then approves the pending `development` job through **Review deployments**. [GitHub environment protection](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
 
 Set these environment variables under `development`.
 

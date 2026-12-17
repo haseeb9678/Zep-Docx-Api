@@ -1,4 +1,4 @@
-const environmentUrl = "https://api.github.com/repos/haseeb9678/Zep-Dot/environments/development";
+const environmentUrl = "https://api.github.com/repos/haseeb9678/Zep-Docx-Api/environments/development";
 
 async function github(url) {
     const response = await fetch(url, {

@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   package:
-    if: github.repository == 'haseeb9678/Zep-Dot' && github.ref == 'refs/heads/main' && inputs.phase6_ready
+    if: github.repository == 'haseeb9678/Zep-Docx-Api' && github.ref == 'refs/heads/main' && inputs.phase6_ready
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -46,7 +46,7 @@ jobs:
 
   deploy:
     needs: package
-    if: github.repository == 'haseeb9678/Zep-Dot' && github.ref == 'refs/heads/main' && inputs.phase6_ready
+    if: github.repository == 'haseeb9678/Zep-Docx-Api' && github.ref == 'refs/heads/main' && inputs.phase6_ready
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     environment: development

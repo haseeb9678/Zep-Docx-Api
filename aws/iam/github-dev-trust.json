@@ -9,7 +9,7 @@
     "Condition": {
       "StringEquals": {
         "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-        "token.actions.githubusercontent.com:sub": "repo:haseeb9678/Zep-Dot:environment:development"
+        "token.actions.githubusercontent.com:sub": "repo:haseeb9678/Zep-Docx-Api:environment:development"
       }
     }
   }]
