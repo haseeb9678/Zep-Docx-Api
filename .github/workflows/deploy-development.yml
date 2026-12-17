@@ -3,6 +3,14 @@ name: Deploy development API
 on:
   workflow_dispatch:
     inputs:
+      build_run_id:
+        description: Successful main build workflow run ID
+        type: string
+        required: true
+      zip_sha256:
+        description: Reviewed ZIP SHA-256 from that build summary
+        type: string
+        required: true
       phase6_ready:
         description: The Phase 6 preflight in aws/README.md passed for this release
         type: boolean
@@ -16,41 +24,13 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  package:
-    if: github.repository == 'haseeb9678/Zep-Docx-Api' && github.ref == 'refs/heads/main' && inputs.phase6_ready
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          persist-credentials: false
-      - name: Build verified Amazon Linux 2023 ZIP
-        run: |
-          mkdir -p "$RUNNER_TEMP/zep-release"
-          docker run --rm --platform linux/amd64 --entrypoint /bin/bash \
-            --volume "$GITHUB_WORKSPACE:/src:ro" \
-            --volume "$RUNNER_TEMP/zep-release:/release" \
-            public.ecr.aws/sam/build-nodejs24.x:1.174.1@sha256:4fc2a90b48a8646d324b535be0ea730833912a52c9700ca73f46fc5c5350f171 \
-            /src/scripts/package-lambda.sh /release/zep-docx-lambda.zip
-          cd "$RUNNER_TEMP/zep-release"
-          sha256sum zep-docx-lambda.zip > SHA256SUMS
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with:
-          name: zep-docx-lambda-${{ github.sha }}
-          path: ${{ runner.temp }}/zep-release/
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 7
-
   deploy:
-    needs: package
     if: github.repository == 'haseeb9678/Zep-Docx-Api' && github.ref == 'refs/heads/main' && inputs.phase6_ready
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     environment: development
     permissions:
+      actions: read
       contents: read
       id-token: write
     defaults:
@@ -59,14 +39,28 @@ jobs:
     env:
       FRONTEND_ORIGIN: ${{ vars.DEV_FRONTEND_ORIGIN }}
       WORKER_ORIGIN: ${{ vars.DEV_WORKER_ORIGIN }}
+      BUILD_RUN_ID: ${{ inputs.build_run_id }}
+      ZIP_SHA256: ${{ inputs.zip_sha256 }}
       READY: ${{ vars.DEV_PHASE6_READY }}
       ROLE_ARN: ${{ vars.DEV_AWS_ROLE_ARN }}
       CDK_DEFAULT_ACCOUNT: '718468742783'
     steps:
       - name: Require development configuration
+        working-directory: ${{ runner.temp }}
         run: |
           [[ "$READY" == true && -n "$FRONTEND_ORIGIN" && -n "$WORKER_ORIGIN" ]]
           [[ "$ROLE_ARN" == 'arn:aws:iam::718468742783:role/ZepDocx-GitHubDevDeploy' ]]
+      - name: Verify build provenance
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$BUILD_RUN_ID" =~ ^[1-9][0-9]*$ && "$ZIP_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          build_workflow=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/build-development-lambda.yml" --jq .id)
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN_ID" |
+            jq -e --argjson workflow "$build_workflow" --arg sha "$GITHUB_SHA" --arg repo "$GITHUB_REPOSITORY" '
+              .workflow_id == $workflow and .event == "workflow_dispatch" and .head_branch == "main" and
+              .head_repository.full_name == $repo and .head_sha == $sha and .conclusion == "success"'
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
@@ -79,12 +73,14 @@ jobs:
         run: node scripts/check-dev-github.mjs
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.build_run_id }}
           name: zep-docx-lambda-${{ github.sha }}
           path: ${{ runner.temp }}/zep-release
       - run: npm ci --include=dev --no-audit --no-fund
       - name: Verify ZIP and synthesize release assembly
         run: |
-          (cd "$RUNNER_TEMP/zep-release" && sha256sum --check SHA256SUMS)
+          (cd "$RUNNER_TEMP/zep-release" && printf '%s  zep-docx-lambda.zip\n' "$ZIP_SHA256" | sha256sum --check --strict)
           npm run synth -- ZepDocxDevApiStack --no-lookups --quiet \
             -c "lambdaZip=$RUNNER_TEMP/zep-release/zep-docx-lambda.zip" \
             -c "frontendOrigin=$FRONTEND_ORIGIN" -c "workerOrigin=$WORKER_ORIGIN"
