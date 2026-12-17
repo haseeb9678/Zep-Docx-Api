@@ -1,0 +1,42 @@
+name: Verify development AWS OIDC
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  verify:
+    if: github.repository == 'haseeb9678/Zep-Docx-Api' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment: development
+    permissions:
+      id-token: write
+    env:
+      ROLE_ARN: ${{ vars.DEV_AWS_ROLE_ARN }}
+      SESSION_NAME: zep-docx-auth-${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - name: Verify the configured role
+        run: |
+          [[ "$ROLE_ARN" == 'arn:aws:iam::718468742783:role/ZepDocx-GitHubDevDeploy' ]]
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        with:
+          aws-region: us-east-1
+          allowed-account-ids: '718468742783'
+          role-to-assume: ${{ env.ROLE_ARN }}
+          role-session-name: ${{ env.SESSION_NAME }}
+          role-duration-seconds: 900
+          inline-session-policy: >-
+            {"Version":"2012-10-17","Statement":[{"Effect":"Deny","NotAction":"sts:GetCallerIdentity","Resource":"*"}]}
+      - name: Verify the AWS caller identity
+        shell: bash
+        run: |
+          identity=$(aws sts get-caller-identity --query '[Account, Arn]' --output text --no-cli-pager)
+          IFS=$'\t' read -r account arn <<< "$identity"
+          expected_arn="arn:aws:sts::718468742783:assumed-role/ZepDocx-GitHubDevDeploy/$SESSION_NAME"
+          if [[ "$account" != '718468742783' || "$arn" != "$expected_arn" ]]; then
+            echo 'Unexpected AWS account or assumed role.' >&2
+            exit 1
+          fi
+          echo 'Verified development AWS OIDC identity.'
