@@ -94,6 +94,9 @@ export const envSchema = z.object({
     DATABASE_URL: z.url({
         protocol: /^postgres(ql)?$/,
     }),
+    RDS_DATABASE_HOST: z.string().optional(),
+    RDS_DATABASE_NAME: z.string().optional(),
+    RDS_DATABASE_USER: z.string().optional(),
 
     DIRECT_URL: z.url({
         protocol: /^postgres(ql)?$/,

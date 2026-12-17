@@ -1,0 +1,14 @@
+{
+    "account": "718468742783",
+    "region": "us-east-1",
+    "instance": "zep-docx-production",
+    "host": "zep-docx-production.cwz6gyku4cwa.us-east-1.rds.amazonaws.com",
+    "database": "zep_docx",
+    "port": 5432,
+    "caIdentifier": "rds-ca-rsa2048-g1",
+    "runtimeRole": "zep_docx_runtime",
+    "migrationRole": "zep_docx_migration",
+    "vpcId": "vpc-0390b3eb7baf1720d",
+    "subnetIds": ["subnet-082e7ead4d5212e29", "subnet-07370269483b4ebfe"],
+    "databaseSecurityGroupId": "sg-00de21411d8d51ceb"
+}

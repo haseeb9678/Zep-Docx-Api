@@ -5,10 +5,11 @@ import { PrismaClient } from "../../generated/prisma/client.js";
 
 import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
+import { databaseConnectionOptions } from "./connection.js";
 
 // PostgreSQL connection pool
 const pool = new Pool({
-    connectionString: env.DATABASE_URL,
+    ...databaseConnectionOptions(env),
     max: env.DB_POOL_MAX,
     connectionTimeoutMillis: 10_000,
     idleTimeoutMillis: 30_000,
