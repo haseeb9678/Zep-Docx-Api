@@ -54,7 +54,7 @@ For production, create separate environment credentials and a separate productio
 
 ## Applied changes and verification
 
-- The live v5 execution policy and deploy inline policy match the approved files. Live v4 matches the captured rollback baseline, and the original inline policy is preserved in the repository. The scoped inline policy's reads were verified before detaching `AWSCloudFormationReadOnlyAccess`.
+- The live v5 execution policy and deploy inline policy match the approved files. Live v4 matches the captured rollback baseline, and the original inline policy is preserved in the repository. The saved replacement inline document was verified before detaching `AWSCloudFormationReadOnlyAccess`. Principal simulation confirmed effective scoped reads after detachment.
 - IAM principal simulations allowed the scoped development API and stack operations, including rollback authorization, bootstrap reads and asset publishing. They denied the tested unrelated API reads, updates, deletes, route and stage creation, and tag endpoint operations, along with unrelated CloudFormation operations and foreign S3/KMS artifact operations. The preserved stage-tag action is the exception documented above.
 - A live CDK diff created a temporary, non-executed change set using the scoped deploy role and the existing verified assembly. It reported zero stack differences. The diff checks change-set compatibility for the current stack. Simulation covers write and rollback authorization.
 - AWS REST health, AWS GraphQL health and Vercel REST health all returned HTTP 200 with successful health payloads. The development readiness variable was rechecked and remains `false`. The approved policies remain active.
