@@ -26,7 +26,12 @@ describe("restricted Lambda API", () => {
     it("serves REST health and only the GraphQL health success field", async () => {
         const rest = await fetch(`${baseUrl}/health`);
         expect(rest.status).toBe(200);
-        expect(await rest.json()).toMatchObject({ success: true });
+        expect(await rest.json()).toMatchObject({
+            success: true,
+            message: "Zep Docx server is running successfully",
+            data: { uptime: expect.any(Number), timestamp: expect.any(String) },
+        });
+        expect(rest.headers.get("x-request-id")).toEqual(expect.any(String));
 
         const graphql = await fetch(`${baseUrl}/graphql`, {
             method: "POST",
@@ -35,6 +40,7 @@ describe("restricted Lambda API", () => {
         });
         expect(graphql.status).toBe(200);
         expect(await graphql.json()).toMatchObject({ data: { health: { success: true } } });
+        expect(graphql.headers.get("x-request-id")).toEqual(expect.any(String));
     });
 
     it("rejects mutations, unrelated GraphQL fields, batching, and other REST paths", async () => {
@@ -51,12 +57,34 @@ describe("restricted Lambda API", () => {
             expect(response.status).toBe(403);
         }
         expect((await fetch(`${baseUrl}/api/v1/envelopes`)).status).toBe(404);
+        expect((await fetch(`${baseUrl}/auth/github`)).status).toBe(404);
+        expect((await fetch(`${baseUrl}/api/internal/jobs/pdf`, { method: "POST" })).status).toBe(404);
     });
 
     it("requires the health probe bearer token before touching the database", async () => {
         const response = await fetch(`${baseUrl}/health/db`);
         expect(response.status).toBe(401);
         expect(await response.json()).toEqual({ success: false });
+    });
+
+    it("returns structured JSON for malformed and oversized requests", async () => {
+        const malformed = await fetch(`${baseUrl}/graphql`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: "{",
+        });
+        expect(malformed.status).toBe(400);
+        expect(malformed.headers.get("content-type")).toContain("application/json");
+        expect(await malformed.json()).toMatchObject({ error: { code: "BAD_USER_INPUT" } });
+
+        const oversized = await fetch(`${baseUrl}/graphql`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: `{"query":"${" ".repeat(17 * 1024)}"}`,
+        });
+        expect(oversized.status).toBe(413);
+        expect(oversized.headers.get("content-type")).toContain("application/json");
+        expect(await oversized.json()).toMatchObject({ error: { code: "PAYLOAD_TOO_LARGE" } });
     });
 
     it("runs only the connectivity query and hides database errors", async () => {

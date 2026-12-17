@@ -1,16 +1,55 @@
 import { timingSafeEqual } from "node:crypto";
 import express, { type RequestHandler } from "express";
 import { Kind, parse } from "graphql";
+import {
+    contentSecurityPolicy,
+    crossOriginOpenerPolicy,
+    crossOriginResourcePolicy,
+    originAgentCluster,
+    referrerPolicy,
+    strictTransportSecurity,
+    xContentTypeOptions,
+    xDnsPrefetchControl,
+    xDownloadOptions,
+    xFrameOptions,
+    xPermittedCrossDomainPolicies,
+    xPoweredBy,
+    xXssProtection,
+} from "helmet";
+import { pinoHttp } from "pino-http";
+import { randomUUID } from "node:crypto";
 import { graphQLRequestHandler } from "./graphql/express.js";
 import { env } from "./config/env.js";
+import { logger } from "./config/logger.js";
 import { prisma } from "./infrastructure/database/prisma.js";
-import { healthService } from "./modules/health/health.service.js";
+import { healthRouter } from "./modules/health/health.routes.js";
+import { notFoundMiddleware } from "./common/middleware/not-found.middleware.js";
+import { errorMiddleware } from "./common/middleware/error.middleware.js";
 
 const app = express();
+app.set("trust proxy", env.TRUST_PROXY_HOPS);
 app.disable("x-powered-by");
+app.use(pinoHttp({
+    logger,
+    genReqId: (_req, res) => {
+        const requestId = randomUUID();
+        res.setHeader("X-Request-Id", requestId);
+        return requestId;
+    },
+    serializers: {
+        req: req => ({ id: req.id, method: req.method }),
+        res: res => ({ statusCode: res.statusCode }),
+    },
+}));
+app.use(
+    contentSecurityPolicy(), crossOriginOpenerPolicy(), crossOriginResourcePolicy(),
+    originAgentCluster(), referrerPolicy(), strictTransportSecurity(), xContentTypeOptions(),
+    xDnsPrefetchControl(), xDownloadOptions(), xFrameOptions(), xPermittedCrossDomainPolicies(),
+    xPoweredBy(), xXssProtection(),
+);
 app.use(express.json({ limit: "16kb" }));
 
-app.get("/health", (_req, res) => res.json(healthService.getHealth()));
+app.use("/health", healthRouter);
 
 app.get("/health/db", (req, res) => {
     const token = env.DB_HEALTH_TOKEN;
@@ -63,6 +102,7 @@ app.post("/graphql", isAllowedHealthQuery, (req, res, next) => {
     graphQLRequestHandler(req, res, next);
 });
 
-app.use((_req, res) => res.status(404).json({ error: "Not found" }));
+app.use(notFoundMiddleware);
+app.use(errorMiddleware);
 
 export default app;
