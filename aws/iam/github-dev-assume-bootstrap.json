@@ -1,0 +1,11 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [{
+    "Effect": "Allow",
+    "Action": "sts:AssumeRole",
+    "Resource": [
+      "arn:aws:iam::718468742783:role/cdk-hnb659fds-deploy-role-718468742783-us-east-1",
+      "arn:aws:iam::718468742783:role/cdk-hnb659fds-file-publishing-role-718468742783-us-east-1"
+    ]
+  }]
+}

@@ -1,0 +1,104 @@
+name: Deploy development API
+
+on:
+  workflow_dispatch:
+    inputs:
+      phase6_ready:
+        description: The Phase 6 preflight in aws/README.md passed for this release
+        type: boolean
+        required: true
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: zep-docx-development-api
+  cancel-in-progress: false
+
+jobs:
+  package:
+    if: github.repository == 'haseeb9678/Zep-Dot' && github.ref == 'refs/heads/main' && inputs.phase6_ready
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Build verified Amazon Linux 2023 ZIP
+        run: |
+          mkdir -p "$RUNNER_TEMP/zep-release"
+          docker run --rm --platform linux/amd64 --entrypoint /bin/bash \
+            --volume "$GITHUB_WORKSPACE:/src:ro" \
+            --volume "$RUNNER_TEMP/zep-release:/release" \
+            public.ecr.aws/sam/build-nodejs24.x:1.174.1@sha256:4fc2a90b48a8646d324b535be0ea730833912a52c9700ca73f46fc5c5350f171 \
+            /src/scripts/package-lambda.sh /release/zep-docx-lambda.zip
+          cd "$RUNNER_TEMP/zep-release"
+          sha256sum zep-docx-lambda.zip > SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: zep-docx-lambda-${{ github.sha }}
+          path: ${{ runner.temp }}/zep-release/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  deploy:
+    needs: package
+    if: github.repository == 'haseeb9678/Zep-Dot' && github.ref == 'refs/heads/main' && inputs.phase6_ready
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: development
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        working-directory: aws
+    env:
+      FRONTEND_ORIGIN: ${{ vars.DEV_FRONTEND_ORIGIN }}
+      WORKER_ORIGIN: ${{ vars.DEV_WORKER_ORIGIN }}
+      READY: ${{ vars.DEV_PHASE6_READY }}
+      ROLE_ARN: ${{ vars.DEV_AWS_ROLE_ARN }}
+      CDK_DEFAULT_ACCOUNT: '718468742783'
+    steps:
+      - name: Require development configuration
+        run: |
+          [[ "$READY" == true && -n "$FRONTEND_ORIGIN" && -n "$WORKER_ORIGIN" ]]
+          [[ "$ROLE_ARN" == 'arn:aws:iam::718468742783:role/ZepDocx-GitHubDevDeploy' ]]
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: aws/package-lock.json
+      - name: Verify saved GitHub development protections
+        run: node scripts/check-dev-github.mjs
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: zep-docx-lambda-${{ github.sha }}
+          path: ${{ runner.temp }}/zep-release
+      - run: npm ci --include=dev --no-audit --no-fund
+      - name: Verify ZIP and synthesize release assembly
+        run: |
+          (cd "$RUNNER_TEMP/zep-release" && sha256sum --check SHA256SUMS)
+          npm run synth -- ZepDocxDevApiStack --no-lookups --quiet \
+            -c "lambdaZip=$RUNNER_TEMP/zep-release/zep-docx-lambda.zip" \
+            -c "frontendOrigin=$FRONTEND_ORIGIN" -c "workerOrigin=$WORKER_ORIGIN"
+      - uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a # v4.3.1
+        with:
+          aws-region: us-east-1
+          allowed-account-ids: '718468742783'
+          role-to-assume: ${{ env.ROLE_ARN }}
+          role-session-name: zep-docx-${{ github.run_id }}
+      - name: Diff development stack
+        run: npx --no-install cdk diff ZepDocxDevApiStack --app cdk.out --method=change-set --fail-on=destructive
+      - name: Deploy reviewed assembly
+        run: |
+          npx --no-install cdk deploy ZepDocxDevApiStack --app cdk.out \
+            --require-approval never --outputs-file "$RUNNER_TEMP/zep-outputs.json"
+      - name: Check REST and GraphQL health
+        run: bash scripts/check-dev-api.sh "$RUNNER_TEMP/zep-outputs.json"

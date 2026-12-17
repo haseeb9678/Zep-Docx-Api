@@ -1,0 +1,72 @@
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+
+function fail(message) {
+    console.error(message);
+    process.exit(1);
+}
+
+const [templatePath, profile] = process.argv.slice(2);
+if (!templatePath || !profile) {
+    fail("Usage: node aws/scripts/check-dev-environment.mjs <template.json> <aws-profile>");
+}
+
+const aws = (args) => spawnSync("aws", [
+    ...args, "--profile", profile, "--region", "us-east-1", "--no-cli-pager",
+], { encoding: "utf8", windowsHide: true });
+const identity = aws(["sts", "get-caller-identity", "--query", "Account", "--output", "text"]);
+if (identity.status !== 0 || identity.stdout.trim() !== "718468742783") {
+    fail("Expected AWS account 718468742783 for development preflight.");
+}
+
+let variables;
+try {
+    const template = JSON.parse(readFileSync(templatePath, "utf8"));
+    const lambda = Object.values(template.Resources).find(resource =>
+        resource.Type === "AWS::Lambda::Function" && resource.Properties.FunctionName === "zep-docx-dev-api");
+    variables = Object.entries(lambda.Properties.Environment.Variables);
+} catch {
+    fail("The synthesized development Lambda environment could not be read.");
+}
+
+const secretName = "zep-docx/dev/api";
+const result = aws(["secretsmanager", "get-secret-value", "--secret-id", secretName,
+    "--query", "SecretString", "--output", "json"]);
+let secret;
+try {
+    if (result.status !== 0) throw new Error();
+    secret = JSON.parse(JSON.parse(result.stdout));
+    if (!secret || typeof secret !== "object" || Array.isArray(secret)) throw new Error();
+} catch {
+    fail("The development secret must be readable and contain a JSON object.");
+}
+
+const reference = /^\{\{resolve:secretsmanager:zep-docx\/dev\/api:SecretString:([A-Z0-9_]+)::\}\}$/;
+const environment = {};
+for (const [key, value] of variables) {
+    if (typeof value !== "string") fail(`Unexpected template expression for ${key}.`);
+    const field = value.match(reference)?.[1];
+    if (!field && value.startsWith("{{resolve:")) fail(`Unexpected secret reference for ${key}.`);
+    const resolved = field ? secret[field] : value;
+    if (typeof resolved !== "string" || !resolved.trim()) fail(`Missing value for ${key}.`);
+    environment[key] = resolved;
+}
+
+const size = Object.entries(environment).reduce((bytes, [key, value]) =>
+    bytes + Buffer.byteLength(key) + Buffer.byteLength(value), 0);
+if (size > 4096) fail(`Lambda environment uses ${size} UTF-8 bytes. The limit is 4096.`);
+
+const database = URL.parse(environment.DATABASE_URL ?? "");
+if (!database?.hostname || !["postgres:", "postgresql:"].includes(database.protocol)) {
+    fail("DATABASE_URL must be a PostgreSQL URL.");
+}
+
+const envModule = fileURLToPath(new URL("../../dist/config/env.js", import.meta.url));
+const validation = spawnSync(process.execPath, [envModule], {
+    env: { ...environment, DOTENV_CONFIG_PATH: "unused-phase6-preflight.env" },
+    stdio: "ignore",
+    windowsHide: true,
+});
+if (validation.status !== 0) fail("Build the backend and verify its development environment configuration.");
+console.log(`Development Lambda environment validates and uses ${size}/4096 UTF-8 bytes.`);
