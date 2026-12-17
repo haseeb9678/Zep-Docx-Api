@@ -41,9 +41,6 @@ import type { Construct } from "constructs";
 
 interface DevApiStackProps extends StackProps {
     readonly lambdaZip: string;
-    readonly frontendOrigin: string;
-    readonly workerOrigin: string;
-    readonly reservedConcurrency: number;
 }
 
 const functionName = "zep-docx-dev-api";
@@ -54,9 +51,7 @@ const secretFields = [
     "DATABASE_URL",
     "JWT_SECRET",
     "INVITATION_ENCRYPTION_KEY",
-    "QSTASH_TOKEN",
-    "QSTASH_CURRENT_SIGNING_KEY",
-    "QSTASH_NEXT_SIGNING_KEY",
+    "DB_HEALTH_TOKEN",
 ] as const;
 
 export class DevApiStack extends Stack {
@@ -148,9 +143,6 @@ export class DevApiStack extends Stack {
 
             ephemeralStorageSize: Size.mebibytes(512),
 
-            reservedConcurrentExecutions:
-                props.reservedConcurrency,
-
             role,
 
             logGroup: lambdaLogs,
@@ -164,7 +156,7 @@ export class DevApiStack extends Stack {
 
                 TRUST_PROXY_HOPS: "0",
 
-                CLIENT_URL: props.frontendOrigin,
+                CLIENT_URL: "https://localhost",
 
                 COOKIE_SECURE: "true",
 
@@ -172,9 +164,7 @@ export class DevApiStack extends Stack {
 
                 STORAGE_ENABLED: "false",
 
-                JOB_PROVIDER: "qstash",
-
-                PUBLIC_BACKEND_URL: props.workerOrigin,
+                JOB_PROVIDER: "local",
 
                 // Lambda environment values are resolved
                 // by CloudFormation at deployment.
@@ -227,23 +217,21 @@ export class DevApiStack extends Stack {
         // 7. Public API Routes
         // ==========================================
 
-        // Only public route families reach Express.
-        // The default stage has no catch-all route.
+        // The Lambda smoke-test surface is deliberately limited to health.
 
         const routes = [
-            ["Home", "/"],
-            ["Graphql", "/graphql"],
-            ["Health", "/health"],
-            ["Auth", "/auth/{proxy+}"],
-            ["Rest", "/api/v1/{proxy+}"],
-        ].map(([name, path]) => {
+            ["Graphql", "POST /graphql"],
+            ["Health", "GET /health"],
+            ["DatabaseHealth", "GET /health/db"],
+        ].map(([name, routeKey]) => {
+            const path = routeKey.slice(routeKey.indexOf(" ") + 1);
             const route = new CfnRoute(
                 this,
                 `${name}Route`,
                 {
                     apiId: api.apiId,
 
-                    routeKey: `ANY ${path}`,
+                    routeKey,
 
                     target: `integrations/${integration.ref}`,
                 }
@@ -258,7 +246,7 @@ export class DevApiStack extends Stack {
                 // Greedy segments use IAM wildcards.
                 sourceArn: api.arnForExecuteApi(
                     "*",
-                    path.replace("{proxy+}", "*"),
+                    path,
                     "$default"
                 ),
             });
@@ -296,6 +284,11 @@ export class DevApiStack extends Stack {
                 stageName: "$default",
 
                 autoDeploy: true,
+
+                defaultRouteSettings: {
+                    throttlingRateLimit: 2,
+                    throttlingBurstLimit: 2,
+                },
 
                 accessLogSettings: {
                     destinationArn: this.formatArn({

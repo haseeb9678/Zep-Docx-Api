@@ -140,6 +140,7 @@ export const envSchema = z.object({
             (value) => value === undefined || /^[a-fA-F0-9]{64}$/.test(value),
             "INVITATION_ENCRYPTION_KEY must be 64 hexadecimal characters"
         ),
+    DB_HEALTH_TOKEN: optionalSecretSchema,
     SIGNING_INVITATION_TTL_DAYS: z.coerce.number().int().min(1).max(30).default(7),
     INVITATION_RESEND_COOLDOWN_SECONDS: z.coerce.number().int().min(1).max(3600).default(60),
     INVITATION_RESEND_LIMIT_PER_HOUR: z.coerce.number().int().min(1).max(20).default(5),

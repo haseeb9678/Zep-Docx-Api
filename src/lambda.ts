@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { configure as serverlessExpress } from "@codegenie/serverless-express";
 import type { APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2 } from "aws-lambda";
 
-import app from "./app.js";
+import app from "./lambda-app.js";
 
 export const handler = serverlessExpress<APIGatewayProxyEventV2, APIGatewayProxyStructuredResultV2>({
     app,

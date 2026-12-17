@@ -37,8 +37,6 @@ jobs:
       run:
         working-directory: aws
     env:
-      FRONTEND_ORIGIN: ${{ vars.DEV_FRONTEND_ORIGIN }}
-      WORKER_ORIGIN: ${{ vars.DEV_WORKER_ORIGIN }}
       BUILD_RUN_ID: ${{ inputs.build_run_id }}
       ZIP_SHA256: ${{ inputs.zip_sha256 }}
       READY: ${{ vars.DEV_PHASE6_READY }}
@@ -48,7 +46,7 @@ jobs:
       - name: Require development configuration
         working-directory: ${{ runner.temp }}
         run: |
-          [[ "$READY" == true && -n "$FRONTEND_ORIGIN" && -n "$WORKER_ORIGIN" ]]
+          [[ "$READY" == true ]]
           [[ "$ROLE_ARN" == 'arn:aws:iam::718468742783:role/ZepDocx-GitHubDevDeploy' ]]
       - name: Verify build provenance
         working-directory: ${{ runner.temp }}
@@ -82,8 +80,7 @@ jobs:
         run: |
           (cd "$RUNNER_TEMP/zep-release" && printf '%s  zep-docx-lambda.zip\n' "$ZIP_SHA256" | sha256sum --check --strict)
           npm run synth -- ZepDocxDevApiStack --no-lookups --quiet \
-            -c "lambdaZip=$RUNNER_TEMP/zep-release/zep-docx-lambda.zip" \
-            -c "frontendOrigin=$FRONTEND_ORIGIN" -c "workerOrigin=$WORKER_ORIGIN"
+            -c "lambdaZip=$RUNNER_TEMP/zep-release/zep-docx-lambda.zip"
       - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           aws-region: us-east-1

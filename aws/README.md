@@ -1,92 +1,59 @@
-# Zep Docx development API infrastructure
+﻿# Zep Docx development Lambda smoke test
 
-This CDK project lives in the backend Git repository. `ZepDocxDevApiStack` targets `us-east-1`. The stack defines an x86_64 Node.js 24 Lambda, an HTTP API with a `$default` stage and payload format 2.0, and two 14-day CloudWatch log groups. Both the Lambda and its HTTP integration have a 29-second timeout. The Lambda uses 1024 MiB of memory, 512 MiB of ephemeral storage, and a dedicated role. The initial reserved concurrency is two. Set it with `reservedConcurrency` after checking database headroom for the API, workers, and any overlapping deployments. The app uses one pool connection per execution environment.
+`ZepDocxDevApiStack` deploys a Node.js 24 x86_64 Lambda in `us-east-1` with 1024 MiB memory, a 29-second timeout, `DB_POOL_MAX=1`, no reserved concurrency, and an HTTP API throttled to 2 requests/second with burst 2. Only `GET /health`, `GET /health/db`, and `POST /graphql` reach Lambda. The Lambda-specific Express app does not initialize the job runtime. GraphQL accepts only `{ health { success } }`; it rejects mutations, batching, and all other operations. Other paths return 404. The database check requires a bearer token and returns only connectivity status from `SELECT 1`.
 
-API Gateway forwards the homepage, GraphQL, health, OAuth, and versioned public REST routes. Paths outside this list receive a Gateway 404. The stage has no catch-all route, so the internal QStash callbacks and legacy cron endpoint never reach this Lambda through the gateway. Express handles credentialed CORS, request validation, and authentication for the forwarded routes. Gateway access logs record the Gateway request ID, route key, status, and latency. They omit raw paths, query strings, headers, and bodies.
+The existing Vercel and standalone Express app are unchanged. This smoke-test app disables email and storage, does not expose write-capable application routes, and performs no migrations or startup writes. It temporarily connects to the existing Neon database only after the database owner authorizes the pooled URL and credentials. Do not use production credentials without that authorization. Keep the database role read-only if the owner authorizes that option. Prisma migration baseline work is deferred to RDS integration.
 
-## Build and synthesize
+## Synthesize and test
 
-1. From the backend Git root, run `bash scripts/package-lambda.sh` on the pinned x86_64 Amazon Linux 2023 SAM image in `.github/workflows/deploy-development.yml`. The script validates and generates Prisma, compiles the handler, tests native Argon2 and REST health, verifies fonts and ZIP integrity, and enforces the 250 MiB uncompressed limit. The default output is `dist/zep-docx-lambda.zip`.
-2. In `aws/`, run `npm ci`, `npm run typecheck`, and `npm test`. The CDK assertions use an empty ZIP fixture.
-3. Synthesize with the verified ZIP and isolated development HTTPS origins. `lambdaZip` is optional when using the packaging script's default output.
+From `aws/`, use the verified ZIP path for synthesis. Do not publish CDK assets until deployment is approved.
 
 ```bash
-npm run synth -- --no-lookups \
-  -c frontendOrigin=https://frontend.dev.example.test \
-  -c workerOrigin=https://worker.dev.example.test \
-  -c reservedConcurrency=2
+npm ci
+npm test
+npm run synth -- --no-lookups -c "lambdaZip=../dist/zep-docx-lambda.zip"
 ```
 
-The cloud assembly uses CDK file asset staging. Publish application assets only during an approved Phase 6 deployment. Use the fixture exclusively for local synthesis.
+Run the backend focused test with `npm test -- src/lambda-app.test.ts` from the backend root. The Linux release ZIP must be built on `main` using **Build development Lambda ZIP**. Deployment verifies the build run, commit, artifact name, and reviewed SHA-256 before CDK synthesis and deployment.
 
-## Development configuration
+## Development secret and preflight
 
-Use an existing Secrets Manager secret named `zep-docx/dev/api` in the target account and region. Its JSON keys are `DATABASE_URL`, `JWT_SECRET`, `INVITATION_ENCRYPTION_KEY`, `QSTASH_TOKEN`, `QSTASH_CURRENT_SIGNING_KEY`, and `QSTASH_NEXT_SIGNING_KEY`. Use only the isolated development database and QStash configuration. The JWT secret must be 128 hexadecimal characters and the invitation encryption key must be 64 hexadecimal characters. Keep those keys consistent across the dev API and worker when their workflows require it.
+Use the existing Secrets Manager secret `zep-docx/dev/api` in account `718468742783`, region `us-east-1`, with JSON fields:
 
-CloudFormation resolves versionless references when it updates the function configuration. The synthesized template and GitHub build receive only references. Lambda receives the resolved settings at startup, so the existing import-time validation remains in charge and no runtime secret reader is required. Limit access to Lambda configuration and environment inspection. A secret-only rotation does not refresh Lambda automatically. Couple rotation to a function configuration update and verify warm execution environments and database connections afterward.
+- `DATABASE_URL`: authorized pooled Neon URL, with `connection_limit=1` (do not run Prisma migrations).
+- `JWT_SECRET`: fresh 128-character hexadecimal key.
+- `INVITATION_ENCRYPTION_KEY`: fresh 64-character hexadecimal key.
+- `DB_HEALTH_TOKEN`: fresh random bearer token for the read-only connectivity probe.
 
-Before deployment, run the preflight below using a profile authorized to read the development secret. It resolves the synthesized environment in memory, runs the backend environment validator, and reports only the UTF-8 byte count and validation result. The limit is 4 KiB. Use the default Secrets Manager key (`aws/secretsmanager`), or obtain approval for a key-scoped `kms:Decrypt` grant if a customer-managed key is required.
+Generate the three application/probe keys with a cryptographic random generator and enter the secret through an authenticated local AWS session; never put values in chat, shell history, build logs, or Git. Do not reuse production JWT or invitation keys. No QStash fields are required. If database owner authorization or secure URL access is unavailable, stop before setting readiness and request that input.
 
-`frontendOrigin` supplies the Express CORS default. Use same-site HTTPS hostnames for browser session testing with the existing SameSite default. `workerOrigin` must be an isolated worker deployment pointing to the same development database and dev QStash settings. Keep the dev reconciliation schedule at that worker host and submit only isolated test jobs. This foundation disables direct email, object storage, and optional OAuth provider configuration on the API. Those integrations need separate development settings before their live flows can be exercised. Use a reachable development PostgreSQL endpoint for this non-VPC stack.
-
-## GitHub environment setup
-
-In repository `haseeb9678/Zep-Docx-Api`, configure **Settings → Environments → development** with `haseeb9678` as the sole **Required reviewer**. Leave **Prevent self-review** unchecked and **Allow administrators to bypass configured protection rules** unchecked. Under **Selected branches and tags**, allow only the **Branch** rule `main`. The owner manually dispatches the workflow and then approves the pending `development` job through **Review deployments**. [GitHub environment protection](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments)
-
-Set these environment variables under `development`.
-
-| Variable | Value |
-| --- | --- |
-| `DEV_AWS_ROLE_ARN` | `arn:aws:iam::718468742783:role/ZepDocx-GitHubDevDeploy` |
-| `DEV_FRONTEND_ORIGIN` | Exact isolated development frontend HTTPS origin |
-| `DEV_WORKER_ORIGIN` | Exact isolated worker HTTPS origin |
-| `DEV_PHASE6_READY` | `false` until the preflight passes for the release |
-
-From the backend root, verify the saved GitHub settings before activating or restoring the role's exact repository and environment trust. Its only permissions are the two scoped assumptions in `aws/iam/github-dev-assume-bootstrap.json`. The workflow runs the same GitHub protection check before AWS authentication.
+After the secret is authorized and populated, build the backend and synthesize the reviewed Linux ZIP. Run from the backend root with the approved AWS profile:
 
 ```bash
-node aws/scripts/check-dev-github.mjs && \
-aws iam update-assume-role-policy --profile zep-docx-dev --region us-east-1 \
-  --role-name ZepDocx-GitHubDevDeploy \
-  --policy-document file://aws/iam/github-dev-trust.json
+node aws/scripts/check-dev-github.mjs
+node aws/scripts/check-dev-environment.mjs aws/cdk.out/ZepDocxDevApiStack.template.json zep-docx-dev
 ```
 
-## Phase 5 authentication test
+The preflight verifies account, required secret fields and formats, application environment validation, restricted Lambda settings, and the 4 KiB environment limit. Keep the GitHub environment variable `DEV_PHASE6_READY=false` until it passes.
 
-GitHub includes the immutable owner and repository IDs in this repository's OIDC subject. For an STS denial, compare the CloudTrail event's federated principal with the exact audience and subject in `aws/iam/github-dev-trust.json`.
+## Deployment and verification
 
-Once the workflow is on `main`, open **Actions → Verify development AWS OIDC → Run workflow**, select `main`, and approve the pending `development` job as `haseeb9678`. Keep `DEV_PHASE6_READY=false`. The test needs only `DEV_AWS_ROLE_ARN` from the environment. Its 15-minute session is limited to STS caller identity, and the workflow checks the account and exact assumed-role session ARN.
+After the code changes are merged to `main`, manually build one Linux ZIP and record its run ID, commit SHA, artifact ID, seven-day retention, and checksum. Run preflight against that release's synthesized template. Review the CDK diff and approve the deployment explicitly before setting `DEV_PHASE6_READY=true`. Manually dispatch **Deploy development API** on `main` with the matching build run ID and SHA-256, then approve the `development` environment. The workflow deploys `ZepDocxDevApiStack`, checks REST/GraphQL health, verifies that application routes and mutations are blocked, and uses the secret probe token to verify `SELECT 1`. It never runs migrations.
 
-## Phase 6 preflight and release
+The workflow prints the API Gateway HTTPS URL in the deployment outputs. A Postman collection can use:
 
-1. Run `node aws/scripts/check-dev-github.mjs` from the backend Git root and confirm a passing Server CI run for the release commit on `main`. Prepare a reachable TLS-enabled development PostgreSQL database and a development-only application database user. Confirm the database already has the matching schema using the approved Phase 6 database process. Check that the separate worker uses the same development database and QStash settings. Keep reconciliation and callbacks on that worker and verify that it accepts signed development QStash deliveries.
-2. Verify `CDKToolkit` and `/cdk-bootstrap/hnb659fds/version` in account `718468742783`, `us-east-1`. Run `aws lambda get-account-settings --profile zep-docx-dev --region us-east-1 --query AccountLimit.UnreservedConcurrentExecutions`. Obtain at least 102 unreserved slots for the reservation of two. The Phase 5 check returned 10. If `AWSServiceRoleForAPIGateway` is absent, have an AWS administrator create it once with `aws iam create-service-linked-role --aws-service-name ops.apigateway.amazonaws.com --profile zep-docx-dev --region us-east-1`. [Lambda reserved concurrency](https://docs.aws.amazon.com/lambda/latest/dg/configuration-concurrency.html) · [API Gateway service-linked role](https://docs.aws.amazon.com/apigateway/latest/developerguide/using-service-linked-roles.html)
-3. On `main`, manually run **Build development Lambda ZIP** with `DEV_PHASE6_READY=false`. Record the run ID and ZIP SHA-256 from the build summary. Download and extract its GitHub artifact, verify the ZIP digest, and synthesize with that ZIP and the actual development origins. The PR build checks packaging. Deployment accepts only a successful manual main build for the same commit. Create `zep-docx/dev/api` with the settings above and run the environment preflight on the synthesized template from a workstation with the backend built.
+- `GET {{apiUrl}}/health`
+- `POST {{apiUrl}}/graphql` with `Content-Type: application/json` and body `{"query":"{ health { success } }"}`
+- `GET {{apiUrl}}/health/db` with `Authorization: Bearer {{dbHealthToken}}`
 
-   ```bash
-   node aws/scripts/check-dev-environment.mjs \
-     aws/cdk.out/ZepDocxDevApiStack.template.json zep-docx-dev
-   ```
+Do not store the probe token in a shared collection. Also verify the existing Vercel health endpoint remains healthy. Review Lambda and API Gateway CloudWatch logs and Lambda duration/memory metrics after smoke tests. Reset `DEV_PHASE6_READY=false` after deployment verification. No Lambda or API Gateway resources should be created before the deployment approval.
 
-4. After preflight and explicit deployment approval, set `DEV_PHASE6_READY=true`. Dispatch **Deploy development API** on `main` with the reviewed `build_run_id`, `zip_sha256` and `phase6_ready=true`. Approve the `development` job as `haseeb9678`. The job checks build provenance and the reviewed digest before authenticating to AWS, diffing, deploying and checking health. If the artifact expires or main changes, build again and review the new artifact.
-5. After deployment, verify browser sessions and CORS from the development frontend, rejection of internal callback paths through the gateway, and one development job through the separate worker. Retain the approved assembly and ZIP or archive their release inputs for rollback.
+## Remaining manual actions
 
-## Future production approval
+1. Obtain database owner authorization for temporary access to the existing pooled Neon database and for the exact secret entry method. Do not use production credentials without it.
+2. Populate or update `zep-docx/dev/api` securely with the four fields above; generate fresh keys locally.
+3. Run the focused tests, CDK assertions/synthesis, and preflight after the changes are on `main`; confirm `DEV_PHASE6_READY` stays false.
+4. Review the synthesized diff and release provenance, then provide one explicit approval for deployment. Only then activate readiness and dispatch the approved deployment workflow.
+5. After the smoke test, reset readiness and proceed to the dedicated RDS integration/migration-baseline phase.
 
-Production requires a separate protected environment and OIDC role, an independent required reviewer, **Prevent self-review** enabled, and administrator bypass disabled. The production reviewer must be different from the person who dispatches the deployment.
-
-## Estimated cost and rollback
-
-At 100,000 requests per month, 300 ms average billed Lambda duration at 1 GiB, and 0.25 GB of logs ingested, the first-tier on-demand estimate before free allowances is about **$0.75/month** for API Gateway, Lambda, and log ingestion. Add about **$0.40/month** for a separately billed development secret plus small charges for log retention, secret reads on deployment, and bootstrap asset storage. Three retained 64 MiB ZIPs are roughly 0.19 GiB of asset storage. These assumptions exclude data transfer and the existing database, worker, storage, and provider charges. [API Gateway pricing](https://aws.amazon.com/api-gateway/pricing/) · [Lambda pricing](https://aws.amazon.com/lambda/pricing/) · [CloudWatch pricing](https://aws.amazon.com/cloudwatch/pricing/) · [Secrets Manager pricing](https://aws.amazon.com/secrets-manager/pricing/) · [S3 pricing](https://aws.amazon.com/s3/pricing/)
-
-After a failed update, confirm CloudFormation rollback status. After a successful update with a regression, restore the previous verified assembly and its staged ZIP under the same release approval. From `aws/`, use an authorized operator profile and the previous assembly directory.
-
-```bash
-npx --no-install cdk diff ZepDocxDevApiStack --app "$PREVIOUS_ASSEMBLY" \
-  --method=change-set --profile zep-docx-dev
-npx --no-install cdk deploy ZepDocxDevApiStack --app "$PREVIOUS_ASSEMBLY" \
-  --profile zep-docx-dev --outputs-file rollback-outputs.json
-bash scripts/check-dev-api.sh rollback-outputs.json
-```
-
-Direct traffic back to the prior endpoint if needed. Coordinate secret and database compatibility separately. Stack deletion retains the two named log groups with 14-day event retention.
+Independent approval by a reviewer other than the deployer remains a future production requirement. Production also needs its own protected environment and exact OIDC trust.
