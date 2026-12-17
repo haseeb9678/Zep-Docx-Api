@@ -1,0 +1,192 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ManageDevelopmentLambda",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:CreateFunction",
+        "lambda:DeleteFunction",
+        "lambda:GetFunction",
+        "lambda:GetFunctionConfiguration",
+        "lambda:UpdateFunctionCode",
+        "lambda:UpdateFunctionConfiguration",
+        "lambda:AddPermission",
+        "lambda:RemovePermission",
+        "lambda:GetPolicy",
+        "lambda:PutFunctionConcurrency",
+        "lambda:DeleteFunctionConcurrency",
+        "lambda:GetFunctionConcurrency",
+        "lambda:TagResource",
+        "lambda:UntagResource",
+        "lambda:ListTags"
+      ],
+      "Resource": "arn:aws:lambda:us-east-1:718468742783:function:zep-docx-dev-api"
+    },
+    {
+      "Sid": "ManageRegionalHttpApi",
+      "Effect": "Allow",
+      "Action": [
+        "apigateway:GET",
+        "apigateway:POST",
+        "apigateway:PUT",
+        "apigateway:PATCH",
+        "apigateway:DELETE"
+      ],
+      "Resource": [
+        "arn:aws:apigateway:us-east-1::/apis",
+        "arn:aws:apigateway:us-east-1::/apis/*",
+        "arn:aws:apigateway:us-east-1::/tags/*"
+      ]
+    },
+    {
+      "Sid": "ManageApplicationLogGroups",
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogGroup",
+        "logs:DeleteLogGroup",
+        "logs:PutRetentionPolicy",
+        "logs:DeleteRetentionPolicy",
+        "logs:TagResource",
+        "logs:UntagResource",
+        "logs:ListTagsForResource",
+        "logs:TagLogGroup",
+        "logs:UntagLogGroup",
+        "logs:ListTagsLogGroup"
+      ],
+      "Resource": [
+        "arn:aws:logs:us-east-1:718468742783:log-group:/aws/lambda/zep-docx-dev-api",
+        "arn:aws:logs:us-east-1:718468742783:log-group:/aws/lambda/zep-docx-dev-api:*",
+        "arn:aws:logs:us-east-1:718468742783:log-group:/aws/apigateway/zep-docx-dev-api",
+        "arn:aws:logs:us-east-1:718468742783:log-group:/aws/apigateway/zep-docx-dev-api:*"
+      ]
+    },
+    {
+      "Sid": "ManageGatewayLogDelivery",
+      "Effect": "Allow",
+      "Action": [
+        "logs:DescribeLogGroups",
+        "logs:CreateLogDelivery",
+        "logs:GetLogDelivery",
+        "logs:UpdateLogDelivery",
+        "logs:DeleteLogDelivery",
+        "logs:ListLogDeliveries",
+        "logs:PutResourcePolicy",
+        "logs:DescribeResourcePolicies"
+      ],
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "us-east-1"
+        }
+      }
+    },
+    {
+      "Sid": "CreateBoundedLambdaRole",
+      "Effect": "Allow",
+      "Action": "iam:CreateRole",
+      "Resource": "arn:aws:iam::718468742783:role/ZepDocxDevApiStack-ApiExecutionRole*",
+      "Condition": {
+        "StringEquals": {
+          "iam:PermissionsBoundary": "arn:aws:iam::718468742783:policy/ZepDocx-DevLambdaBoundary"
+        }
+      }
+    },
+    {
+      "Sid": "ManageApplicationRole",
+      "Effect": "Allow",
+      "Action": [
+        "iam:GetRole",
+        "iam:DeleteRole",
+        "iam:GetRolePolicy",
+        "iam:PutRolePolicy",
+        "iam:DeleteRolePolicy",
+        "iam:ListRolePolicies",
+        "iam:ListAttachedRolePolicies",
+        "iam:TagRole",
+        "iam:UntagRole"
+      ],
+      "Resource": "arn:aws:iam::718468742783:role/ZepDocxDevApiStack-ApiExecutionRole*"
+    },
+    {
+      "Sid": "PassLambdaExecutionRole",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "arn:aws:iam::718468742783:role/ZepDocxDevApiStack-ApiExecutionRole*",
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": "lambda.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Sid": "ReadDeploymentAssets",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:GetObjectVersion"
+      ],
+      "Resource": "arn:aws:s3:::cdk-hnb659fds-assets-718468742783-us-east-1/*"
+    },
+    {
+      "Sid": "ReadDevelopmentSecrets",
+      "Effect": "Allow",
+      "Action": [
+        "secretsmanager:GetSecretValue",
+        "secretsmanager:DescribeSecret"
+      ],
+      "Resource": "arn:aws:secretsmanager:us-east-1:718468742783:secret:zep-docx/dev/api-??????"
+    },
+    {
+      "Effect": "Allow",
+      "Sid": "ReadDevelopmentLambdaConfiguration",
+      "Resource": "arn:aws:lambda:us-east-1:718468742783:function:zep-docx-dev-api",
+      "Action": [
+        "lambda:GetFunctionCodeSigningConfig",
+        "lambda:GetFunctionRecursionConfig",
+        "lambda:GetRuntimeManagementConfig",
+        "lambda:GetFunctionScalingConfig"
+      ]
+    },
+    {
+      "Effect": "Allow",
+      "Sid": "ReadDevelopmentLogDataProtectionPolicies",
+      "Resource": [
+        "arn:aws:logs:us-east-1:718468742783:log-group:/aws/lambda/zep-docx-dev-api",
+        "arn:aws:logs:us-east-1:718468742783:log-group:/aws/lambda/zep-docx-dev-api:*",
+        "arn:aws:logs:us-east-1:718468742783:log-group:/aws/apigateway/zep-docx-dev-api",
+        "arn:aws:logs:us-east-1:718468742783:log-group:/aws/apigateway/zep-docx-dev-api:*"
+      ],
+      "Action": "logs:GetDataProtectionPolicy"
+    },
+    {
+      "Effect": "Allow",
+      "Sid": "ReadRegionalLogIndexPolicies",
+      "Resource": "*",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "us-east-1"
+        }
+      },
+      "Action": "logs:DescribeIndexPolicies"
+    },
+    {
+      "Effect": "Allow",
+      "Action": [
+        "ssm:GetParameters"
+      ],
+      "Resource": "arn:aws:ssm:us-east-1:718468742783:parameter/cdk-bootstrap/hnb659fds/version"
+    },
+    {
+      "Sid": "AllowStageTagOnCreate",
+      "Effect": "Allow",
+      "Action": "apigateway:TagResource",
+      "Resource": "arn:aws:apigateway:us-east-1::/apis/*/stages",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestedRegion": "us-east-1"
+        }
+      }
+    }
+  ]
+}
