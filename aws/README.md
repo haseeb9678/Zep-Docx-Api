@@ -38,7 +38,7 @@ The preflight verifies account, required secret fields and formats, application 
 
 ## Deployment and verification
 
-After the code changes are merged to `main`, manually build one Linux ZIP and record its run ID, commit SHA, artifact ID, seven-day retention, and checksum. Run preflight against that release's synthesized template. Review the CDK diff and approve the deployment explicitly before setting `DEV_PHASE6_READY=true`. Manually dispatch **Deploy development API** on `main` with the matching build run ID and SHA-256, then approve the `development` environment. The workflow deploys `ZepDocxDevApiStack`, checks REST/GraphQL health, verifies that application routes and mutations are blocked, and uses the secret probe token to verify `SELECT 1`. It never runs migrations.
+After the code changes are merged to `main`, manually build one Linux ZIP and record its run ID, commit SHA, artifact ID, seven-day retention, and checksum. Run preflight against that release's synthesized template. Review the CDK diff and approve the deployment explicitly before setting `DEV_PHASE6_READY=true`. Manually dispatch **Deploy development API** on `main` with the matching build run ID and SHA-256, then approve the `development` environment. The workflow deploys `ZepDocxDevApiStack` and verifies public REST/GraphQL health plus blocked mutations, batching, unrelated GraphQL operations, and application REST routes. It does not read Secrets Manager and does not run migrations.
 
 The workflow prints the API Gateway HTTPS URL in the deployment outputs. A Postman collection can use:
 
@@ -46,14 +46,22 @@ The workflow prints the API Gateway HTTPS URL in the deployment outputs. A Postm
 - `POST {{apiUrl}}/graphql` with `Content-Type: application/json` and body `{"query":"{ health { success } }"}`
 - `GET {{apiUrl}}/health/db` with `Authorization: Bearer {{dbHealthToken}}`
 
-Do not store the probe token in a shared collection. Also verify the existing Vercel health endpoint remains healthy. Review Lambda and API Gateway CloudWatch logs and Lambda duration/memory metrics after smoke tests. Reset `DEV_PHASE6_READY=false` after deployment verification. No Lambda or API Gateway resources should be created before the deployment approval.
+Do not store the probe token in a shared collection. The workflow intentionally does not fetch the probe token or perform the authenticated database check. To verify connectivity manually with the authorized AWS profile, run this locally and do not enable shell tracing or save the token in a collection:
 
-## Remaining manual actions
+```bash
+api='https://<api-id>.execute-api.us-east-1.amazonaws.com'
+db_token=$(aws secretsmanager get-secret-value --profile zep-docx-dev --region us-east-1 \
+  --secret-id zep-docx/dev/api --query SecretString --output text \
+  | jq -er '.DB_HEALTH_TOKEN')
+curl --fail --silent --show-error -H "Authorization: Bearer $db_token" "$api/health/db" \
+  | jq -e '.success == true'
+unset db_token
+```
 
-1. Obtain database owner authorization for temporary access to the existing pooled Neon database and for the exact secret entry method. Do not use production credentials without it.
-2. Populate or update `zep-docx/dev/api` securely with the four fields above; generate fresh keys locally.
-3. Run the focused tests, CDK assertions/synthesis, and preflight after the changes are on `main`; confirm `DEV_PHASE6_READY` stays false.
-4. Review the synthesized diff and release provenance, then provide one explicit approval for deployment. Only then activate readiness and dispatch the approved deployment workflow.
-5. After the smoke test, reset readiness and proceed to the dedicated RDS integration/migration-baseline phase.
+The protected `SELECT 1` check succeeded against the deployed development API on 2026-12-17. See [Phase 6 completion report](PHASE6_COMPLETION.md) for the deployed endpoint, live results, IAM stage-tag discrepancy, and observed Lambda metrics. Reset `DEV_PHASE6_READY=false` after deployment verification. No Lambda or API Gateway resources should be created before deployment approval.
+
+## Phase 6 follow-up
+
+The first development Lambda deployment and protected database connectivity smoke test are complete. Keep `DEV_PHASE6_READY=false` outside an explicitly approved deployment run. The temporary Neon connection, Prisma baseline, and migration work are deferred to the dedicated RDS integration phase. Independent reviewer approval, a separate protected environment, and exact OIDC trust are required for production.
 
 Independent approval by a reviewer other than the deployer remains a future production requirement. Production also needs its own protected environment and exact OIDC trust.
