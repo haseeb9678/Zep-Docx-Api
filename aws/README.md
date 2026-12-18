@@ -48,7 +48,7 @@ unset RDS_MIGRATION_PASSWORD RDS_RUNTIME_PASSWORD
 
 The fresh baseline replays the preserved SQL in one transaction, applying `20261204141826_phase_8_mig` after the finalization revision foreign key exists. It includes the historical constraints, indexes, triggers and functions. Prisma records the original migration names and checksums with `migrate resolve`. A matching database receipt allows the ledger step to resume after interruption. The initializer checks migration status and compares the result with the Prisma schema. Future deployments use the restricted migration login and `prisma migrate deploy --config prisma7.config.ts`. To author migrations with this history, generate the diff from a disposable database initialized with the baseline, then review and test the additive SQL on that fixture. Investigate a failed baseline before enabling deployment.
 
-Remove the VPC CloudShell environment, staging object and temporary S3 endpoint. Remove the migration group's temporary HTTPS egress and retain its PostgreSQL access for approved migration sessions.
+Remove the VPC CloudShell environment, staging object, temporary S3 endpoint and both temporary migration-group paths. Confirm the RDS security group has only the application rule and delete the migration group once its network interface is released. Reauthorize a dedicated migration group for future approved migration sessions.
 
 ## Secrets and deployment preflight
 
@@ -63,11 +63,11 @@ npm run synth -- --no-lookups -c "lambdaZip=../dist/zep-docx-lambda.zip" \
   -c "rdsApplicationSecurityGroupId=$app_sg"
 ```
 
-From the backend root, run the following with the approved AWS profile and group ID:
+From the backend root, run the following with the approved AWS profile:
 
 ```bash
 node aws/scripts/check-dev-github.mjs
-node aws/scripts/check-dev-environment.mjs aws/cdk.out/ZepDocxDevApiStack.template.json zep-docx-dev "$migration_sg"
+node aws/scripts/check-dev-environment.mjs aws/cdk.out/ZepDocxDevApiStack.template.json zep-docx-dev
 ```
 
 Preflight verifies the private RDS target, security-group rules, selected subnets, runtime URL and CA, restricted application settings, and Lambda's 4 KiB environment limit. Review the live non-executing CDK change-set diff. Expect only the existing Lambda's VPC, environment and release asset changes and its role's inline policy addition. Preserve the API and function identities.

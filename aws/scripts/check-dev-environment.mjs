@@ -8,9 +8,9 @@ function fail(message) {
     process.exit(1);
 }
 
-const [templatePath, profile, migrationGroupId] = process.argv.slice(2);
-if (!templatePath || !profile || !migrationGroupId) {
-    fail("Usage: node aws/scripts/check-dev-environment.mjs <template.json> <aws-profile> <migration-security-group>");
+const [templatePath, profile] = process.argv.slice(2);
+if (!templatePath || !profile) {
+    fail("Usage: node aws/scripts/check-dev-environment.mjs <template.json> <aws-profile>");
 }
 
 const aws = (args) => spawnSync("aws", [
@@ -35,7 +35,7 @@ try {
     fail("The synthesized development Lambda environment could not be read.");
 }
 try {
-    checkRdsNetwork(lambda, migrationGroupId, awsJson);
+    checkRdsNetwork(lambda, awsJson);
 } catch (error) {
     fail(error.message);
 }

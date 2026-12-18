@@ -7,11 +7,10 @@ const isDatabaseRule = (rule, peer) =>
     (!rule.UserIdGroupPairs[0].UserId || rule.UserIdGroupPairs[0].UserId === database.account) &&
     !rule.IpRanges?.length && !rule.Ipv6Ranges?.length && !rule.PrefixListIds?.length;
 
-export function checkRdsNetwork(lambda, migrationGroupId, awsJson) {
+export function checkRdsNetwork(lambda, awsJson) {
     const { SecurityGroupIds, SubnetIds, Ipv6AllowedForDualStack } = lambda.VpcConfig ?? {};
     const [appGroupId] = SecurityGroupIds ?? [];
-    if (SecurityGroupIds?.length !== 1 || !isGroupId(appGroupId) || !isGroupId(migrationGroupId) ||
-        new Set([appGroupId, migrationGroupId, database.databaseSecurityGroupId]).size !== 3 ||
+    if (SecurityGroupIds?.length !== 1 || !isGroupId(appGroupId) || appGroupId === database.databaseSecurityGroupId ||
         Ipv6AllowedForDualStack !== false || JSON.stringify(SubnetIds) !== JSON.stringify(database.subnetIds)) {
         throw new Error("Expected the approved Lambda VPC groups and subnets.");
     }
@@ -44,20 +43,15 @@ export function checkRdsNetwork(lambda, migrationGroupId, awsJson) {
     }
 
     const { SecurityGroups: groups } = awsJson([
-        "ec2", "describe-security-groups", "--group-ids", appGroupId, migrationGroupId, database.databaseSecurityGroupId,
+        "ec2", "describe-security-groups", "--group-ids", appGroupId, database.databaseSecurityGroupId,
     ]);
     const appGroup = groups.find(group => group.GroupId === appGroupId);
-    const migrationGroup = groups.find(group => group.GroupId === migrationGroupId);
     const databaseGroup = groups.find(group => group.GroupId === database.databaseSecurityGroupId);
-    const databasePeers = databaseGroup?.IpPermissions.flatMap(rule =>
-        (rule.UserIdGroupPairs ?? []).map(peer => ({ ...rule, UserIdGroupPairs: [peer] }))) ?? [];
-    if (!databaseGroup || groups.length !== 3 ||
+    if (!databaseGroup || !appGroup || groups.length !== 2 ||
         groups.some(group => group.VpcId !== database.vpcId || group.OwnerId !== database.account) ||
-        [appGroup, migrationGroup].some(group => !group || group.IpPermissions.length ||
-            group.IpPermissionsEgress.length !== 1 ||
-            !isDatabaseRule(group.IpPermissionsEgress[0], database.databaseSecurityGroupId)) ||
-        databasePeers.length !== 2 || databaseGroup.IpPermissions.some(rule => !rule.UserIdGroupPairs?.length) ||
-        ![appGroupId, migrationGroupId].every(id => databasePeers.some(rule => isDatabaseRule(rule, id)))) {
-        throw new Error("RDS ingress and client egress must use only the authorized security groups on port 5432.");
+        appGroup.IpPermissions.length || appGroup.IpPermissionsEgress.length !== 1 ||
+        !isDatabaseRule(appGroup.IpPermissionsEgress[0], database.databaseSecurityGroupId) ||
+        databaseGroup.IpPermissions.length !== 1 || !isDatabaseRule(databaseGroup.IpPermissions[0], appGroupId)) {
+        throw new Error("RDS ingress and Lambda egress must use only the reviewed application path after migration access is removed.");
     }
 }
