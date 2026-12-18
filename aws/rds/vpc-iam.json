@@ -1,0 +1,34 @@
+{
+    "boundaryStatement": {
+        "Sid": "AllowLambdaVpcInterfacesInRegion",
+        "Effect": "Allow",
+        "Action": [
+            "ec2:CreateNetworkInterface",
+            "ec2:DescribeNetworkInterfaces",
+            "ec2:DescribeSubnets",
+            "ec2:DeleteNetworkInterface",
+            "ec2:AssignPrivateIpAddresses",
+            "ec2:UnassignPrivateIpAddresses"
+        ],
+        "Resource": "*",
+        "Condition": { "StringEquals": { "aws:RequestedRegion": "us-east-1" } }
+    },
+    "cloudFormationInlinePolicy": {
+        "Version": "2012-10-17",
+        "Statement": [
+            {
+                "Sid": "InspectDevelopmentLambdaVpcInRegion",
+                "Effect": "Allow",
+                "Action": [
+                    "ec2:DescribeSecurityGroups",
+                    "ec2:GetSecurityGroupsForVpc",
+                    "ec2:DescribeSubnets",
+                    "ec2:DescribeVpcs",
+                    "ec2:DescribeNetworkInterfaces"
+                ],
+                "Resource": "*",
+                "Condition": { "StringEquals": { "aws:RequestedRegion": "us-east-1" } }
+            }
+        ]
+    }
+}

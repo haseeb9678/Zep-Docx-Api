@@ -166,3 +166,48 @@ test("uses development settings and dynamic references without creating other se
         template.resourceCountIs(type, 0);
     }
 });
+
+test("attaches the existing Lambda to RDS without changing the public API", () => {
+    const rdsApp = new App({ analyticsReporting: false });
+    const rdsTemplate = Template.fromStack(new DevApiStack(rdsApp, "ZepDocxDevApiStack", {
+        env: { region: "us-east-1" },
+        lambdaZip: fixtureZip,
+        rdsApplicationSecurityGroupId: "sg-0123456789abcdef0",
+    }));
+    const oldResources = template.toJSON().Resources;
+    const resources = rdsTemplate.toJSON().Resources;
+    assert.deepEqual(Object.keys(resources).sort(), Object.keys(oldResources).sort());
+    for (const [id, resource] of Object.entries(oldResources)) {
+        if ((resource as { Type: string }).Type.startsWith("AWS::ApiGatewayV2::")) {
+            assert.deepEqual(resources[id], resource);
+        }
+    }
+    rdsTemplate.hasResourceProperties("AWS::Lambda::Function", {
+        FunctionName: "zep-docx-dev-api",
+        VpcConfig: {
+            SecurityGroupIds: ["sg-0123456789abcdef0"],
+            SubnetIds: ["subnet-082e7ead4d5212e29", "subnet-07370269483b4ebfe"],
+            Ipv6AllowedForDualStack: false,
+        },
+        Environment: {
+            Variables: {
+                DATABASE_URL: "{{resolve:secretsmanager:zep-docx/dev/api:SecretString:RDS_DATABASE_URL::}}",
+                JWT_SECRET: "{{resolve:secretsmanager:zep-docx/dev/api:SecretString:JWT_SECRET::}}",
+                DB_POOL_MAX: "1",
+                RDS_DATABASE_NAME: "zep_docx",
+                RDS_DATABASE_USER: "zep_docx_runtime",
+            },
+        },
+    });
+    rdsTemplate.hasResourceProperties("AWS::IAM::Role", {
+        Policies: Match.arrayWith([Match.objectLike({
+            PolicyName: "ManageVpcInterfaces",
+            PolicyDocument: {
+                Statement: Match.arrayWith([Match.objectLike({
+                    Effect: "Deny",
+                    Condition: { ArnEquals: { "lambda:SourceFunctionArn": Match.anyValue() } },
+                })]),
+            },
+        })]),
+    });
+});

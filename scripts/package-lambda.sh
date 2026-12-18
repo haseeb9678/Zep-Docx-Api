@@ -20,6 +20,10 @@ done
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 output=${1:-"$root/dist/zep-docx-lambda.zip"}
 [[ $output = /* ]] || output="$PWD/$output"
+migration_output=${2:-}
+if [[ -n $migration_output && $migration_output != /* ]]; then
+    migration_output="$PWD/$migration_output"
+fi
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 
@@ -39,7 +43,16 @@ cp -R -- "$root"/{src,prisma} "$work/build/"
     find dist -type f -name '*.test.js' -delete
 )
 
+if [[ -n $migration_output ]]; then
+    mkdir -p -- "$work/build/aws/rds" "$(dirname -- "$migration_output")"
+    cp -- "$root/aws/rds/"{initialize.mjs,development.json,us-east-1-bundle.pem} "$work/build/aws/rds/"
+    cp -L -- "$(command -v node)" "$work/build/node"
+    tar -czf "$migration_output" -C "$work/build" node node_modules prisma prisma7.config.ts aws
+fi
+
 cp -R -- "$work/build/dist" "$root/assets" "$work/runtime/"
+mkdir -p -- "$work/runtime/aws/rds"
+cp -- "$root/aws/rds/us-east-1-bundle.pem" "$work/runtime/aws/rds/"
 cp -- "$root"/{package.json,package-lock.json} "$work/runtime/"
 (
     cd -- "$work/runtime"
@@ -49,6 +62,7 @@ cp -- "$root"/{package.json,package-lock.json} "$work/runtime/"
 
     test -f dist/lambda.js
     test -f dist/generated/prisma/client.js
+    test -s aws/rds/us-east-1-bundle.pem
     test -s assets/fonts/Allura-Regular.ttf
     test -s 'assets/fonts/Inter[opsz,wght].ttf'
     node --input-type=module <<'JS'
@@ -81,8 +95,8 @@ if (health.statusCode !== 200 || !JSON.parse(health.body).success) {
 JS
 
     export TZ=UTC LC_ALL=C
-    find dist assets node_modules package.json -exec touch -h -t 198001010000 {} +
-    find dist assets node_modules package.json -print | sort | zip -q -X -y "$work/lambda.zip" -@
+    find dist assets aws node_modules package.json -exec touch -h -t 198001010000 {} +
+    find dist assets aws node_modules package.json -print | sort | zip -q -X -y "$work/lambda.zip" -@
 )
 
 unzip -tq "$work/lambda.zip"

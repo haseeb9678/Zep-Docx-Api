@@ -27,6 +27,7 @@ import {
 
 import {
     Architecture,
+    CfnFunction,
     Code,
     Function,
     Runtime,
@@ -38,9 +39,12 @@ import {
 } from "aws-cdk-lib/aws-logs";
 
 import type { Construct } from "constructs";
+import database from "../rds/development.json";
+import vpcIam from "../rds/vpc-iam.json";
 
 interface DevApiStackProps extends StackProps {
     readonly lambdaZip: string;
+    readonly rdsApplicationSecurityGroupId?: string;
 }
 
 const functionName = "zep-docx-dev-api";
@@ -61,6 +65,7 @@ export class DevApiStack extends Stack {
         props: DevApiStackProps
     ) {
         super(scope, id, props);
+        const rdsApplicationSecurityGroupId = props.rdsApplicationSecurityGroupId;
 
         // ==========================================
         // 1. Lambda CloudWatch Log Group
@@ -96,6 +101,28 @@ export class DevApiStack extends Stack {
             permissionsBoundary: lambdaPermissionsBoundary,
 
             inlinePolicies: {
+                ...(rdsApplicationSecurityGroupId && {
+                    ManageVpcInterfaces: new PolicyDocument({
+                        statements: [
+                            PolicyStatement.fromJson(vpcIam.boundaryStatement),
+                            new PolicyStatement({
+                                effect: Effect.DENY,
+                                actions: vpcIam.boundaryStatement.Action,
+                                resources: ["*"],
+                                conditions: {
+                                    ArnEquals: {
+                                        "lambda:SourceFunctionArn": this.formatArn({
+                                            service: "lambda",
+                                            resource: "function",
+                                            resourceName: functionName,
+                                            arnFormat: ArnFormat.COLON_RESOURCE_NAME,
+                                        }),
+                                    },
+                                },
+                            }),
+                        ],
+                    }),
+                }),
                 WriteApiLogs: new PolicyDocument({
                     statements: [
                         new PolicyStatement({
@@ -165,6 +192,11 @@ export class DevApiStack extends Stack {
                 STORAGE_ENABLED: "false",
 
                 JOB_PROVIDER: "local",
+                ...(rdsApplicationSecurityGroupId && {
+                    RDS_DATABASE_HOST: database.host,
+                    RDS_DATABASE_NAME: database.database,
+                    RDS_DATABASE_USER: database.runtimeRole,
+                }),
 
                 // Lambda environment values are resolved
                 // by CloudFormation at deployment.
@@ -174,13 +206,23 @@ export class DevApiStack extends Stack {
                         SecretValue.secretsManager(
                             developmentSecret,
                             {
-                                jsonField: name,
+                                jsonField: rdsApplicationSecurityGroupId && name === "DATABASE_URL"
+                                    ? "RDS_DATABASE_URL" : name,
                             }
                         ).unsafeUnwrap(),
                     ])
                 ),
             },
         });
+
+        if (rdsApplicationSecurityGroupId) {
+            const functionResource = app.node.defaultChild as CfnFunction;
+            functionResource.vpcConfig = {
+                securityGroupIds: [rdsApplicationSecurityGroupId],
+                subnetIds: database.subnetIds,
+                ipv6AllowedForDualStack: false,
+            };
+        }
 
         // ==========================================
         // 5. HTTP API Gateway

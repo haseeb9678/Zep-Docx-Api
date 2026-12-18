@@ -10,7 +10,12 @@ if (process.env.CDK_DEFAULT_ACCOUNT && process.env.CDK_DEFAULT_ACCOUNT !== accou
 
 const zipPath: unknown = app.node.tryGetContext("lambdaZip") ?? resolve(__dirname, "../../../dist/zep-docx-lambda.zip");
 if (typeof zipPath !== "string" || extname(zipPath).toLowerCase() !== ".zip") {
-    throw new Error("Set CDK context lambdaZip to the Phase 3 Lambda ZIP.");
+    throw new Error("Set CDK context lambdaZip to the reviewed development Lambda ZIP.");
+}
+const rdsApplicationSecurityGroupId: unknown = app.node.tryGetContext("rdsApplicationSecurityGroupId");
+if (rdsApplicationSecurityGroupId !== undefined &&
+    (typeof rdsApplicationSecurityGroupId !== "string" || !/^sg-[0-9a-f]{17}$/.test(rdsApplicationSecurityGroupId))) {
+    throw new Error("Set rdsApplicationSecurityGroupId to the approved application security group ID.");
 }
 
 new DevApiStack(app, "ZepDocxDevApiStack", {
@@ -20,4 +25,5 @@ new DevApiStack(app, "ZepDocxDevApiStack", {
         lookupRoleArn: `arn:aws:iam::${account}:role/cdk-hnb659fds-deploy-role-${account}-us-east-1`,
     }),
     lambdaZip: resolve(zipPath),
+    rdsApplicationSecurityGroupId,
 });

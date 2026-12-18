@@ -27,14 +27,27 @@ jobs:
             --volume "$GITHUB_WORKSPACE:/src:ro" \
             --volume "$RUNNER_TEMP/zep-release:/release" \
             public.ecr.aws/sam/build-nodejs24.x:1.174.1@sha256:4fc2a90b48a8646d324b535be0ea730833912a52c9700ca73f46fc5c5350f171 \
-            /src/scripts/package-lambda.sh /release/zep-docx-lambda.zip
+            /src/scripts/package-lambda.sh /release/zep-docx-lambda.zip /release/zep-docx-rds-migrations.tar.gz
           cd "$RUNNER_TEMP/zep-release"
           sha256sum zep-docx-lambda.zip > SHA256SUMS
           cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+          sha256sum zep-docx-rds-migrations.tar.gz > RDS-SHA256SUMS
+          cat RDS-SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: zep-docx-lambda-${{ github.sha }}
-          path: ${{ runner.temp }}/zep-release/
+          path: |
+            ${{ runner.temp }}/zep-release/zep-docx-lambda.zip
+            ${{ runner.temp }}/zep-release/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: zep-docx-rds-migrations-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/zep-release/zep-docx-rds-migrations.tar.gz
+            ${{ runner.temp }}/zep-release/RDS-SHA256SUMS
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
