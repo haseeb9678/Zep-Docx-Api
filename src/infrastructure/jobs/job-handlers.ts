@@ -1,3 +1,4 @@
+import { processFileVerification, recoverUnscheduledFileVerifications } from "../../workers/file-verification.worker.js";
 import { env } from "../../config/env.js";
 import { prisma } from "../database/prisma.js";
 import { revisionService } from "../../modules/revisions/revision.service.js";
@@ -7,6 +8,7 @@ import type { JobMessage, QueueProvider } from "./job-message.js";
 import { dispatchDueJobs, EMAIL_EVENT_TYPES } from "./job-dispatcher.js";
 
 export const reconciliationHandler = async (queue: QueueProvider) => {
+    await recoverUnscheduledFileVerifications();
     await revisionService.expireDueEnvelopes(env.OUTBOX_WORKER_BATCH_SIZE);
     const unpublished = {
         finalizationArtifacts: { none: {} },
@@ -56,7 +58,7 @@ export const reconciliationHandler = async (queue: QueueProvider) => {
         { status: "PROCESSING" as const, OR: [{ lockExpiresAt: null }, { lockExpiresAt: { lte: now } }] },
         { status: "PENDING" as const, availableAt: { lte: now } },
     ] };
-    const exhaustedEmails = { ...stale, eventType: { in: EMAIL_EVENT_TYPES }, attempts: { gte: env.OUTBOX_MAX_ATTEMPTS } };
+    const exhaustedEmails = { ...stale, eventType: { in: EMAIL_EVENT_TYPES }, aggregateType: "EnvelopeRevision", attempts: { gte: env.OUTBOX_MAX_ATTEMPTS } };
     const exhaustedPdfs = { ...stale, attempts: { gte: prisma.pdfGenerationJob.fields.maxAttempts } };
     const [emails, pdfs] = await Promise.all([
         prisma.outboxEvent.findMany({ where: exhaustedEmails, select: { id: true }, orderBy: { availableAt: "asc" }, take: 20 }),
@@ -75,14 +77,11 @@ export const reconciliationHandler = async (queue: QueueProvider) => {
     return dispatchDueJobs(queue);
 };
 
-export const handleJob = async (queue: QueueProvider, message: JobMessage): Promise<void> => {
-    if (message.type === "RECONCILE") {
-        await reconciliationHandler(queue);
-        return;
-    }
-
+export const handleJob = async (message: JobMessage): Promise<void> => {
     const budgetMs = env.JOB_EXECUTION_BUDGET_SECONDS * 1000;
-    if (message.type === "EMAIL") {
+    if (message.type === "FILE") {
+        await processFileVerification(message.jobId);
+    } else if (message.type === "EMAIL") {
         const [event] = await claimOutboxBatch(1, message.jobId);
         if (event) await processOutboxEvent(event, AbortSignal.timeout(budgetMs));
     } else {

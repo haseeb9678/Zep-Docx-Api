@@ -4,16 +4,25 @@ import type { UserRole, UserStatus } from "../../generated/prisma/enums.js";
 
 const mock = vi.hoisted(() => ({
     $transaction: vi.fn(async (operations: Promise<unknown>[]) => Promise.all(operations)),
+    $queryRaw: vi.fn(),
     user: { findUnique: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), count: vi.fn(), update: vi.fn() },
+    envelope: { findMany: vi.fn(), count: vi.fn() },
+    recipient: { findMany: vi.fn() },
     authSession: { findUnique: vi.fn(), findMany: vi.fn(), count: vi.fn() },
-    authIdentity: { findMany: vi.fn(), count: vi.fn() },
+    authIdentity: { findUnique: vi.fn(), findMany: vi.fn(), count: vi.fn() },
     auditEvent: { create: vi.fn(), findMany: vi.fn(), count: vi.fn(), groupBy: vi.fn() },
 }));
 
 vi.mock("../../infrastructure/database/prisma.js", () => ({ prisma: mock }));
 
+vi.mock('../auth/cognito-access-token.js', async (original) => ({
+    ...await original<typeof import('../auth/cognito-access-token.js')>(),
+    createCognitoAccessTokenVerifier: () => async () => ({
+        issuer: "fixture-pool", subject: "fixture-subject", sessionFamily: sessionId,
+    }),
+}));
+
 import app from "../../app.js";
-import { generateAccessToken } from "../../common/security/token.js";
 import { initializeGraphQL } from "../../graphql/express.js";
 import { maskSessionIp } from "./admin.serializer.js";
 
@@ -25,7 +34,7 @@ const created = new Date("2026-01-01T12:00:00Z");
 const user = {
     id: userId, firstName: "Avery", lastName: "Shah", email: "avery@example.test", avatarUrl: null,
     role: "USER", status: "ACTIVE", createdAt: created, updatedAt: created, lastLoginAt: null,
-    emailVerifiedAt: created, _count: { sessions: 2 }, authIdentities: [{ provider: "LOCAL" }, { provider: "GOOGLE" }],
+    emailVerifiedAt: created, _count: { sessions: 2 }, authIdentities: [{ provider: "COGNITO" }],
     password_hash: "must-never-serialize",
 };
 
@@ -40,7 +49,7 @@ describe("admin API on Express and Apollo", () => {
         const address = server.address();
         if (!address || typeof address === "string") throw new Error("Admin fixture server did not bind");
         base = `http://127.0.0.1:${address.port}`;
-        bearer = await generateAccessToken({ userId: actorId, sessionId });
+        bearer = "fixture-cognito-bearer";
     });
 
     afterAll(async () => {
@@ -49,16 +58,17 @@ describe("admin API on Express and Apollo", () => {
     });
 
     function actor(role: UserRole, status: UserStatus = "ACTIVE", emailVerifiedAt: Date | null = created) {
-        mock.user.findUnique.mockResolvedValue({ ...user, id: actorId, role, status, emailVerifiedAt });
+        const account = { ...user, id: actorId, role, status, emailVerifiedAt };
+        mock.user.findUnique.mockResolvedValue(account);
+        mock.authIdentity.findUnique.mockResolvedValue({ userId: actorId });
+        mock.$queryRaw.mockResolvedValue(status === "ACTIVE" && emailVerifiedAt ? [{
+            ...account, expiresAt: new Date(Date.now() + 60_000), absoluteExpiresAt: new Date(Date.now() + 60_000),
+        }] : []);
     }
 
     beforeEach(() => {
         vi.clearAllMocks();
         actor("ADMIN");
-        mock.authSession.findUnique.mockResolvedValue({
-            id: sessionId, userId: actorId, expires_at: new Date(Date.now() + 60_000),
-            absolute_expires_at: new Date(Date.now() + 60_000), revoked_at: null,
-        });
         mock.user.findMany.mockResolvedValue([user]);
         mock.user.count.mockResolvedValue(61);
         mock.user.findFirst.mockImplementation(async ({ where }) => {
@@ -115,10 +125,7 @@ describe("admin API on Express and Apollo", () => {
         actor("ADMIN", "ACTIVE", null);
         expect((await rest("/access")).status).toBe(401);
         actor("ADMIN");
-        mock.authSession.findUnique.mockResolvedValue({
-            userId: actorId, id: sessionId, revoked_at: new Date(),
-            expires_at: new Date(Date.now() + 60_000), absolute_expires_at: new Date(Date.now() + 60_000),
-        });
+        mock.$queryRaw.mockResolvedValue([]);
         expect((await graphql("{ adminAccess { role } }")).body.errors[0].extensions.code).toBe("UNAUTHENTICATED");
     });
 
@@ -128,7 +135,7 @@ describe("admin API on Express and Apollo", () => {
             const response = await fetch(base + "/api/v1/" + resource, { headers: { authorization: "Bearer " + bearer } });
             expect(response.status).toBe(403);
         }
-        for (const fields of ["me { id }", "myEnvelopes { items { id } }", "mySessions { id }", "myContacts { items { id } }"]) {
+        for (const fields of ["me { id }", "myEnvelopes { items { id } }", "myContacts { items { id } }"]) {
             expect((await graphql("{ " + fields + " }")).body.errors[0].extensions.code).toBe("FORBIDDEN");
         }
         const blocked = await graphql('mutation { updateMyProfile(input: {firstName: "Hidden"}) { id } }');
@@ -149,10 +156,35 @@ describe("admin API on Express and Apollo", () => {
         actor("USER");
         const own = await graphql("{ workspaceRole me { id } }");
         expect(own.body.data).toEqual({ workspaceRole: "USER", me: { id: actorId } });
+        expect(mock.$queryRaw).toHaveBeenCalledTimes(1);
+        expect(mock.user.findUnique).not.toHaveBeenCalled();
         expect((await graphql("{ adminProfile { id } }")).body.errors[0].extensions.code).toBe("FORBIDDEN");
         expect((await graphql('mutation { updateAdminProfile(input: {firstName: "Denied"}) { id } }')).body.errors[0].extensions.code)
             .toBe("FORBIDDEN");
         expect(mock.user.update).not.toHaveBeenCalled();
+    });
+
+    it.each([false, true])("loads recipient rows only when selected (recipients = %s)", async includeRecipients => {
+        actor("USER");
+        mock.envelope.findMany.mockResolvedValue([userId, privilegedId].map(id => ({
+            id, creatorId: actorId, createdAt: created, updatedAt: created,
+        })));
+        mock.recipient.findMany.mockResolvedValue([{ id: sessionId, envelopeId: userId, createdAt: created, updatedAt: created }]);
+
+        const fields = includeRecipients ? "id recipients { id }" : "id";
+        const result = await graphql(`{ myEnvelopes { items { ${fields} } } }`);
+
+        expect(result.body.errors).toBeUndefined();
+        expect(result.body.data.myEnvelopes.items).toEqual(includeRecipients ? [
+            { id: userId, recipients: [{ id: sessionId }] }, { id: privilegedId, recipients: [] },
+        ] : [{ id: userId }, { id: privilegedId }]);
+        expect(mock.$queryRaw).toHaveBeenCalledTimes(1);
+        expect(mock.envelope.findMany).toHaveBeenCalledTimes(1);
+        expect(mock.envelope.findMany.mock.calls[0][0].where.creatorId).toBe(actorId);
+        expect(mock.envelope.findMany.mock.calls[0][0].select).not.toHaveProperty("recipients");
+        expect(mock.envelope.count).not.toHaveBeenCalled();
+        expect(mock.recipient.findMany).toHaveBeenCalledTimes(includeRecipients ? 1 : 0);
+        if (includeRecipients) expect(mock.recipient.findMany.mock.calls[0][0].where.envelopeId.in).toEqual([userId, privilegedId]);
     });
 
     it("bounds pagination, filters and sorting before querying and scopes search and count", async () => {
@@ -198,7 +230,7 @@ describe("admin API on Express and Apollo", () => {
             user_agent: "Mozilla/5.0 (Windows) Chrome/123.0", refresh_token_hash: "hidden",
         }]);
         mock.authIdentity.findMany.mockResolvedValue([{
-            id: sessionId, provider: "GOOGLE", created_at: created, updated_at: created, provider_subject: "hidden",
+            id: sessionId, provider: "COGNITO", created_at: created, updated_at: created, provider_subject: "hidden",
             password_hash: "hidden",
         }]);
         const sessions = await (await rest("/sessions?status=EXPIRED&search=Avery")).json();
@@ -211,7 +243,7 @@ describe("admin API on Express and Apollo", () => {
         expect(mock.authSession.findMany.mock.calls[0][0].where.user.role).toBe("USER");
         expect(mock.authSession.findMany.mock.calls[0][0].where.OR).toHaveLength(2);
         const identities = await (await rest("/users/" + userId + "/auth-identities")).json();
-        expect(identities.data.items[0]).toEqual({ id: sessionId, provider: "GOOGLE", linkedAt: created.toISOString(), updatedAt: created.toISOString() });
+        expect(identities.data.items[0]).toEqual({ id: sessionId, provider: "COGNITO", linkedAt: created.toISOString(), updatedAt: created.toISOString() });
         expect(mock.authIdentity.findMany.mock.calls[0][0].select).not.toHaveProperty("provider_subject");
         expect(mock.authIdentity.findMany.mock.calls[0][0].select).not.toHaveProperty("password_hash");
         expect(maskSessionIp("2001:db8:2:3::8")).toBe("2001:db8:…");

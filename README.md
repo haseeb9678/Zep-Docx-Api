@@ -6,9 +6,7 @@ Phase 2 adds authenticated PDF FileAsset operations and envelope metadata APIs u
 
 ## Current capabilities
 
-- Local account registration and login, JWT access tokens, and HttpOnly refresh-token cookies.
-- Email verification, password reset and change, session revocation, and linked identity management.
-- Google and GitHub OAuth routes when provider credentials are configured.
+- Cognito registration, login, email verification, password recovery and change, and application session revocation.
 - Authenticated user profile queries and updates through GraphQL.
 - Owner-scoped PDF upload, confirmation, download authorization, and cancellation APIs. Object storage remains disabled until configured.
 - Idempotent envelope creation, owner-scoped envelope CRUD, cursor pagination, audit events, and optimistic concurrency for structural changes.
@@ -27,12 +25,12 @@ Phase 2 adds authenticated PDF FileAsset operations and envelope metadata APIs u
 - Express 5 and Apollo Server 5
 - GraphQL
 - Prisma 7 and PostgreSQL
-- Zod, Argon2, and JOSE
+- Zod and JOSE
 - Pino and Vitest
 
 ## Local setup
 
-Requirements: Node.js 24, npm, and a PostgreSQL database.
+Requirements are Node.js 24, npm, the AWS CLI and Session Manager Plugin, and the approved RDS development login.
 
 From the repository root:
 
@@ -48,17 +46,18 @@ Configure `.env` with:
 
 | Variable | Purpose |
 |---|---|
-| `CLIENT_URL` | Primary frontend base URL for email links and the default OAuth return |
+| `CLIENT_URL` | Primary frontend base URL and default browser origin |
 | `CORS_ALLOWED_ORIGINS` | Comma-separated browser origins allowed to call REST and GraphQL |
-| `DATABASE_URL` | PostgreSQL connection used by the application |
-| `DIRECT_URL` | Direct PostgreSQL connection used by Prisma commands |
-| `JWT_SECRET` | 128-character hexadecimal signing secret |
+| `DATABASE_URL` | Private RDS URL with the restricted `zep_docx_development` login from the example |
+| `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID` | Existing Cognito pool and confidential app client |
+| `COGNITO_CLIENT_SECRET`, `COGNITO_RATE_LIMIT_KEY` | Private values from the existing backend secret |
+| `AWS_PROFILE` | Authorized local AWS profile for the Cognito confirmation lookup |
 
-`PORT` defaults to `5000` in `.env.example`. Select Amazon SES with `EMAIL_PROVIDER=ses`, `AWS_REGION`, and a verified `EMAIL_FROM`. Use `EMAIL_PROVIDER=console` for the local email outbox or `EMAIL_PROVIDER=resend` with `RESEND_API_KEY` for rollback. [SES setup and verification](./docs/SES_EMAIL_INTEGRATION.md)
+`PORT` is `7000` in `.env.example`. Select Amazon SES with `EMAIL_PROVIDER=ses`, `AWS_REGION`, and a verified `EMAIL_FROM`. Use `EMAIL_PROVIDER=console` for the local document email outbox. [SES setup and verification](./aws/README.md)
 
-Google and GitHub OAuth require their respective client ID, secret, and callback URL settings.
+Cognito sends verification and recovery mail through the pool's SES configuration.
 
-Object storage is intentionally disabled by default. To enable it, first configure a **private** development bucket and branch-scoped credentials; fill in the `STORAGE_*` values in `.env` only. See the [Phase 2 API and storage guide](./docs/phase-two-apis.md). Do not provision storage or apply migrations to a production target.
+Object storage is disabled by default. For local S3 transfers, set `STORAGE_ENABLED=true`, `STORAGE_BUCKET`, and `AWS_REGION` against an approved private bucket. Use an authorized AWS CLI profile with the SDK credential chain. Lambda uses its execution role.
 
 Document and recipient endpoints, version checks, idempotency, and evidence-retention behavior are documented in the [Phase 3 API guide](./docs/phase-three-apis.md).
 
@@ -68,19 +67,18 @@ Phase 5 revision, invitation, outbox, void and expiration behavior is documented
 
 Keep `.env` and all credentials out of version control.
 
-Before applying migrations, verify `DIRECT_URL` points to an isolated development database; never use a production database for migration testing. Generate Prisma Client, apply migrations to that development database, and start the server:
+Local development temporarily shares the same private RDS database as AWS. Application writes from a workstation affect that database. After approval and provisioning of the development login, start `npm run db:tunnel` in one terminal. Keep the RDS hostname and port 5432 in the URL. The application routes the TCP socket to `127.0.0.1:15432` and checks the RDS certificate against the configured hostname and CA. In a second terminal run:
 
 ```powershell
 npm run db:generate
-npm run db:deploy
 npm run dev
 ```
 
-The server listens at `http://localhost:5000` with the example configuration. Prisma commands, including Studio, should be run from the `server` directory.
+The server listens at `http://localhost:7000` with the example configuration. Startup checks connectivity. Schema changes require a separate operator session. Automated tests use a mocked connection or an explicitly named disposable loopback database whose name ends in `_test`, `_ci`, or `_build`. See the [AWS database runbook](aws/README.md).
 
 ## Browser origins
 
-Set `CORS_ALLOWED_ORIGINS` on the backend. Each entry is an exact scheme, host, and port. To add a frontend, append its origin with a comma. To remove one, delete its entry and keep the rest of the list. Restart the standalone server or roll out updated environment settings to hosted instances. Include `CLIENT_URL`'s origin explicitly whenever that frontend makes direct browser calls. Omitting the variable restores the legacy list derived from `CLIENT_URL` and `TRUSTED_FRONTEND_ORIGINS`. An empty or invalid explicit list fails startup.
+Set `CORS_ALLOWED_ORIGINS` on the backend. Each entry is an exact scheme, host, and port. Restart the standalone server or roll out updated environment settings after changing the list. Omitting the variable allows the origin of `CLIENT_URL`. An empty or invalid explicit list fails startup.
 
 ```dotenv
 # Local development
@@ -95,7 +93,7 @@ CORS_ALLOWED_ORIGINS=https://app.example.com
 
 Use one example per environment. Whitespace and duplicate origins are normalized. Origins can end in a single `/` and must be free of paths, queries, fragments, credentials, and wildcards. Use HTTPS in production and keep loopback addresses out of production unless explicitly approved for testing. Approved HTTP loopback entries may use `localhost`, `127.0.0.1`, or `[::1]`.
 
-See the [browser integration examples and CORS troubleshooting](./docs/8-12-26/Zep-docx-API-Reference.md#browser-integration) and [Vercel and AWS configuration](./docs/VERCEL_DEPLOYMENT_FIX_REPORT.md#frontend-origin-configuration).
+See the [browser integration examples and CORS troubleshooting](./docs/8-12-26/Zep-docx-API-Reference.md#browser-integration) and [legacy deployment guidance](./docs/legacy-vercel.md#frontend-origin-configuration).
 
 ## Available commands
 
@@ -162,14 +160,11 @@ See the [browser integration examples and CORS troubleshooting](./docs/8-12-26/Z
 | `DELETE` | `/api/v1/envelopes/:id/fields/:fieldId` | Soft-delete a field |
 | `PUT` | `/api/v1/envelopes/:id/fields/batch` | Atomically create/update/delete fields (requires `Idempotency-Key`) |
 | `POST` | `/graphql` | GraphQL API |
-| `GET` | `/auth/google` | Start Google OAuth |
-| `GET` | `/auth/google/callback` | Handle Google OAuth callback |
-| `GET` | `/auth/github` | Start GitHub OAuth |
-| `GET` | `/auth/github/callback` | Handle GitHub OAuth callback |
+| `GET`, `POST` | `/api/auth/*` | Cognito accounts and application sessions |
 
 ## GraphQL API
 
-The GraphQL endpoint is `POST /graphql`. Queries include `health`, `me`, `mySessions`, `myAuthIdentities`, `myEnvelopes`, `envelope`, `document`, `recipients`, `recipient`, `fields`, `field`, and `fileAsset`. Mutations include the existing authentication/profile operations plus `createEnvelope`, `updateEnvelope`, `deleteEnvelope`, document/recipient/field mutations, `requestFileUpload`, `confirmFileUpload`, `requestFileDownload`, and `cancelFileUpload`.
+The GraphQL endpoint is `POST /graphql`. Queries include `health`, `me`, `myEnvelopes`, `envelope`, `document`, `recipients`, `recipient`, `fields`, `field`, and `fileAsset`. Mutations cover profile and business operations. Cognito account and session endpoints are documented in the [AWS runbook](aws/README.md).
 
 Protected operations require an access token in the `Authorization: Bearer <accessToken>` header. Refresh tokens are sent in the HttpOnly cookie; do not put them in GraphQL variables. Phase 2 storage examples are in the [Phase 2 API and storage guide](./docs/phase-two-apis.md); document and recipient examples are in the [Phase 3 API guide](./docs/phase-three-apis.md); field examples are in the [Phase 4 field API guide](./docs/phase-four-fields.md). See the [authentication API testing guide](./docs/AUTH_API_TESTING.md) and [email delivery guide](./docs/EMAIL_DELIVERY_IMPLEMENTATION.md) for existing behavior.
 
@@ -177,7 +172,7 @@ Protected operations require an access token in the `Authorization: Bearer <acce
 
 The Prisma schema is in `prisma/schema.prisma`; migration history is in `prisma/migrations/`. It covers the existing authentication models plus the e-signature database foundation for envelopes, templates, documents, recipients, fields, revisions, file metadata, signing sessions, audit events, idempotency, PDF jobs, signed outputs, and the transactional outbox.
 
-The database design, ERD, DBML, index rationale, lifecycle and concurrency constraints are documented in [database-foundation.md](./docs/database-foundation.md) and [database-foundation.dbml](./docs/database-foundation.dbml). Phase 2 storage, Phase 3 document/recipient, Phase 4 fields, Phase 5 revisions, and [Phase 6 templates](./docs/phase-six-templates.md) are documented in their respective guides. All migrations through Phase 6 are applied to the currently configured development database; no migration reset or database switch was performed.
+The database design, ERD, DBML, index rationale, lifecycle, and concurrency constraints are documented in [database-foundation.md](./docs/database-foundation.md) and [database-foundation.dbml](./docs/database-foundation.dbml). The feature guides describe storage, documents, recipients, fields, revisions, and [templates](./docs/phase-six-templates.md). All 24 approved Prisma migrations are applied to the shared private RDS database.
 Phase 7 recipient signing is documented in [Phase 7 signing guide](./docs/phase-seven-signing.md). The backend is framework-independent; `dev-client` is only a replaceable Next.js sample.
 
 ## Source layout
@@ -189,7 +184,7 @@ src/
   graphql/         Apollo setup, context, schema, and resolvers
   infrastructure/  PostgreSQL, email, and object-storage providers
   modules/
-    auth/          Authentication and OAuth
+    auth/          Cognito accounts and sessions
     health/        Health endpoints and monitoring
     home/          API landing page
     users/         User profile operations

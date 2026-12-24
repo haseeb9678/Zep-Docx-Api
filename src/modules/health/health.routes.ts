@@ -6,8 +6,6 @@ import { env } from "../../config/env.js";
 import { apiResponse } from "../../common/utils/api-response.js";
 
 import { healthService } from "./health.service.js";
-import { getServerMetrics } from "./health.metrics.js";
-import { getHealthTemplate } from "./health.template.js";
 
 export const healthRouter = Router();
 
@@ -43,7 +41,10 @@ if (env.NODE_ENV === "development") {
             },
         }),
 
-        (req, res) => {
+        async (req, res) => {
+            const [{ getServerMetrics }, { getHealthTemplate }] = await Promise.all([
+                import("./health.metrics.js"), import("./health.template.js"),
+            ]);
             const metrics = getServerMetrics();
 
             const html = getHealthTemplate(metrics);

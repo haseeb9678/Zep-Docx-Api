@@ -28,6 +28,8 @@ import {
     operationLimitsPlugin,
 } from "./plugins/operation-limits.plugin.js";
 import type { ApolloServerPlugin } from "@apollo/server";
+import { performance } from "node:perf_hooks";
+import { getRequestTiming } from "../common/observability/request-performance.js";
 
 // Native GraphQL request error codes
 const graphqlRequestErrorCodes = new Set<string>([
@@ -41,6 +43,31 @@ const graphqlRequestErrorCodes = new Set<string>([
     "GRAPHQL_OPERATION_LIMIT_EXCEEDED",
 ]);
 
+const performancePlugin: ApolloServerPlugin<GraphQLContext> = {
+    async requestDidStart() {
+        const sample = getRequestTiming();
+        if (!sample) return;
+        const operations = new Set<string>();
+        return {
+            async executionDidStart() {
+                const start = performance.now();
+                return {
+                    willResolveField({ info }) {
+                        if (!info.path.prev) operations.add(info.fieldName);
+                    },
+                    async executionDidEnd() {
+                        sample.executionMs = performance.now() - start;
+                        sample.operations = [...operations];
+                    },
+                };
+            },
+            async willSendResponse() {
+                sample.responseStartedAt = performance.now();
+            },
+        };
+    },
+};
+
 // Create and configure Apollo Server
 export const createApolloServer = (
     httpServer?: Server
@@ -49,6 +76,7 @@ export const createApolloServer = (
         requestLoggingPlugin,
         operationLimitsPlugin,
     ];
+    if (env.PERFORMANCE_LOG_SAMPLE_RATE > 0) plugins.push(performancePlugin);
 
     if (httpServer) {
         plugins.unshift(

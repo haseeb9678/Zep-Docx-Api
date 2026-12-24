@@ -11,7 +11,7 @@ export const escapeHtml = (value: string): string => value.replace(/[&<>"']/g, (
 
 const wrapping = "overflow-wrap:anywhere;word-break:break-word";
 const row = (html: string, top: number = space.block): string =>
-    `<tr><td align="center" style="padding-top:${top}px;${wrapping}">${html}</td></tr>`;
+    `<tr><td align="left" style="padding-top:${top}px;${wrapping}">${html}</td></tr>`;
 
 export interface EmailBlock { html: string; text: string }
 type Detail = { label: string; value: string };
@@ -51,7 +51,7 @@ export function paragraph(value: string, secondary = false): EmailBlock {
 
 export function verificationCode(code: string, expiry: string): EmailBlock {
     return {
-        html: row(`<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="table-layout:fixed"><tr><td class="email-surface" align="center" bgcolor="${color.surface}" style="background-color:${color.surface};border-radius:8px;padding:22px 12px">
+        html: row(`<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="table-layout:fixed"><tr><td class="email-surface" align="left" bgcolor="${color.surface}" style="background-color:${color.surface};border-radius:8px;padding:16px">
 <p class="email-heading email-code" style="margin:0;color:${color.heading};font-size:${type.code}px;font-weight:700;line-height:1.2;letter-spacing:.13em;${wrapping}">${escapeHtml(code)}</p>
 </td></tr></table><p class="email-muted" style="margin:12px 0 0;color:${color.muted};font-size:${type.metadata}px;line-height:1.5">${escapeHtml(expiry)}</p>`),
         text: `${code}\n\n${expiry}`,
@@ -64,7 +64,7 @@ const textLink = (label: string, url: string, fontSize: number = type.action): s
 export function primaryAction(label: string, url: string): EmailBlock {
     const href = escapeHtml(url);
     return {
-        html: row(`<table role="presentation" align="center" cellspacing="0" cellpadding="0" border="0"><tr>
+        html: row(`<table role="presentation" align="left" cellspacing="0" cellpadding="0" border="0"><tr>
 <td bgcolor="${color.primary}" height="${layout.buttonHeight}" align="center" valign="middle" style="background-color:${color.primary};border-radius:${layout.pillRadius}px;mso-padding-alt:0 ${layout.buttonPaddingX}px">
 <a href="${href}" style="display:inline-block;padding:0 ${layout.buttonPaddingX}px;line-height:${layout.buttonHeight}px;font-size:${type.action}px;font-weight:600;color:${color.canvas};text-decoration:none;border-radius:${layout.pillRadius}px;mso-padding-alt:0">${escapeHtml(label)}</a>
 </td></tr></table>${rowLink("Open the link instead", url)}`),
@@ -89,7 +89,7 @@ export const metadata = (details: Detail[]): EmailBlock => ({
 });
 
 export const documentInfo = (title: string, details: Detail[]): EmailBlock => ({
-    html: row(`<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="table-layout:fixed"><tr><td class="email-surface" align="center" bgcolor="${color.surface}" style="background-color:${color.surface};border-radius:8px;padding:22px 16px;${wrapping}">
+    html: row(`<table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="table-layout:fixed"><tr><td class="email-surface" align="left" bgcolor="${color.surface}" style="background-color:${color.surface};border-radius:8px;padding:16px;${wrapping}">
 <h2 class="email-heading" style="margin:0;color:${color.heading};font-size:${type.subheading}px;font-weight:600;line-height:1.3;${wrapping}">${escapeHtml(title)}</h2>
 ${detailMarkup(details)}
 </td></tr></table>`),
@@ -122,6 +122,7 @@ export function renderEmail(config: EmailTemplateConfig, spec: {
     heading: string;
     preview: string;
     blocks: EmailBlock[];
+    footer?: EmailBlock;
 }): RenderedEmail {
     const support = config.supportEmail && isEmailMailbox(config.supportEmail) ? config.supportEmail : undefined;
     const footer = support ? `Need help? ${textLink("Contact support", `mailto:${support}`, type.footer)}` : emailBrand;
@@ -156,13 +157,13 @@ export function renderEmail(config: EmailTemplateConfig, spec: {
 <table role="presentation" class="email-bg" bgcolor="${color.background}" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;background-color:${color.background}">
 <tr><td align="center" style="padding:${space.outerVertical}px ${space.outer}px">
 <!--[if mso]><table role="presentation" width="${layout.width}" cellspacing="0" cellpadding="0" border="0" align="center"><tr><td><![endif]-->
-<table role="presentation" class="email-canvas" bgcolor="${color.canvas}" align="center" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;max-width:${layout.width}px;table-layout:fixed;background-color:${color.canvas}">
-<tr><td align="center" class="email-padding" style="padding:${space.desktopY}px ${space.desktopX}px;font-family:${fontFamily};${wrapping}">
+<table role="presentation" class="email-canvas" bgcolor="${color.canvas}" align="center" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;max-width:${layout.width}px;table-layout:fixed;background-color:${color.canvas};border:1px solid ${color.border};border-radius:8px">
+<tr><td align="left" class="email-padding" style="padding:${space.desktopY}px ${space.desktopX}px;font-family:${fontFamily};${wrapping}">
 <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="table-layout:fixed">
-<tr><td align="center"><p class="email-heading" style="margin:0;color:${color.heading};font-weight:700;font-size:${type.brand}px;letter-spacing:-.035em;line-height:1.2">${emailBrand}</p></td></tr>
-${row(`<h1 class="email-heading email-title" style="margin:0;color:${color.heading};font-size:${type.heading}px;font-weight:700;line-height:1.2;letter-spacing:-.035em;${wrapping}">${escapeHtml(spec.heading)}</h1>`, 36)}
+<tr><td align="left"><p class="email-heading" style="margin:0;color:${color.heading};font-weight:700;font-size:${type.brand}px;letter-spacing:-.035em;line-height:1.2">${emailBrand}</p></td></tr>
+${row(`<h1 class="email-heading email-title" style="margin:0;color:${color.heading};font-size:${type.heading}px;font-weight:700;line-height:1.2;letter-spacing:-.035em;${wrapping}">${escapeHtml(spec.heading)}</h1>`, 24)}
 ${spec.blocks.map((block) => block.html).join("\n")}
-<tr><td align="center" style="padding-top:38px"><p class="email-muted email-divider" style="margin:0;padding-top:18px;border-top:1px solid ${color.border};color:${color.muted};font-size:${type.footer}px;line-height:1.5">${footer}</p></td></tr>
+<tr><td align="left" style="padding-top:24px"><p class="email-muted email-divider" style="margin:0;padding-top:16px;border-top:1px solid ${color.border};color:${color.muted};font-size:${type.footer}px;line-height:1.5">${spec.footer?.html ?? footer}</p></td></tr>
 </table>
 </td></tr>
 </table>
@@ -172,6 +173,6 @@ ${spec.blocks.map((block) => block.html).join("\n")}
 </body>
 </html>\n`,
         text: [emailBrand, spec.heading, ...spec.blocks.map((block) => block.text),
-            ...(support ? [`Need help? Contact ${support}.`] : [])].filter(Boolean).join("\n\n"),
+            ...(spec.footer ? [spec.footer.text] : support ? [`Need help? Contact ${support}.`] : [])].filter(Boolean).join("\n\n"),
     };
 }

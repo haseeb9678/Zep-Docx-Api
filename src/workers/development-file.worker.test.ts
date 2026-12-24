@@ -1,0 +1,23 @@
+import { afterEach, expect, it, vi } from "vitest";
+const mocks = vi.hoisted(() => ({ configure: vi.fn(), find: vi.fn(), process: vi.fn(), recover: vi.fn(), dispatch: vi.fn() }));
+vi.mock("../config/env.js", () => ({ env: { NODE_ENV: "development" } }));
+vi.mock("../config/logger.js", () => ({ logger: { warn: vi.fn() } }));
+vi.mock("../common/jobs/job-dispatch.js", () => ({ configureJobDispatcher: mocks.configure }));
+vi.mock("../infrastructure/database/prisma.js", () => ({ prisma: { outboxEvent: { findMany: mocks.find } } }));
+vi.mock("../infrastructure/jobs/job-dispatcher.js", () => ({ dispatchDueJobs: mocks.dispatch }));
+vi.mock("../infrastructure/jobs/sqs.queue.js", () => ({ sqsJobQueue: {} }));
+vi.mock("./file-verification.worker.js", () => ({ processFileVerification: mocks.process, recoverUnscheduledFileVerifications: mocks.recover }));
+import { startDevelopmentFileWorker } from "./development-file.worker.js";
+afterEach(() => vi.clearAllMocks());
+it("recovers existing durable jobs locally and executes one PDF at a time", async () => {
+    mocks.find.mockResolvedValue([{ id: "first" }, { id: "second" }]);
+    const order: string[] = [];
+    mocks.process.mockImplementation(async id => { order.push(id); await Promise.resolve(); order.push(id + "-done"); });
+    const stop = startDevelopmentFileWorker();
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+    stop();
+    expect(order).toEqual(["first", "first-done", "second", "second-done"]);
+    await mocks.configure.mock.calls[0][0]({ fileJobId: "third" });
+    expect(mocks.dispatch).not.toHaveBeenCalled();
+});

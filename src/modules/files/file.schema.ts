@@ -1,6 +1,7 @@
 export const fileTypeDefs = /* GraphQL */ `
     enum FilePurpose {
         SOURCE_PDF
+        PROFILE_PHOTO
     }
 
     enum FileStatus {

@@ -1,4 +1,5 @@
-import type { Prisma } from "../../generated/prisma/client.js";
+import { Prisma } from "../../generated/prisma/client.js";
+import { readCreatedAtNumberedPage } from "../../infrastructure/database/numbered-page.js";
 import { prisma } from "../../infrastructure/database/prisma.js";
 import type { EnvelopeCursor } from "./envelope.types.js";
 import type { EnvelopeListFilters } from "./envelope.validation.js";
@@ -11,6 +12,7 @@ export const envelopeSummarySelect = {
     message: true,
     status: true,
     signingMode: true,
+    shareSubmittedFields: true,
     currentRevisionId: true,
     configurationVersion: true,
     structuralVersion: true,
@@ -38,6 +40,11 @@ function ownedEnvelopeFilter(ownerId: string, filters: EnvelopeListFilters): Pri
     };
 }
 
+function envelopeListOrder(filters: EnvelopeListFilters): Prisma.EnvelopeOrderByWithRelationInput[] {
+    const direction = filters.sort === "OLDEST" ? "asc" : "desc";
+    return [{ createdAt: direction }, { id: direction }];
+}
+
 export const envelopeRepository = {
     findOwnedEnvelope(ownerId: string, envelopeId: string) {
         return prisma.envelope.findFirst({
@@ -53,7 +60,6 @@ export const envelopeRepository = {
         cursor?: EnvelopeCursor
     ) {
         const ascending = filters.sort === "OLDEST";
-        const direction = ascending ? "asc" : "desc";
         const comparison = ascending ? "gt" : "lt";
         const where: Prisma.EnvelopeWhereInput = {
             ...ownedEnvelopeFilter(ownerId, filters),
@@ -70,9 +76,35 @@ export const envelopeRepository = {
         return prisma.envelope.findMany({
             where,
             select: envelopeSummarySelect,
-            orderBy: [{ createdAt: direction }, { id: direction }],
+            orderBy: envelopeListOrder(filters),
             take: first + 1,
         });
+    },
+
+    async listOwnedEnvelopePage(ownerId: string, filters: EnvelopeListFilters, pageSize: number, requestedPage: number) {
+        const statuses = filters.statuses ?? (filters.status ? [filters.status] : undefined);
+        const statusFilter = statuses?.length
+            ? Prisma.sql`AND status IN (${Prisma.join(statuses.map(status => Prisma.sql`${status}::public."EnvelopeStatus"`))})`
+            : statuses ? Prisma.sql`AND FALSE` : Prisma.empty;
+        const { records, totalCount, pageInfo } = await readCreatedAtNumberedPage<
+            Prisma.EnvelopeGetPayload<{ select: typeof envelopeSummarySelect }>
+        >({
+            table: Prisma.sql`public.envelopes`,
+            filter: Prisma.sql`creator_id = ${ownerId}::uuid AND deleted_at IS NULL ${statusFilter}
+                ${filters.search ? Prisma.sql`AND title ILIKE ${`%${filters.search}%`}` : Prisma.empty}
+                ${filters.createdFrom ? Prisma.sql`AND created_at >= ${new Date(filters.createdFrom)}::timestamptz` : Prisma.empty}
+                ${filters.createdBefore ? Prisma.sql`AND created_at < ${new Date(filters.createdBefore)}::timestamptz` : Prisma.empty}`,
+            projection: Prisma.sql`
+                record.id, record.creator_id AS "creatorId", record.title, record.subject, record.message,
+                record.status::text AS status, record.signing_mode::text AS "signingMode",
+                record.share_submitted_fields AS "shareSubmittedFields", record.current_revision_id AS "currentRevisionId",
+                record.configuration_version AS "configurationVersion", record.structural_version AS "structuralVersion",
+                record.issued_configuration_version AS "issuedConfigurationVersion", record.expires_at AS "expiresAt",
+                record.sent_at AS "sentAt", record.completed_at AS "completedAt", record.voided_at AS "voidedAt",
+                record.created_at AS "createdAt", record.updated_at AS "updatedAt"`,
+            first: pageSize, requestedPage, ascending: filters.sort === "OLDEST",
+        });
+        return { records, totalCount, page: pageInfo.page, hasNextPage: pageInfo.hasNextPage };
     },
 
     countOwnedEnvelopes(ownerId: string, filters: EnvelopeListFilters) {

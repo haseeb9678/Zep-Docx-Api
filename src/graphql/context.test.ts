@@ -1,77 +1,39 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Request, Response } from "express";
-
-const mocks = vi.hoisted(() => ({
-    verifyAccessToken: vi.fn(),
-    findUser: vi.fn(),
-    findSession: vi.fn(),
-}));
-
-vi.mock("../common/security/token.js", () => ({
-    AccessTokenVerificationError: class AccessTokenVerificationError extends Error {},
-    verifyAccessToken: mocks.verifyAccessToken,
-}));
-vi.mock("../infrastructure/database/prisma.js", () => ({
-    prisma: {
-        user: { findUnique: mocks.findUser },
-        authSession: { findUnique: mocks.findSession },
-    },
-}));
-vi.mock("./loaders.js", () => ({ createGraphQLLoaders: vi.fn(() => ({})) }));
-
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { AppError } from "../common/errors/app.error.js";
 import { createContext } from "./context.js";
 
-const userId = "e87ea492-6763-4f72-a772-8ec209a68aaa";
-const sessionId = "b9c9b5b4-7a69-44ec-8070-c7e58d991fa4";
-const ip = "198.51.100.40";
-const request = {
-    id: "request-id",
-    ip,
-    socket: { remoteAddress: ip },
-    get: (name: string) => name.toLowerCase() === "authorization" ? "Bearer valid-token" : undefined,
-} as unknown as Request;
-const response = {} as Response;
+const { authenticate } = vi.hoisted(() => ({ authenticate: vi.fn() }));
+vi.mock("../modules/auth/cognito-runtime.js", () => ({ cognitoRuntime: { sessions: { authenticate } } }));
 
-beforeEach(() => {
-    vi.clearAllMocks();
-    mocks.verifyAccessToken.mockResolvedValue({ userId, sessionId });
-    mocks.findUser.mockResolvedValue({
-        id: userId,
-        role: "USER",
-        status: "ACTIVE",
-        emailVerifiedAt: null,
-    });
-    mocks.findSession.mockResolvedValue({
-        id: sessionId,
-        userId,
-        revoked_at: null,
-        absolute_expires_at: new Date(Date.now() + 60_000),
-        expires_at: new Date(Date.now() + 30_000),
-    });
+const context = (authorization?: string) => createContext({
+    req: { get: () => authorization } as unknown as Request,
+    res: {} as Response,
 });
 
-describe("GraphQL authentication context", () => {
-    it("keeps a valid unverified session available only as an unverified identity", async () => {
-        const context = await createContext({ req: request, res: response });
+describe("GraphQL Cognito authentication", () => {
+    beforeEach(() => authenticate.mockReset());
 
-        expect(context.user).toBeNull();
-        expect(context.unverifiedUser).toEqual({ id: userId, role: "USER", sessionId });
-        expect(context.authenticationFailure).toEqual({ reason: "email_unverified" });
-        expect(mocks.findSession).toHaveBeenCalledOnce();
+    it("keeps anonymous and malformed credentials out of session lookup", async () => {
+        await expect(context()).resolves.toMatchObject({ user: null, authenticationFailure: { reason: "authorization_header_missing" } });
+        await expect(context("Basic value")).resolves.toMatchObject({ user: null, authenticationFailure: { reason: "authorization_header_malformed" } });
+        expect(authenticate).not.toHaveBeenCalled();
     });
 
-    it("returns verified accounts as normal authenticated users", async () => {
-        mocks.findUser.mockResolvedValue({
-            id: userId,
-            role: "USER",
-            status: "ACTIVE",
-            emailVerifiedAt: new Date(),
+    it("uses the application session and role resolved by the Cognito service", async () => {
+        authenticate.mockResolvedValue({ id: "app-user", role: "ADMIN", sessionId: "app-session" });
+        await expect(context("Bearer fixture")).resolves.toMatchObject({
+            user: { id: "app-user", role: "ADMIN", sessionId: "app-session" }, authenticationFailure: null,
         });
+        expect(authenticate).toHaveBeenCalledWith("fixture");
+    });
 
-        const context = await createContext({ req: request, res: response });
-
-        expect(context.user).toEqual({ id: userId, role: "USER", sessionId });
-        expect(context.unverifiedUser).toBeNull();
-        expect(context.authenticationFailure).toBeNull();
+    it("denies a rejected or revoked session and propagates database errors", async () => {
+        authenticate.mockRejectedValueOnce(new AppError("Invalid session.", 401, "UNAUTHENTICATED"));
+        await expect(context("Bearer fixture")).resolves.toMatchObject({
+            user: null, authenticationFailure: { reason: "access_token_rejected" },
+        });
+        authenticate.mockRejectedValueOnce(new Error("fixture database failure"));
+        await expect(context("Bearer fixture")).rejects.toThrow("fixture database failure");
     });
 });

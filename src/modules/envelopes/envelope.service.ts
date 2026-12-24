@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { assertDraftEnvelope } from "../../common/envelopes/envelope-editability.js";
+import { assertDraftEnvelope, assertRecipientVisibilityEditable, recipientVisibilityEditableStatuses } from "../../common/envelopes/envelope-editability.js";
 import { AppError } from "../../common/errors/app.error.js";
 import { executeIdempotentOperation } from "../../common/idempotency/idempotency.service.js";
 import { prisma } from "../../infrastructure/database/prisma.js";
@@ -42,6 +42,7 @@ const envelopeViewSchema = z.strictObject({
         "EXPIRED",
     ]),
     signingMode: z.enum(["SEQUENTIAL", "PARALLEL"]),
+    shareSubmittedFields: z.boolean().default(false),
     configurationVersion: z.number().int(),
     structuralVersion: z.number().int().positive(),
     issuedConfigurationVersion: z.number().int().positive().nullable(),
@@ -109,6 +110,14 @@ export const envelopeService = {
         input: unknown
     ): Promise<EnvelopePage> {
         const filters = listEnvelopesSchema.parse(input);
+        if (filters.page !== undefined) {
+            const result = await envelopeRepository.listOwnedEnvelopePage(ownerId, filters, filters.first, filters.page);
+            return {
+                items: result.records.map(toEnvelopeView),
+                totalCount: result.totalCount,
+                pageInfo: { page: result.page, hasNextPage: result.hasNextPage, endCursor: null },
+            };
+        }
         const cursor = decodeEnvelopeCursor(filters.after, filters);
         const [records, totalCount] = await Promise.all([
             envelopeRepository.listOwnedEnvelopes(ownerId, filters, filters.first, cursor),
@@ -151,6 +160,8 @@ export const envelopeService = {
     ): Promise<EnvelopeView> {
         const envelopeId = envelopeIdSchema.parse(envelopeIdValue);
         const request = updateEnvelopeSchema.parse(input);
+        const visibilityOnly = request.shareSubmittedFields !== undefined;
+        const assertEditable = visibilityOnly ? assertRecipientVisibilityEditable : assertDraftEnvelope;
         const structuralChange =
             request.signingMode !== undefined || request.expiresAt !== undefined;
         const data = {
@@ -163,7 +174,9 @@ export const envelopeService = {
             ...(request.expiresAt !== undefined && {
                 expiresAt: request.expiresAt,
             }),
-            configurationVersion: { increment: 1 },
+            ...(visibilityOnly
+                ? { shareSubmittedFields: request.shareSubmittedFields }
+                : { configurationVersion: { increment: 1 } }),
         };
         const changedFields = Object.keys(data).filter(
             (field) => field !== "configurationVersion"
@@ -176,7 +189,7 @@ export const envelopeService = {
                 envelopeId
             );
             if (!existing) throw envelopeNotFound();
-            assertDraftEnvelope(existing.status);
+            assertEditable(existing.status);
 
             const updated = await envelopeRepository.updateOwnedInTransaction(
                 tx,
@@ -184,7 +197,7 @@ export const envelopeService = {
                     id: envelopeId,
                     creatorId: ownerId,
                     deletedAt: null,
-                    status: "DRAFT",
+                    status: visibilityOnly ? { in: [...recipientVisibilityEditableStatuses] } : "DRAFT",
                     ...(structuralChange && {
                         configurationVersion:
                             request.expectedConfigurationVersion,
@@ -196,7 +209,7 @@ export const envelopeService = {
                 const stillOwned = await envelopeRepository
                     .findOwnedEnvelopeInTransaction(tx, ownerId, envelopeId);
                 if (!stillOwned) throw envelopeNotFound();
-                assertDraftEnvelope(stillOwned.status);
+                assertEditable(stillOwned.status);
                 throw new AppError(
                     "Envelope configuration changed; reload before retrying",
                     409,
@@ -219,6 +232,7 @@ export const envelopeService = {
                 entityId: envelopeId,
                 metadata: {
                     changedFields,
+                    ...(visibilityOnly && { shareSubmittedFields: result.shareSubmittedFields }),
                     structuralChange,
                     configurationVersion: result.configurationVersion,
                 },

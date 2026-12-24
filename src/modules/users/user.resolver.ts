@@ -19,11 +19,11 @@ export const userResolvers = {
     // GraphQL queries
     Query: {
         workspaceRole(_parent: unknown, _args: unknown, context: GraphQLContext) {
-            return requireAuth(context.user ?? context.unverifiedUser ?? null).role;
+            return requireAuth(context.user).role;
         },
         async accountVerification(_parent: unknown, _args: unknown, context: GraphQLContext) {
-            const actor = requireAuth(context.user ?? context.unverifiedUser ?? null);
-            const profile = await userService.getMyProfile(actor.id);
+            const actor = requireAuth(context.user);
+            const profile = context.accountProfile ?? await userService.getMyProfile(actor.id);
             return { email: profile.email, emailVerified: Boolean(profile.emailVerifiedAt), role: actor.role };
         },
         // Get authenticated user's profile
@@ -31,10 +31,10 @@ export const userResolvers = {
             _parent: unknown,
             _args: unknown,
             context: GraphQLContext
-        ): Promise<UserProfile> {
-            const user = requireUserWorkspace(context.user ?? context.unverifiedUser ?? null);
+        ): Promise<UserProfile> | UserProfile {
+            const user = requireUserWorkspace(context.user);
 
-            return userService.getMyProfile(user.id);
+            return context.accountProfile ?? userService.getMyProfile(user.id);
         },
     },
 
@@ -46,7 +46,7 @@ export const userResolvers = {
             args: UpdateMyProfileArgs,
             context: GraphQLContext
         ): Promise<UserProfile> {
-            const user = requireUserWorkspace(context.user ?? context.unverifiedUser ?? null);
+            const user = requireUserWorkspace(context.user);
 
             return userService.updateMyProfile(
                 user.id,

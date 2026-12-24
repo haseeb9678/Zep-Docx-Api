@@ -25,6 +25,7 @@ export interface SigningContextView {
     consentAccepted: boolean;
     consentPolicyVersion: string;
     consentText: string;
+    shareSavedDrafts: boolean;
     permissions: {
         canView: boolean;
         canEditDraftFields: boolean;

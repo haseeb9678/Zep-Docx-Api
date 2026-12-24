@@ -42,7 +42,7 @@ The same Express app serves standalone and Vercel traffic. REST and GraphQL over
 
 An Angular app at `http://localhost:4200` calling the hosted backend needs that exact origin on the backend environment’s `CORS_ALLOWED_ORIGINS`. Use a testing deployment for local origins. The deployed API origin itself uses HTTPS. An unlisted origin receives `403 FORBIDDEN` before routing. Apollo CSRF prevention still applies to GraphQL. Send JSON POSTs and enable credentials for sign-in and refresh. The server supports `Authorization`, `Content-Type`, `Idempotency-Key`, `X-Signing-Credential` and Apollo preflight headers. Object storage has its own CORS policy for direct transfers.
 
-Advantages of same-site frontend and API custom domains include compatibility with `SameSite=Lax`. Direct cross-site cookie calls need `SameSite=None; Secure` and may still be blocked by browser settings. For OAuth, provider callbacks stay on the backend. Extra return origins require `TRUSTED_FRONTEND_ORIGINS` independently of the browser allowlist. [Backend CORS and deployment guidance](../VERCEL_DEPLOYMENT_FIX_REPORT.md#frontend-origin-configuration)
+Advantages of same-site frontend and API custom domains include compatibility with `SameSite=Lax`. Direct cross-site cookie calls need `SameSite=None; Secure` and may still be blocked by browser settings. For OAuth, provider callbacks stay on the backend. Extra return origins require `TRUSTED_FRONTEND_ORIGINS` independently of the browser allowlist. [Backend CORS and deployment guidance](../legacy-vercel.md#frontend-origin-configuration)
 
 ## 5. Authentication
 

@@ -91,7 +91,7 @@ export const signingAssetService = {
                 data: {
                     id: assetId,
                     ownerId: null,
-                    provider: env.STORAGE_PROVIDER,
+                    provider: "AWS_S3",
                     bucket,
                     objectKey,
                     temporaryObjectKey,

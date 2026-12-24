@@ -11,8 +11,6 @@ import { normalizeError } from
 import type { GraphQLContext } from "../context.js";
 
 const emailWorkflows = new Set([
-    "register", "signIn", "resendAuthOtp", "resendVerificationEmail", "forgotPassword", "resetPassword",
-    "requestPasswordResetCode", "requestEmailVerificationCode", "requestPasswordChangeCode",
     "sendEnvelope", "reissueEnvelope", "resendInvitation",
 ]);
 
@@ -59,14 +57,6 @@ export const requestLoggingPlugin:
                                 authenticationFailureReason:
                                     authenticationFailure?.reason
                                     ?? "diagnostic_unavailable",
-                                ...(authenticationFailure?.reason === "access_token_rejected" && {
-                                    tokenValidationErrorName:
-                                        authenticationFailure.tokenValidationErrorName,
-                                    tokenValidationErrorCode:
-                                        authenticationFailure.tokenValidationErrorCode,
-                                    tokenValidationClaim:
-                                        authenticationFailure.tokenValidationClaim,
-                                }),
                             },
                             "Protected GraphQL operation rejected"
                         );

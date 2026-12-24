@@ -32,6 +32,13 @@ export const recipientRepository = {
         });
     },
 
+    listActiveIdentities(tx: Prisma.TransactionClient, envelopeId: string) {
+        return tx.recipient.findMany({
+            where: { envelopeId, deletedAt: null },
+            select: { id: true, email: true, colorIndex: true },
+        });
+    },
+
     findActiveRecipients(
         tx: Prisma.TransactionClient,
         envelopeId: string,

@@ -2,12 +2,13 @@ import { Client } from "pg";
 
 import { env } from "../config/env.js";
 import { emailRuntimeSummary } from "../config/email-runtime.js";
+import { databaseConnectionOptions } from "../infrastructure/database/connection.js";
 
 const claimableEvents = [
     "SIGNING_INVITATION_REQUESTED", "ENVELOPE_FINALIZED", "RECIPIENT_ACTION_COMPLETED",
 ];
 const client = new Client({
-    connectionString: env.DATABASE_URL, connectionTimeoutMillis: 5_000, statement_timeout: 5_000,
+    ...databaseConnectionOptions(env), connectionTimeoutMillis: 5_000, statement_timeout: 5_000,
 });
 try {
     await client.connect();

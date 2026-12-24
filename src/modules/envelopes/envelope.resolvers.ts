@@ -10,6 +10,7 @@ interface EnvelopeResolverArgs {
     idempotencyKey?: unknown;
     first?: unknown;
     after?: unknown;
+    page?: unknown;
     status?: unknown;
     statuses?: unknown;
     search?: unknown;

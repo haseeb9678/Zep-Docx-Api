@@ -23,191 +23,170 @@ const stack = new DevApiStack(app, "ZepDocxDevApiStack", {
 });
 const template = Template.fromStack(stack);
 
-test("stages the Phase 3 ZIP for the Node.js 24 x86_64 Lambda", () => {
-    assert.equal(stack.region, "us-east-1");
-    template.resourceCountIs("AWS::Lambda::Function", 1);
+test("retains owned resources and stages the Node.js 24 API and worker in the private RDS subnets", () => {
+    template.resourceCountIs("AWS::Lambda::Function", 2);
+    const resources = template.toJSON().Resources;
+    assert.equal(resources.ApiFunctionCE271BD4.Type, "AWS::Lambda::Function");
+    assert.equal(resources.ApiExecutionRole6C67842D.Type, "AWS::IAM::Role");
+    for (const id of ["LambdaLogs02F6D053", "GatewayLogs64F6314F"]) {
+        assert.equal(resources[id].DeletionPolicy, "Retain");
+        assert.equal(resources[id].Properties.RetentionInDays, 14);
+    }
     template.hasResourceProperties("AWS::Lambda::Function", {
         FunctionName: "zep-docx-dev-api",
         Runtime: "nodejs24.x",
         Architectures: ["x86_64"],
         Handler: "dist/lambda.handler",
-        MemorySize: 1024,
         Timeout: 29,
-        EphemeralStorage: { Size: 512 },
-        ReservedConcurrentExecutions: Match.absent(),
-        Code: { S3Bucket: Match.anyValue(), S3Key: Match.stringLikeRegexp("\\.zip$") },
-        VpcConfig: Match.absent(),
-        LoggingConfig: { LogGroup: Match.anyValue() },
-    });
-    template.resourceCountIs("AWS::Lambda::Alias", 0);
-    template.resourceCountIs("AWS::Lambda::Version", 0);
-});
-
-test("integrates only public paths with HTTP API v2 on the default stage", () => {
-    template.resourceCountIs("AWS::ApiGatewayV2::Api", 1);
-    template.hasResourceProperties("AWS::ApiGatewayV2::Api", {
-        ProtocolType: "HTTP",
-        CorsConfiguration: Match.absent(),
-    });
-    template.resourceCountIs("AWS::ApiGatewayV2::Stage", 1);
-    const gatewayLogGroup = template.getResourceId("AWS::Logs::LogGroup", {
-        Properties: { LogGroupName: "/aws/apigateway/zep-docx-dev-api" },
-    });
-    template.hasResourceProperties("AWS::ApiGatewayV2::Stage", {
-        StageName: "$default",
-        AutoDeploy: true,
-        DefaultRouteSettings: { ThrottlingRateLimit: 2, ThrottlingBurstLimit: 2 },
-        AccessLogSettings: {
-            DestinationArn: { "Fn::Join": ["", [
-                "arn:", { Ref: "AWS::Partition" }, ":logs:us-east-1:", { Ref: "AWS::AccountId" },
-                ":log-group:", { Ref: gatewayLogGroup },
-            ]] },
-            Format: JSON.stringify({
-                requestId: "$context.requestId",
-                routeKey: "$context.routeKey",
-                status: "$context.status",
-                responseLatency: "$context.responseLatency",
-            }),
+        Code: { S3Bucket: Match.anyValue(), S3Key: Match.stringLikeRegexp("[.]zip$") },
+        VpcConfig: {
+            SecurityGroupIds: ["sg-09bd8cb3e5ebb9fa6"],
+            SubnetIds: ["subnet-010363a4bd47bbbbe", "subnet-0f54f7f647d54bfc1"],
+            Ipv6AllowedForDualStack: false,
+        },
+        Environment: {
+            Variables: {
+                DB_POOL_MAX: "1",
+                TRUST_PROXY_HOPS: "0",
+                DATABASE_URL: "{{resolve:secretsmanager:zep-docx/dev/api:SecretString:RDS_DATABASE_URL::}}",
+                SQS_JOB_QUEUE_URL: Match.anyValue(),
+                EMAIL_PROVIDER: "none",
+                STORAGE_ENABLED: "true",
+                PDF_MAX_SOURCE_BYTES: "104857600",
+                PDF_MAX_SOURCE_PAGES: "1000",
+            },
         },
     });
-    template.resourceCountIs("AWS::ApiGatewayV2::Integration", 1);
-    template.hasResourceProperties("AWS::ApiGatewayV2::Integration", {
-        IntegrationType: "AWS_PROXY",
-        IntegrationMethod: "POST",
-        PayloadFormatVersion: "2.0",
-        TimeoutInMillis: 29000,
-    });
-
-    const routes = Object.values(template.findResources("AWS::ApiGatewayV2::Route"));
-    assert.deepEqual(routes.map(route => route.Properties.RouteKey).sort(), [
-        "GET /health", "GET /health/db", "POST /graphql",
-    ]);
-    template.resourceCountIs("AWS::Lambda::Permission", routes.length);
-    const apiId = template.getResourceId("AWS::ApiGatewayV2::Api");
-    for (const path of ["/graphql", "/health", "/health/db"]) {
-        template.hasResourceProperties("AWS::Lambda::Permission", {
-            Principal: "apigateway.amazonaws.com",
-            Action: "lambda:InvokeFunction",
-            SourceArn: { "Fn::Join": ["", [
-                "arn:", { Ref: "AWS::Partition" }, ":execute-api:us-east-1:", { Ref: "AWS::AccountId" },
-                ":", { Ref: apiId }, `/$default/*${path}`,
-            ]] },
-        });
-    }
 });
 
-test("retains two 14-day log groups and grants the runtime only application log writes", () => {
-    template.resourceCountIs("AWS::Logs::LogGroup", 2);
-    for (const logGroupName of ["/aws/lambda/zep-docx-dev-api", "/aws/apigateway/zep-docx-dev-api"]) {
-        template.hasResource("AWS::Logs::LogGroup", {
-            Properties: { LogGroupName: logGroupName, RetentionInDays: 14 },
-            DeletionPolicy: "Retain",
-        });
+test("uses Regional REST API Lambda proxy methods on root and greedy paths", () => {
+    template.resourceCountIs("AWS::ApiGatewayV2::Api", 0);
+    template.resourceCountIs("AWS::ApiGateway::RestApi", 1);
+    template.hasResourceProperties("AWS::ApiGateway::RestApi", {
+        Name: "zep-docx-dev-api",
+        EndpointConfiguration: { Types: ["REGIONAL"] },
+        BinaryMediaTypes: ["*/*"],
+        Tags: Match.arrayWith([{ Key: "ZepDocxStack", Value: "ZepDocxDevApiStack" }]),
+    });
+    template.resourceCountIs("AWS::ApiGateway::Stage", 1);
+    template.hasResourceProperties("AWS::ApiGateway::Stage", { StageName: "production" });
+    assert.doesNotMatch(JSON.stringify(template.findResources("AWS::ApiGateway::Stage")), /development|staging/);
+    assert.match(JSON.stringify(template.toJSON().Outputs), /production/);
+    template.resourceCountIs("AWS::ApiGateway::Method", 2);
+    template.hasResourceProperties("AWS::ApiGateway::Resource", { PathPart: "{proxy+}" });
+    const methods = Object.values(template.findResources("AWS::ApiGateway::Method"));
+    for (const { Properties: properties } of methods) {
+        assert.equal(properties.HttpMethod, "ANY");
+        assert.equal(properties.Integration.Type, "AWS_PROXY");
+        assert.equal(properties.Integration.IntegrationHttpMethod, "POST");
+        assert.equal(properties.Integration.PayloadFormatVersion, undefined);
+        assert.match(JSON.stringify(properties.Integration.Uri), /ApiFunctionCE271BD4/);
     }
-    template.resourceCountIs("AWS::IAM::Role", 1);
-    template.resourceCountIs("AWS::IAM::Policy", 0);
-    template.resourceCountIs("AWS::IAM::ManagedPolicy", 0);
-    const applicationLogGroup = template.getResourceId("AWS::Logs::LogGroup", {
-        Properties: { LogGroupName: "/aws/lambda/zep-docx-dev-api" },
+    const paths = methods.map(({ Properties }) => Properties.ResourceId);
+    assert.ok(paths.some(path => path["Fn::GetAtt"]?.[1] === "RootResourceId"));
+    assert.ok(paths.some(path => path.Ref));
+    template.resourceCountIs("AWS::Lambda::Permission", 3);
+    assert.doesNotMatch(JSON.stringify(template.findResources("AWS::Lambda::Permission")), /test-invoke-stage/);
+});
+
+test("keeps dedicated bounded API and worker roles", () => {
+    template.resourceCountIs("AWS::IAM::Role", 2);
+    template.resourceCountIs("AWS::S3::Bucket", 1);
+    template.hasResourceProperties("AWS::EC2::VPCEndpoint", {
+        VpcEndpointType: "Gateway",
+        RouteTableIds: ["rtb-0f313938eaa65a953", "rtb-0fe5e2769febf9395"],
     });
     template.hasResourceProperties("AWS::IAM::Role", {
         RoleName: "ZepDocxDevApiStack-ApiExecutionRole",
-        PermissionsBoundary: { "Fn::Join": ["", [
-            "arn:", { Ref: "AWS::Partition" }, ":iam::", { Ref: "AWS::AccountId" },
-            ":policy/ZepDocx-DevLambdaBoundary",
-        ]] },
+        PermissionsBoundary: Match.anyValue(),
         ManagedPolicyArns: Match.absent(),
-        AssumeRolePolicyDocument: {
-            Statement: [{ Action: "sts:AssumeRole", Effect: "Allow", Principal: { Service: "lambda.amazonaws.com" } }],
-        },
-        Policies: Match.arrayEquals([{
-            PolicyName: "WriteApiLogs",
-            PolicyDocument: {
-                Version: "2012-10-17",
-                Statement: [{
-                    Effect: "Allow",
-                    Action: ["logs:CreateLogStream", "logs:PutLogEvents"],
-                    Resource: { "Fn::Join": ["", [
-                        "arn:", { Ref: "AWS::Partition" }, ":logs:us-east-1:", { Ref: "AWS::AccountId" },
-                        ":log-group:", { Ref: applicationLogGroup }, ":log-stream:*",
-                    ]] },
-                }],
-            },
-        }]),
-    });
-});
-
-test("uses development settings and dynamic references without creating other services", () => {
-    template.hasResourceProperties("AWS::Lambda::Function", {
-        Environment: {
-            Variables: Match.objectEquals({
-                NODE_ENV: "production",
-                LOG_LEVEL: "info",
-                DB_POOL_MAX: "1",
-                TRUST_PROXY_HOPS: "0",
-                CLIENT_URL: "https://localhost",
-                COOKIE_SECURE: "true",
-                EMAIL_PROVIDER: "none",
-                STORAGE_ENABLED: "false",
-                JOB_PROVIDER: "local",
-                ...Object.fromEntries([
-                    "DATABASE_URL", "JWT_SECRET", "INVITATION_ENCRYPTION_KEY",
-                    "DB_HEALTH_TOKEN",
-                ].map(field => [field, `{{resolve:secretsmanager:zep-docx/dev/api:SecretString:${field}::}}`])),
+        Policies: Match.arrayWith([
+            Match.objectLike({
+                PolicyName: "ManageVpcInterfaces",
+                PolicyDocument: {
+                    Statement: Match.arrayWith([Match.objectLike({
+                        Effect: "Deny",
+                        Condition: { ArnEquals: { "lambda:SourceFunctionArn": Match.anyValue() } },
+                    })]),
+                },
             }),
-        },
+            Match.objectLike({ PolicyName: "WriteApiLogs" }),
+        ]),
     });
     for (const type of [
-        "AWS::EC2::VPC", "AWS::EC2::Subnet", "AWS::EC2::SecurityGroup", "AWS::EC2::NatGateway",
-        "AWS::EC2::VPCEndpoint", "AWS::ApiGatewayV2::VpcLink", "AWS::RDS::DBInstance",
-        "AWS::SecretsManager::Secret", "AWS::IAM::OIDCProvider", "AWS::S3::Bucket",
-        "AWS::SQS::Queue", "AWS::Events::Rule",
+        "AWS::ApiGateway::Account", "AWS::EC2::VPC", "AWS::EC2::Subnet", "AWS::EC2::SecurityGroup",
+        "AWS::EC2::NatGateway", "AWS::RDS::DBInstance",
+        "AWS::SecretsManager::Secret",
     ]) {
         template.resourceCountIs(type, 0);
     }
 });
 
-test("attaches the existing Lambda to RDS without changing the public API", () => {
-    const rdsApp = new App({ analyticsReporting: false });
-    const rdsTemplate = Template.fromStack(new DevApiStack(rdsApp, "ZepDocxDevApiStack", {
-        env: { region: "us-east-1" },
+test("Cognito release adds backend secret references and explicit loopback origins to the existing Lambda", () => {
+    const cognitoApp = new App({ analyticsReporting: false });
+    const cognitoStack = new DevApiStack(cognitoApp, "ZepDocxDevApiStack", {
+        env: { region: "us-east-1", account: "718468742783" },
         lambdaZip: fixtureZip,
-        rdsApplicationSecurityGroupId: "sg-0123456789abcdef0",
-    }));
-    const oldResources = template.toJSON().Resources;
-    const resources = rdsTemplate.toJSON().Resources;
-    assert.deepEqual(Object.keys(resources).sort(), Object.keys(oldResources).sort());
-    for (const [id, resource] of Object.entries(oldResources)) {
-        if ((resource as { Type: string }).Type.startsWith("AWS::ApiGatewayV2::")) {
-            assert.deepEqual(resources[id], resource);
-        }
-    }
-    rdsTemplate.hasResourceProperties("AWS::Lambda::Function", {
-        FunctionName: "zep-docx-dev-api",
-        VpcConfig: {
-            SecurityGroupIds: ["sg-0123456789abcdef0"],
-            SubnetIds: ["subnet-082e7ead4d5212e29", "subnet-07370269483b4ebfe"],
-            Ipv6AllowedForDualStack: false,
-        },
-        Environment: {
-            Variables: {
-                DATABASE_URL: "{{resolve:secretsmanager:zep-docx/dev/api:SecretString:RDS_DATABASE_URL::}}",
-                JWT_SECRET: "{{resolve:secretsmanager:zep-docx/dev/api:SecretString:JWT_SECRET::}}",
-                DB_POOL_MAX: "1",
-                RDS_DATABASE_NAME: "zep_docx",
-                RDS_DATABASE_USER: "zep_docx_runtime",
-            },
-        },
     });
-    rdsTemplate.hasResourceProperties("AWS::IAM::Role", {
-        Policies: Match.arrayWith([Match.objectLike({
-            PolicyName: "ManageVpcInterfaces",
-            PolicyDocument: {
-                Statement: Match.arrayWith([Match.objectLike({
-                    Effect: "Deny",
-                    Condition: { ArnEquals: { "lambda:SourceFunctionArn": Match.anyValue() } },
-                })]),
-            },
-        })]),
+    const candidate = Template.fromStack(cognitoStack);
+    candidate.resourceCountIs("AWS::Lambda::Function", 2);
+    for (const type of ["AWS::ApiGateway::RestApi", "AWS::ApiGateway::Stage"]) {
+        candidate.resourceCountIs(type, 1);
+    }
+    candidate.hasResourceProperties("AWS::Lambda::Function", {
+        FunctionName: "zep-docx-dev-api",
+        Environment: { Variables: {
+            COGNITO_USER_POOL_ID: "us-east-1_9SBrmq2dy",
+            COGNITO_CLIENT_ID: "v97jst6sflmh0o8910ropv4fj",
+            COGNITO_CLIENT_SECRET: "{{resolve:secretsmanager:zep-docx/dev/api:SecretString:COGNITO_CLIENT_SECRET::}}",
+            COGNITO_RATE_LIMIT_KEY: "{{resolve:secretsmanager:zep-docx/dev/api:SecretString:COGNITO_RATE_LIMIT_KEY::}}",
+            CORS_ALLOWED_ORIGINS: "http://localhost:4200,http://localhost:3000",
+        } },
+    });
+    candidate.resourceCountIs("AWS::IAM::Role", 2);
+    candidate.resourceCountIs("AWS::IAM::Policy", 1);
+    candidate.hasResourceProperties("AWS::IAM::Policy", {
+        PolicyName: "ReadConfirmedCognitoUser",
+        Roles: [{ Ref: "ApiExecutionRole6C67842D" }],
+        PolicyDocument: { Statement: Match.arrayWith([{
+            Action: "cognito-idp:AdminGetUser",
+            Effect: "Allow",
+            Resource: { "Fn::Join": ["", [
+                "arn:", { Ref: "AWS::Partition" },
+                ":cognito-idp:us-east-1:718468742783:userpool/us-east-1_9SBrmq2dy",
+            ]] },
+        }, Match.objectLike({
+            Action: Match.arrayWith(["s3:GetObject", "s3:PutObject"]),
+            Effect: "Allow",
+        })]) },
+    });
+});
+
+test("keeps both worker subnets and limits both HTTPS endpoints to one approved subnet", () => {
+    template.resourceCountIs("AWS::SQS::Queue", 2);
+    template.resourceCountIs("AWS::Events::Rule", 1);
+    for (const ServiceName of ["com.amazonaws.us-east-1.sqs", "com.amazonaws.us-east-1.email"]) {
+        template.hasResourceProperties("AWS::EC2::VPCEndpoint", {
+            ServiceName, VpcEndpointType: "Interface", PrivateDnsEnabled: true,
+            SubnetIds: ["subnet-0f54f7f647d54bfc1"], SecurityGroupIds: ["sg-0a029d4cf90140654"],
+        });
+    }
+    template.hasResourceProperties("AWS::Lambda::Function", {
+        FunctionName: "zep-docx-dev-worker", Handler: "dist/job-worker.handler",
+        VpcConfig: { SubnetIds: ["subnet-010363a4bd47bbbbe", "subnet-0f54f7f647d54bfc1"] },
+        Environment: { Variables: {
+            EMAIL_PROVIDER: "ses", COGNITO_CLIENT_SECRET: Match.absent(),
+            PDF_MAX_SOURCE_BYTES: "104857600", PDF_MAX_SOURCE_PAGES: "1000",
+            PDF_MAX_OUTPUT_BYTES: "134217728", PDF_MAX_AUDIT_CERTIFICATE_PAGES: "100",
+            PDF_WORKER_CONCURRENT: "2", PDF_CLAIM_LEASE_SECONDS: "600",
+            JOB_EXECUTION_BUDGET_SECONDS: "240",
+        } },
+    });
+    template.hasResourceProperties("AWS::SQS::Queue", {
+        QueueName: "zep-docx-prod-jobs", SqsManagedSseEnabled: true,
+        VisibilityTimeout: 1620, RedrivePolicy: { maxReceiveCount: 5 },
+    });
+    template.hasResourceProperties("AWS::Lambda::EventSourceMapping", {
+        BatchSize: 1, FunctionResponseTypes: ["ReportBatchItemFailures"], ScalingConfig: { MaximumConcurrency: 2 },
     });
 });

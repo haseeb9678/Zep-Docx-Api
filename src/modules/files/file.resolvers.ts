@@ -1,4 +1,5 @@
-import { requireUserWorkspace } from "../../common/guards/auth.guard.js";
+import { requireAuth } from "../../common/guards/auth.guard.js";
+import { AppError } from "../../common/errors/app.error.js";
 import type { GraphQLContext } from "../../graphql/context.js";
 import { fileService } from "./file.service.js";
 import type { FileAuditContext } from "./file.types.js";
@@ -11,12 +12,13 @@ interface FileResolverArgs {
 
 export const fileResolvers = {
     Query: {
-        fileAsset(
+        async fileAsset(
             _parent: unknown,
             args: FileResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireUserWorkspace(context.user);
+            const user = requireAuth(context.user);
+            if (user.role !== "USER") await fileService.requireOwnedProfilePhoto(user.id, args.id);
             return fileService.getOwnedAsset(user.id, args.id);
         },
     },
@@ -26,31 +28,37 @@ export const fileResolvers = {
             args: FileResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireUserWorkspace(context.user);
+            const user = requireAuth(context.user);
+            const isPhoto = args.input && typeof args.input === "object" && "purpose" in args.input && args.input.purpose === "PROFILE_PHOTO";
+            if (user.role !== "USER" && !isPhoto) {
+                throw new AppError("You do not have permission to upload this file", 403, "FORBIDDEN");
+            }
             return fileService.requestUpload(
                 user.id,
                 args.input,
                 getAuditContext(context)
             );
         },
-        confirmFileUpload(
+        async confirmFileUpload(
             _parent: unknown,
             args: FileResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireUserWorkspace(context.user);
+            const user = requireAuth(context.user);
+            if (user.role !== "USER") await fileService.requireOwnedProfilePhoto(user.id, args.assetId);
             return fileService.confirmUpload(
                 user.id,
                 args.assetId,
                 getAuditContext(context)
             );
         },
-        requestFileDownload(
+        async requestFileDownload(
             _parent: unknown,
             args: FileResolverArgs,
             context: GraphQLContext
         ) {
-            const user = requireUserWorkspace(context.user);
+            const user = requireAuth(context.user);
+            if (user.role !== "USER") await fileService.requireOwnedProfilePhoto(user.id, args.assetId);
             return fileService.requestDownload(
                 user.id,
                 args.assetId,
@@ -62,7 +70,8 @@ export const fileResolvers = {
             args: FileResolverArgs,
             context: GraphQLContext
         ): Promise<boolean> {
-            const user = requireUserWorkspace(context.user);
+            const user = requireAuth(context.user);
+            if (user.role !== "USER") await fileService.requireOwnedProfilePhoto(user.id, args.assetId);
             await fileService.cancelUpload(
                 user.id,
                 args.assetId,

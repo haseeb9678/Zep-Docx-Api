@@ -14,6 +14,10 @@ export interface StoredObjectMetadata {
     contentLength: number;
     contentType?: string;
     metadata: Record<string, string>;
+    eTag?: string;
+    versionId?: string;
+    checksumSha256?: string;
+    checksumType?: "COMPOSITE" | "FULL_OBJECT";
 }
 
 export interface StorageProvider {
@@ -34,8 +38,18 @@ export interface StorageProvider {
         input: StorageObjectLocation & { signal?: AbortSignal }
     ): Promise<StoredObjectMetadata>;
     getObjectStream(
-        input: StorageObjectLocation & { signal?: AbortSignal }
-    ): Promise<{ stream: Readable; contentLength: number }>;
+        input: StorageObjectLocation & {
+            signal?: AbortSignal;
+            versionId?: string;
+            ifMatch?: string;
+        }
+    ): Promise<{
+        stream: Readable;
+        contentLength: number;
+        contentType?: string;
+        eTag?: string;
+        versionId?: string;
+    }>;
     uploadStream(input: StorageObjectLocation & {
         body: Readable;
         contentLength: number;
@@ -44,8 +58,13 @@ export interface StorageProvider {
         signal?: AbortSignal;
     }): Promise<void>;
     copyObject(input: StorageObjectLocation & {
+        ifNoneMatch?: "*";
         sourceBucket: string;
         sourceKey: string;
+        sourceVersionId?: string;
+        sourceETag?: string;
+        contentType?: string;
+        metadata?: Record<string, string>;
         signal?: AbortSignal;
     }): Promise<void>;
     deleteObject(

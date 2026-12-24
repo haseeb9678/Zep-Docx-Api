@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
     prisma: {
         envelopeRevision: { findFirst: vi.fn() },
         fieldValue: { findMany: vi.fn() },
+        auditEvent: { findMany: vi.fn() },
     },
     getStorageProvider: vi.fn(),
 }));
@@ -66,10 +67,12 @@ describe("envelope issuance", () => {
 describe("creator signing preview", () => {
     beforeEach(() => {
         vi.clearAllMocks();
+        mocks.prisma.auditEvent.findMany.mockResolvedValue([]);
         mocks.prisma.envelopeRevision.findFirst.mockResolvedValue({
             id: revisionId,
             revisionNumber: 1,
             snapshot: {
+                signingMode: "SEQUENTIAL",
                 document: { assetId: issuedSourceId, storageKey: "private/path.pdf" },
                 fields: [
                     {
@@ -102,12 +105,13 @@ describe("creator signing preview", () => {
                     },
                 ],
             },
-            envelope: { status: "IN_PROGRESS" },
+            envelope: { status: "IN_PROGRESS", currentRevisionId: revisionId },
             recipients: [{
                 id: revisionRecipientId,
                 recipientId,
                 name: "Recipient",
                 role: "SIGNER",
+                signingOrder: 2,
                 status: "COMPLETED",
                 completedAt: new Date("2026-12-07T08:00:00.000Z"),
             }],
@@ -117,6 +121,7 @@ describe("creator signing preview", () => {
             recipientId,
             revisionRecipientId,
             value: "A. Recipient",
+            status: "SUBMITTED",
             submittedAt: new Date("2026-12-07T08:00:00.000Z"),
             signatureArtifact: null,
         }]);
@@ -127,8 +132,9 @@ describe("creator signing preview", () => {
 
         expect(preview.envelopeStatus).toBe("IN_PROGRESS");
         expect(preview.sourceAssetId).toBe(issuedSourceId);
+        expect(preview.signingMode).toBe("SEQUENTIAL");
         expect(preview).not.toHaveProperty("storageKey");
-        expect(preview.recipients[0]?.status).toBe("COMPLETED");
+        expect(preview.recipients[0]).toMatchObject({ signingOrder: 2, status: "COMPLETED" });
         expect(preview.fields.map((field) => field.fieldId)).toEqual(["field-submitted", "field-draft"]);
         expect(preview.fields[0]?.value).toBe("A. Recipient");
         expect(preview.fields[1]?.value).toBeNull();
@@ -136,12 +142,32 @@ describe("creator signing preview", () => {
             expect.objectContaining({
                 where: expect.objectContaining({
                     envelopeRevisionId: revisionId,
-                    status: "SUBMITTED",
-                    submittedAt: { not: null },
+                    OR: [{ status: "SUBMITTED", submittedAt: { not: null } }],
                 }),
             }),
         );
         expect(mocks.getStorageProvider).not.toHaveBeenCalled();
+    });
+
+    it("returns opted-in drafts for the current revision, suppresses unchanged responses and removes withdrawn drafts", async () => {
+        const initial = await mocks.prisma.envelopeRevision.findFirst();
+        initial.recipients[0].status = "VIEWED";
+        mocks.prisma.auditEvent.findMany.mockResolvedValue([{ actorRecipientId: recipientId, eventType: "SIGNING_DRAFT_SHARING_GRANTED" }]);
+        mocks.prisma.fieldValue.findMany.mockResolvedValue([{
+            fieldId: "field-draft", recipientId, revisionRecipientId, status: "DRAFT",
+            value: "Shared draft", submittedAt: null, signatureArtifact: null,
+        }]);
+        const preview = await revisionService.getCreatorSigningPreview(ownerId, envelopeId, revisionId);
+        expect(preview.fields[1]).toMatchObject({ value: "Shared draft", savedDraft: true, submittedAt: null });
+        const unchanged = await revisionService.getCreatorSigningPreview(ownerId, envelopeId, revisionId, preview.previewVersion);
+        expect(unchanged).toMatchObject({ unchanged: true, fields: [] });
+        mocks.prisma.auditEvent.findMany.mockResolvedValue([
+            { actorRecipientId: recipientId, eventType: "SIGNING_DRAFT_SHARING_WITHDRAWN" },
+            { actorRecipientId: recipientId, eventType: "SIGNING_DRAFT_SHARING_GRANTED" },
+        ]);
+        const withdrawn = await revisionService.getCreatorSigningPreview(ownerId, envelopeId, revisionId, preview.previewVersion);
+        expect(withdrawn.unchanged).toBe(false);
+        expect(withdrawn.fields[1]).toMatchObject({ value: null, savedDraft: false });
     });
 
     it("does not read values if the revision is not owned by the creator", async () => {
@@ -181,6 +207,7 @@ describe("creator signing preview", () => {
             recipientId,
             revisionRecipientId,
             value: null,
+            status: "SUBMITTED",
             submittedAt: new Date("2026-12-07T08:00:00.000Z"),
             signatureArtifact: {
                 envelopeRevisionId: revisionId,

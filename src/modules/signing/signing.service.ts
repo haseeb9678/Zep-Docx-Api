@@ -1,5 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { z } from "zod";
+import { draftSharingByRecipient, draftSharingGranted, draftSharingWithdrawn } from "./draft-sharing.js";
 
 import { AppError } from "../../common/errors/app.error.js";
 import { executeIdempotentOperation } from "../../common/idempotency/idempotency.service.js";
@@ -198,6 +199,9 @@ export const signingService = {
             );
             const progress = validateRecipientValues(assignedFields, values);
             const sender = session.revision.envelope.creator;
+            const shareSavedDrafts = rr.role !== "CC" &&
+                (await draftSharingByRecipient(tx, principal.envelopeId, principal.revisionId, principal.recipientId))
+                    .get(principal.recipientId)?.enabled === true;
             return {
                 revisionId: session.envelopeRevisionId,
                 revisionNumber: session.revision.revisionNumber,
@@ -217,10 +221,11 @@ export const signingService = {
                 consentAccepted: Boolean(consent),
                 consentPolicyVersion: env.SIGNING_CONSENT_POLICY_VERSION,
                 consentText: env.SIGNING_CONSENT_TEXT,
+                shareSavedDrafts,
                 permissions: {
                     canView: true,
-                    canEditDraftFields: rr.status !== "COMPLETED" && rr.status !== "DECLINED",
-                    canSubmit: rr.status === "ELIGIBLE" || rr.status === "INVITED" || rr.status === "VIEWED",
+                    canEditDraftFields: assignedFields.some(requiresRecipientValue),
+                    canSubmit: rr.role === "SIGNER",
                     canDecline: rr.role !== "CC",
                     canApprove: rr.role === "APPROVER",
                 },
@@ -249,14 +254,22 @@ export const signingService = {
                 principal.revisionRecipientId
             );
             const valueByField = new Map(values.map((value) => [value.fieldId, value]));
-            const submittedValues = await signingRepository.findSubmittedOrdinaryValues(tx, principal.revisionId, principal.recipientId);
+            const canShare = session.revision.envelope.shareSubmittedFields && await signingRepository.findConsent(
+                tx, principal.revisionRecipientId, principal.revisionId, env.SIGNING_CONSENT_POLICY_VERSION
+            );
+            const submittedValues = canShare
+                ? await signingRepository.findSharedSubmittedValues(tx, principal.revisionId, principal.recipientId)
+                : [];
             const submittedByField = new Map(submittedValues.map((value) => [value.fieldId, value]));
-            return snapshot.fields.map((field) => {
+            return snapshot.fields.flatMap((field) => {
                     const own = field.recipientId === principal.recipientId;
                     const submitted = submittedByField.get(String(field.id));
-                    const shared = !own && !isSignatureField(field) && field.type !== "ATTACHMENT" &&
-                        submitted?.recipientId === field.recipientId &&
-                        submitted?.revisionRecipient?.recipientId === field.recipientId &&
+                    const shareBound = !own && !!submitted?.revisionRecipientId &&
+                        submitted.recipientId === field.recipientId &&
+                        submitted.revisionRecipient?.recipientId === field.recipientId;
+                    const signature = isSignatureField(field);
+                    const shared = shareBound && !signature && field.type !== "ATTACHMENT" &&
+                        !submitted?.assetId && !submitted?.signatureArtifact &&
                         (typeof submitted?.value === "string" || typeof submitted?.value === "number" || typeof submitted?.value === "boolean");
                     const config = fieldConfig(field);
                     const selectedOption = shared && field.type === "DROPDOWN" && Array.isArray(config.options)
@@ -267,9 +280,10 @@ export const signingService = {
                         : submitted?.value;
                     const prefilled = own && field.valueSource === "PREFILLED" ? fieldConfig(field).prefilledValue : null;
                     const value = own ? valueByField.get(String(field.id)) : undefined;
-                    const candidate = value?.signatureArtifact;
-                    const artifact = own && candidate?.envelopeRevisionId === principal.revisionId &&
-                        candidate?.revisionRecipientId === principal.revisionRecipientId ? candidate : null;
+                    const candidate = own ? value?.signatureArtifact : shareBound && signature ? submitted?.signatureArtifact : null;
+                    const actorRevisionRecipientId = own ? principal.revisionRecipientId : submitted?.revisionRecipientId;
+                    const artifact = actorRevisionRecipientId && candidate?.envelopeRevisionId === principal.revisionId &&
+                        candidate?.revisionRecipientId === actorRevisionRecipientId ? candidate : null;
                     const asset = artifact?.asset ?? null;
                     const expectedPurpose = field.type === "INITIALS" ? "INITIALS" : "SIGNATURE";
                     const hasVerifiedAsset = Boolean(
@@ -281,15 +295,18 @@ export const signingService = {
                         asset.checksum &&
                         asset.mimeType === "image/png" &&
                         asset.purpose === expectedPurpose &&
-                        asset.objectKey.startsWith(getRecipientAssetPrefix(principal.revisionRecipientId))
+                        actorRevisionRecipientId &&
+                        asset.objectKey.startsWith(getRecipientAssetPrefix(actorRevisionRecipientId))
                     );
-                    return {
+                    const typedMark = artifact?.type === "TYPED" && !asset ? artifact.adoptedText : null;
+                    if (!own && !hasVerifiedAsset && !typedMark && (!shared || sharedValue === null)) return [];
+                    return [{
                         fieldId: String(field.id),
                         recipientId: String(field.recipientId),
                         assignedToViewer: own,
                         type: String(field.type),
                         label: typeof field.label === "string" ? field.label : null,
-                        placeholder: typeof field.placeholder === "string" ? field.placeholder : null,
+                        placeholder: own && typeof field.placeholder === "string" ? field.placeholder : null,
                         pageNumber: Number(field.pageNumber),
                         x: Number(field.x),
                         y: Number(field.y),
@@ -301,13 +318,13 @@ export const signingService = {
                         configuration: own ? field.configuration : null,
                         radioGroupId: typeof field.radioGroupId === "string" ? field.radioGroupId : null,
                         value: shared ? sharedValue : value?.value ?? prefilled ?? null,
-                        status: shared || value?.status === "SUBMITTED" ? "SUBMITTED" as const : "DRAFT" as const,
-                        signatureArtifactId: artifact?.id ?? null,
-                        signatureMethod: artifact?.type ?? null,
-                        signatureText: artifact?.adoptedText ?? null,
-                        signatureStyleId: artifact?.styleId ?? null,
+                        status: !own || value?.status === "SUBMITTED" ? "SUBMITTED" as const : "DRAFT" as const,
+                        signatureArtifactId: own ? artifact?.id ?? null : null,
+                        signatureMethod: own ? artifact?.type ?? null : null,
+                        signatureText: own ? artifact?.adoptedText ?? null : typedMark,
+                        signatureStyleId: own ? artifact?.styleId ?? null : null,
                         signatureAsset: hasVerifiedAsset ? asset : null,
-                    };
+                    }];
                 });
         });
         const assetUrls = new Map<string, string>();
@@ -414,6 +431,41 @@ export const signingService = {
             request.fieldId,
             audit,
         );
+    },
+
+    async setDraftSharing(credential: unknown, share: unknown, audit: AuditContext = {}) {
+        const value = signingCredentialSchema.parse(credential);
+        const enabled = z.boolean().parse(share);
+        const principal = await resolvePrincipal(value);
+        return prisma.$transaction(async (tx) => {
+            await lockSigningEnvelope(tx, principal.envelopeId);
+            const session = await signingRepository.findSessionByCredential(tx, hash(value));
+            if (!session?.revisionRecipient) throw signingError("UNAUTHENTICATED", "Signing session is invalid", 401);
+            assertActiveSession(session, principal);
+            if (session.revisionRecipient.role === "CC") {
+                throw signingError("FORBIDDEN", "This recipient cannot share signing drafts", 403);
+            }
+            const sharing = await draftSharingByRecipient(tx, principal.envelopeId, principal.revisionId, principal.recipientId);
+            const previous = sharing.get(principal.recipientId);
+            if ((previous?.enabled === true) !== enabled) {
+                // Keep serialized choices ordered even when transactions start in a different order.
+                const createdAt = new Date(Math.max(Date.now(), (previous?.recordedAt.getTime() ?? 0) + 1));
+                await signingRepository.createAudit(tx, {
+                    envelopeId: principal.envelopeId,
+                    envelopeRevisionId: principal.revisionId,
+                    actorRecipientId: principal.recipientId,
+                    actorType: "RECIPIENT",
+                    eventType: enabled ? draftSharingGranted : draftSharingWithdrawn,
+                    entityType: "RevisionRecipient",
+                    entityId: principal.revisionRecipientId,
+                    createdAt,
+                    ipAddress: audit.ipAddress?.slice(0, 45),
+                    userAgent: audit.userAgent?.slice(0, 1024),
+                    requestId: audit.requestId?.slice(0, 128),
+                });
+            }
+            return { shareSavedDrafts: enabled };
+        });
     },
 
     async acceptConsent(input: unknown, audit: AuditContext = {}) {

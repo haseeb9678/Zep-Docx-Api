@@ -1,10 +1,38 @@
 import { describe, expect, it } from "vitest";
-import { PDFDict, PDFDocument, PDFName } from "pdf-lib";
+import { degrees, PDFDict, PDFDocument, PDFName } from "pdf-lib";
 
 import { normalizedToPdfBounds } from "./pdf-coordinate.js";
-import { renderSignedPdf } from "./pdf-renderer.service.js";
+import { PdfRenderingError, renderSignedPdf } from "./pdf-renderer.service.js";
 
 describe("Phase 8 PDF rendering", () => {
+    it.each([100, 101, 297, 1000])("renders a %i-page source PDF", async (pageCount) => {
+        const source = await PDFDocument.create();
+        for (let page = 0; page < pageCount; page++) source.addPage();
+
+        const rendered = await renderSignedPdf(await source.save(), [], [], 1000);
+
+        expect(rendered.pageCount).toBe(pageCount);
+        expect(rendered.bytes.length).toBeGreaterThan(0);
+    }, 30_000);
+
+    it("classifies a 1,001-page source PDF as over the configured page limit", async () => {
+        const source = await PDFDocument.create();
+        for (let page = 0; page < 1001; page++) source.addPage();
+
+        await expect(renderSignedPdf(await source.save(), [], [], 1000)).rejects.toMatchObject({
+            code: "SOURCE_PAGE_LIMIT_EXCEEDED",
+        } satisfies Partial<PdfRenderingError>);
+    }, 30_000);
+
+    it("rejects rotated source pages before finalization even without fields", async () => {
+        const source = await PDFDocument.create();
+        source.addPage().setRotation(degrees(90));
+
+        await expect(renderSignedPdf(await source.save(), [], [], 1000)).rejects.toMatchObject({
+            code: "SOURCE_PAGE_ROTATION_UNSUPPORTED",
+        } satisfies Partial<PdfRenderingError>);
+    });
+
     it("transforms normalized top-left coordinates to PDF bottom-left coordinates", async () => {
         const pdf = await PDFDocument.create();
         const page = pdf.addPage([600, 800]);

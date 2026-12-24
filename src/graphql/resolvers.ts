@@ -7,7 +7,6 @@ import {
 import {
     userResolvers,
 } from "../modules/users/user.resolver.js";
-import { authResolvers } from "../modules/auth/auth.resolver.js";
 import { fileResolvers } from "../modules/files/file.resolvers.js";
 import { envelopeResolvers } from "../modules/envelopes/envelope.resolvers.js";
 import { documentResolvers } from "../modules/documents/document.resolvers.js";
@@ -27,7 +26,6 @@ import { adminAuditResolvers } from "../modules/admin/admin-audit.graphql.js";
 export const resolvers = mergeResolvers([
     healthResolvers,
     userResolvers,
-    authResolvers,
     envelopeResolvers,
     documentResolvers,
     recipientResolvers,

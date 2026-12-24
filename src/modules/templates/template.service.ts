@@ -162,17 +162,30 @@ export const templateService = {
 
     async attachDocument(ownerId: string, id: unknown, input: unknown) {
         const templateId = templateIdSchema.parse(id);
-        const { sourceAssetId } = z.strictObject({ sourceAssetId: z.uuid() }).parse(input);
+        const { sourceAssetId, clearFields, expectedConfigurationVersion } = z.strictObject({
+            sourceAssetId: z.uuid(),
+            clearFields: z.boolean().optional(),
+            expectedConfigurationVersion: z.number().int().positive().optional(),
+        }).refine((patch) => !patch.clearFields || patch.expectedConfigurationVersion !== undefined,
+            "A configuration version is required when clearing fields").parse(input);
         if (!await templateRepository.findOwned(ownerId, templateId)) throw templateNotFound();
         const asset = await prisma.fileAsset.findFirst({ where: { id: sourceAssetId, ownerId, deletedAt: null } });
         if (!asset) throw new AppError("Source PDF not found", 404, "NOT_FOUND");
         const pageCount = await ensureVerifiedPdfPageCount(asset);
         return prisma.$transaction(async (tx) => {
-            await editableTemplate(tx, ownerId, templateId);
+            const template = await editableTemplate(tx, ownerId, templateId);
             const current = await tx.templateDocument.findUnique({ where: { templateId }, select: templateDocumentView });
             if (current?.sourceAssetId === sourceAssetId) return current;
-            if (current && await tx.templateField.count({ where: { templateId, deletedAt: null } })) {
-                throw new AppError("Remove existing fields before replacing the source PDF", 409, "CONFLICT");
+            if (expectedConfigurationVersion !== undefined && template.configurationVersion !== expectedConfigurationVersion) {
+                throw staleTemplateConflict();
+            }
+            if (current) {
+                const activeFields = { templateId, deletedAt: null };
+                if (clearFields) {
+                    await tx.templateField.updateMany({ where: activeFields, data: { deletedAt: new Date() } });
+                } else if (await tx.templateField.count({ where: activeFields })) {
+                    throw new AppError("Remove existing fields before replacing the source PDF", 409, "CONFLICT");
+                }
             }
             const data = { sourceAssetId, name: asset.originalFilename, pageCount };
             const document = await tx.templateDocument.upsert({
@@ -423,6 +436,10 @@ export const templateService = {
 
     async listTemplates(ownerId: string, input: unknown) {
         const filters = listTemplatesSchema.parse(input);
+        if (filters.page !== undefined) {
+            const { records, ...pagination } = await templateRepository.listOwnedPage(ownerId, filters, filters.first, filters.page);
+            return { items: records.map(record => ({ ...toTemplateView(record), recipientCount: record._count.recipients })), ...pagination };
+        }
         const cursor = decodeTemplateCursor(filters.after, filters.sort);
         const records = await templateRepository.listOwned(
             ownerId,
@@ -745,7 +762,8 @@ export const templateService = {
                         throw new AppError("A selected contact is no longer available", 404, "NOT_FOUND");
                     }
                 }
-                for (const role of recipientRoles.filter(({ role }) => role !== "CC")) {
+                const signingRoles = recipientRoles.filter(({ role }) => role !== "CC");
+                for (const role of signingRoles) {
                     if (!assignments.has(role.id)) {
                         throw new AppError(
                             "Every required template recipient role must be assigned",
@@ -753,6 +771,11 @@ export const templateService = {
                             "BAD_USER_INPUT"
                         );
                     }
+                }
+                const signingPositions = new Map(request.signingOrder?.map((id, index) => [id, index + 1]));
+                if (request.signingOrder && (template.signingMode !== "SEQUENTIAL" ||
+                    signingPositions.size !== signingRoles.length || signingRoles.some(({ id }) => !signingPositions.has(id)))) {
+                    throw new AppError("Provide the complete signing order for a sequential template", 400, "BAD_USER_INPUT");
                 }
                 const envelope = await tx.envelope.create({
                     data: {
@@ -787,7 +810,7 @@ export const templateService = {
                     recipientRows.push({
                         id, envelopeId: envelope.id, name: assignment.name, email: assignment.email,
                         colorIndex: role.colorIndex ?? recipientColorIndex(role.id), role: role.role,
-                        signingOrder: role.signingOrder, status: "PENDING",
+                        signingOrder: signingPositions.get(role.id) ?? role.signingOrder, status: "PENDING",
                     });
                 }
                 await tx.recipient.createMany({ data: recipientRows });

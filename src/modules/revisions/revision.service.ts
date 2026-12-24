@@ -1,4 +1,8 @@
+import { createHash, randomUUID } from "node:crypto";
+import { draftSharingByRecipient } from "../signing/draft-sharing.js";
 import { z } from "zod";
+import type { Prisma } from "../../generated/prisma/client.js";
+import { hasLocalDocumentEmailAuthorization, isLocalSigningServer, localDocumentEmailEvent, localSigningOrigin } from "./local-document-email.js";
 
 import { assertDraftEnvelope } from "../../common/envelopes/envelope-editability.js";
 import { AppError } from "../../common/errors/app.error.js";
@@ -74,7 +78,8 @@ export const revisionService = {
     async getCreatorSigningPreview(
         ownerId: string,
         envelopeIdValue: unknown,
-        revisionIdValue: unknown
+        revisionIdValue: unknown,
+        knownVersion?: string | null,
     ): Promise<CreatorSigningPreview> {
         const envelopeId = z.uuid().parse(envelopeIdValue);
         const revisionId = z.uuid().parse(revisionIdValue);
@@ -87,14 +92,15 @@ export const revisionService = {
             select: {
                 id: true,
                 revisionNumber: true,
-                snapshot: true,
-                envelope: { select: { status: true } },
+                ...(!knownVersion && { snapshot: true }),
+                envelope: { select: { status: true, currentRevisionId: true } },
                 recipients: {
                     select: {
                         id: true,
                         recipientId: true,
                         name: true,
                         role: true,
+                        signingOrder: true,
                         status: true,
                         completedAt: true,
                     },
@@ -103,8 +109,16 @@ export const revisionService = {
             },
         });
         if (!revision) throw envelopeNotFound();
+        const isActive = revision.envelope.currentRevisionId === revisionId &&
+            ["SENT", "IN_PROGRESS"].includes(revision.envelope.status);
+        const sharing = isActive ? await draftSharingByRecipient(prisma, envelopeId, revisionId) : undefined;
+        const sharedRecipients = revision.recipients.filter(recipient =>
+            sharing?.get(recipient.recipientId)?.enabled === true &&
+            ["ELIGIBLE", "INVITED", "VIEWED"].includes(recipient.status),
+        ).map(recipient => recipient.id);
 
         const snapshotSchema = z.object({
+            signingMode: z.enum(["SEQUENTIAL", "PARALLEL"]).nullish().catch(null),
             document: z.object({ assetId: z.uuid() }).nullish(),
             fields: z.array(z.object({
                 id: z.string(),
@@ -121,18 +135,23 @@ export const revisionService = {
                 radioGroupId: z.string().nullable(),
             })),
         });
-        const snapshot = snapshotSchema.parse(revision.snapshot);
-        const values = await prisma.fieldValue.findMany({
+        const savedValues = await prisma.fieldValue.findMany({
             where: {
                 envelopeRevisionId: revisionId,
-                status: "SUBMITTED",
-                submittedAt: { not: null },
+                OR: [
+                    { status: "SUBMITTED", submittedAt: { not: null } },
+                    ...(sharedRecipients.length ? [{
+                        status: "DRAFT" as const, revisionRecipientId: { in: sharedRecipients },
+                    }] : []),
+                ],
             },
+            orderBy: { id: "asc" },
             select: {
                 fieldId: true,
                 recipientId: true,
                 revisionRecipientId: true,
                 value: true,
+                status: true,
                 submittedAt: true,
                 signatureArtifact: {
                     select: {
@@ -159,6 +178,44 @@ export const revisionService = {
                 },
             },
         });
+        const sharedRecipientIds = new Set(sharedRecipients);
+        const values = savedValues.filter(value => value.status === "SUBMITTED" ?
+            value.submittedAt !== null :
+            value.status === "DRAFT" && value.revisionRecipientId !== null && sharedRecipientIds.has(value.revisionRecipientId));
+        const draftImageIds = new Set(values
+            .filter(value => value.status === "DRAFT" && value.signatureArtifact?.asset)
+            .map(value => value.signatureArtifact!.asset!.id));
+        const draftImageTtl = Math.min(env.STORAGE_DOWNLOAD_URL_TTL_SECONDS, 15);
+        const submittedImageTtl = Math.min(env.STORAGE_DOWNLOAD_URL_TTL_SECONDS, 300);
+        const previewVersion = createHash("sha256").update(JSON.stringify([
+            revisionId, revision.envelope.status, revision.recipients, values,
+            // Renew authorized image URLs before their lifetime ends.
+            values.some(value => value.signatureArtifact?.asset) ?
+                Math.floor(Date.now() / ((draftImageIds.size ? draftImageTtl : submittedImageTtl) * 500)) : null,
+        ])).digest("hex");
+        const preview = {
+            revisionId: revision.id,
+            revisionNumber: revision.revisionNumber,
+            sourceAssetId: null,
+            envelopeStatus: revision.envelope.status,
+            signingMode: null,
+            previewVersion,
+            unchanged: knownVersion === previewVersion,
+            live: revision.envelope.currentRevisionId === revisionId &&
+                ["SENT", "IN_PROGRESS", "FINALIZING"].includes(revision.envelope.status),
+            recipients: revision.recipients.map((recipient) => ({
+                recipientId: recipient.recipientId, name: recipient.name, role: recipient.role,
+                signingOrder: recipient.signingOrder, status: recipient.status,
+                completedAt: recipient.completedAt?.toISOString() ?? null,
+            })),
+        };
+        if (preview.unchanged) return { ...preview, fields: [] };
+        const snapshotRow = revision.snapshot !== undefined ? revision : await prisma.envelopeRevision.findFirst({
+            where: { id: revisionId, envelopeId, envelope: { is: { creatorId: ownerId, deletedAt: null } } },
+            select: { snapshot: true },
+        });
+        if (!snapshotRow) throw envelopeNotFound();
+        const snapshot = snapshotSchema.parse(snapshotRow.snapshot);
         const valueByField = new Map(values.map((value) => [value.fieldId, value]));
         const fieldById = new Map(snapshot.fields.map((field) => [field.id, field]));
         const revisionRecipientIdByRecipient = new Map(
@@ -204,26 +261,20 @@ export const revisionService = {
                     key: asset.objectKey,
                     filename: "signature.png",
                     mimeType: "image/png",
-                    expiresInSeconds: Math.min(env.STORAGE_DOWNLOAD_URL_TTL_SECONDS, 300),
+                    expiresInSeconds: draftImageIds.has(asset.id) ? draftImageTtl : submittedImageTtl,
                 });
                 signatureUrls.set(asset.id, url);
             }));
         }
 
         return {
-            revisionId: revision.id,
-            revisionNumber: revision.revisionNumber,
+            ...preview,
             sourceAssetId: snapshot.document?.assetId ?? null,
-            envelopeStatus: revision.envelope.status,
-            recipients: revision.recipients.map((recipient) => ({
-                recipientId: recipient.recipientId,
-                name: recipient.name,
-                role: recipient.role,
-                status: recipient.status,
-                completedAt: recipient.completedAt?.toISOString() ?? null,
-            })),
+            signingMode: snapshot.signingMode ?? null,
             fields: snapshot.fields.map((field) => {
-                const value = valueByField.get(field.id);
+                const saved = valueByField.get(field.id);
+                const value = saved?.recipientId === field.recipientId &&
+                    saved.revisionRecipientId === revisionRecipientIdByRecipient.get(field.recipientId) ? saved : undefined;
                 const artifact = value?.signatureArtifact ?? null;
                 const asset = artifact?.asset;
                 const inScope = Boolean(
@@ -248,6 +299,7 @@ export const revisionService = {
                     configuration: field.configuration ?? null,
                     radioGroupId: field.radioGroupId,
                     value: value?.value ?? null,
+                    savedDraft: value?.status === "DRAFT",
                     submittedAt: value?.submittedAt?.toISOString() ?? null,
                     signatureMethod: inScope ? artifact?.type ?? null : null,
                     signatureText: inScope ? artifact?.adoptedText ?? null : null,
@@ -378,6 +430,9 @@ export const revisionService = {
                     configurationVersion: envelope.configurationVersion,
                     eligibleRecipientCount: eligible,
                 }, audit);
+                if (isLocalSigningServer()) {
+                    await createAudit(tx, ownerId, envelope.id, revision.id, localDocumentEmailEvent, {}, audit);
+                }
                 await createAudit(tx, ownerId, envelope.id, revision.id, "ENVELOPE_REVISION_CREATED", {
                     revisionNumber,
                     snapshotHash: built.snapshotHash,
@@ -541,6 +596,9 @@ export const revisionService = {
                     reason: request.reason,
                     revisionNumber,
                 }, audit);
+                if (isLocalSigningServer()) {
+                    await createAudit(tx, ownerId, envelope.id, revision.id, localDocumentEmailEvent, {}, audit);
+                }
                 await createAudit(tx, ownerId, envelope.id, revision.id, "ENVELOPE_REVISION_CREATED", {
                     revisionNumber,
                     snapshotHash: built.snapshotHash,
@@ -666,6 +724,9 @@ export const revisionService = {
                     recipientId,
                     sessionId: session.id,
                 }, audit);
+                if (isLocalSigningServer()) {
+                    await createAudit(tx, ownerId, envelope.id, envelope.currentRevisionId, localDocumentEmailEvent, {}, audit);
+                }
 
                 const response: IssuanceResult = {
                     success: true,
@@ -850,6 +911,9 @@ export const revisionService = {
                     invitationEmailAcceptedAt: event?.providerAccepted
                         ? event?.processedAt?.toISOString() ?? null
                         : null,
+                    invitationEmailSuppressionReason: invitationEmailStatus === "SUPPRESSED"
+                        ? event?.suppressionReason ?? "The invitation was suppressed."
+                        : null,
                     invitedAt: recipient.invitedAt?.toISOString() ?? null,
                     viewedAt: recipient.viewedAt?.toISOString() ?? null,
                     completedAt: recipient.completedAt?.toISOString() ?? null,
@@ -878,7 +942,15 @@ export const revisionService = {
             const envelopes = await revisionRepository.expireDueEnvelopes(tx, limit, now);
             for (const envelope of envelopes) {
                 if (!envelope.currentRevisionId) continue;
-                await lockOwnedEnvelope(tx, envelope.creatorId, envelope.id);
+                if (!await lockOwnedEnvelope(tx, envelope.creatorId, envelope.id)) continue;
+                const changed = await tx.envelope.updateMany({
+                    where: {
+                        id: envelope.id, currentRevisionId: envelope.currentRevisionId,
+                        expiresAt: { lte: now }, status: { in: ["SENT", "IN_PROGRESS"] },
+                    },
+                    data: { status: "EXPIRED" },
+                });
+                if (changed.count !== 1) continue;
                 await revisionRepository.revokeActiveSessions(
                     tx,
                     envelope.id,
@@ -891,10 +963,6 @@ export const revisionService = {
                         status: { notIn: ["COMPLETED", "DECLINED", "VOIDED", "SUPERSEDED"] },
                     },
                     data: { status: "EXPIRED", expiredAt: now },
-                });
-                await tx.envelope.update({
-                    where: { id: envelope.id },
-                    data: { status: "EXPIRED" },
                 });
                 await revisionRepository.createAuditEvent(tx, {
                     envelopeId: envelope.id,
@@ -920,7 +988,15 @@ interface AuditContext {
 
 const initializeRevisionRecipients = async (
     tx: Parameters<typeof revisionRepository.createRevisionRecipients>[0],
-    envelope: { id: string; signingMode: "SEQUENTIAL" | "PARALLEL" },
+    envelope: {
+        id: string;
+        signingMode: "SEQUENTIAL" | "PARALLEL";
+        expiresAt: Date | null;
+        title: string;
+        subject: string;
+        message: string | null;
+        creator: { firstName: string; lastName: string | null };
+    },
     recipients: readonly {
         id: string;
         name: string;
@@ -938,9 +1014,23 @@ const initializeRevisionRecipients = async (
         ? new Set(required.map(({ id }) => id))
         : new Set(required.length > 0 ? [required[0].id] : []);
 
-    await revisionRepository.createRevisionRecipients(
-        tx,
-        recipients.map((recipient) => ({
+    const sessions: Prisma.SigningSessionUncheckedCreateInput[] = [];
+    const events: Prisma.OutboxEventUncheckedCreateInput[] = [];
+    const expiresAt = invitationExpiration(envelope.expiresAt, now);
+    const frontend = env.SIGNING_FRONTEND_URL ?? env.CLIENT_URL;
+    const revisionRecipients = recipients.map((recipient): Prisma.RevisionRecipientUncheckedCreateInput => {
+        const id = randomUUID();
+        const invited = eligibleIds.has(recipient.id);
+        if (invited) {
+            const invitation = prepareInvitation({
+                envelopeId: envelope.id, revisionId, revisionRecipientId: id, recipientId: recipient.id,
+                recipient, snapshot: envelope, creator: envelope.creator, expiresAt, now, frontend, variant: "initial",
+            });
+            sessions.push(invitation.session);
+            events.push(invitation.event);
+        }
+        return {
+            id,
             envelopeId: envelope.id,
             envelopeRevisionId: revisionId,
             recipientId: recipient.id,
@@ -948,46 +1038,16 @@ const initializeRevisionRecipients = async (
             email: recipient.email,
             role: recipient.role,
             signingOrder: recipient.signingOrder,
-            status: recipient.role === "CC"
-                ? "WAITING"
-                : eligibleIds.has(recipient.id)
-                    ? "ELIGIBLE"
-                    : "WAITING",
-        }))
-    );
-
-    const eligibleRecipients = recipients.filter((recipient) =>
-        recipient.role !== "CC" && eligibleIds.has(recipient.id)
-    );
-    const envelopeWithExpiry = await tx.envelope.findUnique({
-        where: { id: envelope.id },
-        select: { expiresAt: true },
+            status: invited ? "INVITED" : "WAITING",
+            ...(invited && { invitedAt: now }),
+        };
     });
-    for (const recipient of eligibleRecipients) {
-        const rr = await revisionRepository.findRevisionRecipient(
-            tx,
-            envelope.id,
-            revisionId,
-            recipient.id
-        );
-        if (!rr) throw envelopeNotFound();
-        const expiration = invitationExpiration(envelopeWithExpiry?.expiresAt ?? null, now);
-        await createInvitationSession(
-            tx,
-            envelope.id,
-            revisionId,
-            rr.id,
-            recipient.id,
-            expiration,
-            now
-        );
-        await revisionRepository.updateRevisionRecipient(
-            tx,
-            { id: rr.id },
-            { status: "INVITED", invitedAt: now }
-        );
+    await revisionRepository.createRevisionRecipients(tx, revisionRecipients);
+    if (sessions.length > 0) {
+        await revisionRepository.createSigningSessions(tx, sessions);
+        await revisionRepository.createOutboxEvents(tx, events);
     }
-    return eligibleRecipients.length;
+    return sessions.length;
 };
 
 export const createInvitationSession = async (
@@ -1000,21 +1060,6 @@ export const createInvitationSession = async (
     now: Date,
     variant: SigningInvitationVariant = "initial"
 ) => {
-    const rawToken = createInvitationToken();
-    const tokenHash = hashInvitationToken(rawToken);
-    const session = await tx.signingSession.create({
-        data: {
-            envelopeId,
-            envelopeRevisionId: revisionId,
-            revisionRecipientId,
-            recipientId,
-            purpose: "SIGNING",
-            tokenHash,
-            expiresAt,
-            createdAt: now,
-        },
-        select: { id: true },
-    });
     const recipient = await tx.revisionRecipient.findFirst({
         where: { id: revisionRecipientId, envelopeRevisionId: revisionId, recipientId },
         select: { name: true, email: true, role: true },
@@ -1024,26 +1069,58 @@ export const createInvitationSession = async (
         select: { snapshot: true, envelope: { select: { creator: { select: { firstName: true, lastName: true } } } } },
     });
     if (!recipient || !revision) throw envelopeNotFound();
-    const envelope = revision.snapshot as { title?: string; subject?: string; message?: string | null };
-    const creator = revision.envelope.creator;
-    const frontend = env.SIGNING_FRONTEND_URL ?? env.CLIENT_URL;
+    const inheritedLocalOrigin = variant === "sequential" && env.NODE_ENV === "production" &&
+        await hasLocalDocumentEmailAuthorization(tx, envelopeId, revisionId);
+    const frontend = inheritedLocalOrigin ? localSigningOrigin : env.SIGNING_FRONTEND_URL ?? env.CLIENT_URL;
+    const invitation = prepareInvitation({
+        envelopeId, revisionId, revisionRecipientId, recipientId, recipient,
+        snapshot: revision.snapshot as { title?: string; subject?: string; message?: string | null },
+        creator: revision.envelope.creator, expiresAt, now, frontend, variant,
+    });
+    const session = await tx.signingSession.create({ data: invitation.session, select: { id: true } });
+    await revisionRepository.createOutboxEvents(tx, [invitation.event]);
+    return session;
+};
+
+function prepareInvitation({
+    envelopeId, revisionId, revisionRecipientId, recipientId, recipient, snapshot,
+    creator, expiresAt, now, frontend, variant,
+}: {
+    envelopeId: string;
+    revisionId: string;
+    revisionRecipientId: string;
+    recipientId: string;
+    recipient: { name: string; email: string; role: string };
+    snapshot: { title?: string; subject?: string; message?: string | null };
+    creator: { firstName: string; lastName: string | null };
+    expiresAt: Date;
+    now: Date;
+    frontend: string;
+    variant: SigningInvitationVariant;
+}) {
+    const id = randomUUID();
+    const rawToken = createInvitationToken();
+    const session: Prisma.SigningSessionUncheckedCreateInput = {
+        id, envelopeId, envelopeRevisionId: revisionId, revisionRecipientId, recipientId,
+        purpose: "SIGNING", tokenHash: hashInvitationToken(rawToken), expiresAt, createdAt: now,
+    };
     const link = new URL(`/sign/${rawToken}`, frontend).toString();
     const encryptedPayload = encryptInvitationPayload({
         revisionId,
-        sessionId: session.id,
+        sessionId: id,
         recipientId,
-        recipientName: recipient?.name ?? "Recipient",
-        recipientEmail: recipient?.email ?? "",
-        envelopeTitle: envelope?.title ?? "Envelope",
-        envelopeSubject: envelope?.subject ?? "",
-        creatorMessage: envelope?.message ?? null,
-        creatorName: [creator?.firstName, creator?.lastName].filter(Boolean).join(" ") || null,
+        recipientName: recipient.name,
+        recipientEmail: recipient.email,
+        envelopeTitle: snapshot.title ?? "Envelope",
+        envelopeSubject: snapshot.subject ?? "",
+        creatorMessage: snapshot.message ?? null,
+        creatorName: [creator.firstName, creator.lastName].filter(Boolean).join(" ") || null,
         signingLink: link,
         expiresAt: expiresAt.toISOString(),
         variant,
         approver: recipient.role === "APPROVER",
     });
-    await revisionRepository.createOutboxEvents(tx, [{
+    const event: Prisma.OutboxEventUncheckedCreateInput = {
         envelopeId,
         eventType: "SIGNING_INVITATION_REQUESTED",
         aggregateType: "EnvelopeRevision",
@@ -1052,15 +1129,15 @@ export const createInvitationSession = async (
             encrypted: encryptedPayload,
             revisionId,
             revisionRecipientId,
-            sessionId: session.id,
+            sessionId: id,
             recipientId,
         },
         status: "PENDING",
         attempts: 0,
         availableAt: now,
-    }]);
-    return session;
-};
+    };
+    return { session, event };
+}
 
 export const invitationExpiration = (agreementExpiration: Date | null, now: Date): Date => {
     const ttl = new Date(

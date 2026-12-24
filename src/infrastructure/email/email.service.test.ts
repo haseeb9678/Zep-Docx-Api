@@ -1,28 +1,15 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import { createEmailService } from "./email.service.js";
 import type { EmailProvider, EmailProviderReceipt } from "./email.types.js";
 
-const mockResend = vi.hoisted(() => ({ send: vi.fn() }));
-
-vi.mock("resend", () => ({
-    Resend: class {
-        emails = { send: mockResend.send };
-    },
-}));
-
-import { ResendEmailProvider } from "./resend.provider.js";
-
 const config = {
     clientUrl: "https://app.example.test",
+    signingUrl: "https://sign.example.test",
     supportEmail: "help@example.test",
 };
 
 describe("email service", () => {
-    beforeEach(() => {
-        mockResend.send.mockReset();
-    });
-
     it("reports provider acceptance and generates a stable idempotency key for token emails", async () => {
         const send = vi.fn<EmailProvider["send"]>()
             .mockResolvedValue({ id: "email_123" } satisfies EmailProviderReceipt);
@@ -30,18 +17,14 @@ describe("email service", () => {
             warn: vi.fn(),
         });
 
-        const first = await service.sendVerificationEmail(
-            "ada@example.test",
-            "Ada",
-            "opaque-token",
-            60
-        );
-        const second = await service.sendVerificationEmail(
-            "ada@example.test",
-            "Ada",
-            "opaque-token",
-            60
-        );
+        const first = await service.sendSigningInvitationEmail("ada@example.test", {
+            recipientName: "Ada", envelopeTitle: "Agreement", envelopeSubject: "Please sign",
+            signingLink: "https://sign.example.test/sign/opaque-token",
+        }, "opaque-token");
+        const second = await service.sendSigningInvitationEmail("ada@example.test", {
+            recipientName: "Ada", envelopeTitle: "Agreement", envelopeSubject: "Please sign",
+            signingLink: "https://sign.example.test/sign/opaque-token",
+        }, "opaque-token");
 
         expect(first).toEqual({
             status: "ACCEPTED",
@@ -51,6 +34,21 @@ describe("email service", () => {
         expect(send.mock.calls[0][0].idempotencyKey)
             .toBe(send.mock.calls[1][0].idempotencyKey);
         expect(send.mock.calls[0][0].html).toContain("opaque-token");
+        expect(send.mock.calls[0][0].storedTemplate?.name).toBe("zep-docx-signing-invitation");
+    });
+
+    it("submits authorized localhost invitations as rendered HTML and text", async () => {
+        const send = vi.fn<EmailProvider["send"]>().mockResolvedValue({ id: "ses-fixture" });
+        const clientUrl = "http://localhost:4200";
+        const service = createEmailService({ name: "ses", send }, { clientUrl, allowLocalSigningLinks: true });
+        const signingLink = `${clientUrl}/sign/fixture-token`;
+        await expect(service.sendSigningInvitationEmail("ada@example.test", {
+            recipientName: "Ada", envelopeTitle: "Agreement", envelopeSubject: "Please sign", signingLink,
+        }, "fixture")).resolves.toMatchObject({ status: "ACCEPTED" });
+        const message = send.mock.calls[0][0];
+        expect(message.html).toContain(signingLink);
+        expect(message.text).toContain(signingLink);
+        expect(message.storedTemplate).toBeUndefined();
     });
 
     it("uses a stable completion-email idempotency key for retryable recipient delivery", async () => {
@@ -109,78 +107,6 @@ describe("email service", () => {
         const service = createEmailService(null, config, { warn: vi.fn() });
 
         expect(() => service.ensureAvailable()).toThrow("Email delivery is not configured");
-        await expect(service.sendNewLoginEmail("ada@example.test", {
-            firstName: "Ada",
-            loggedInAt: new Date(),
-        })).resolves.toMatchObject({ status: "NOT_SENT", provider: "none" });
-    });
-
-    it("passes Resend idempotency and timeout options and surfaces its safe error category", async () => {
-        mockResend.send.mockResolvedValue({
-            data: { id: "resend_123" },
-            error: null,
-        });
-        const provider = new ResendEmailProvider(
-            "re_test_key",
-            "Zep Docx <noreply@example.test>",
-            undefined,
-            1500
-        );
-        const message = {
-            to: "ada@example.test",
-            subject: "Welcome",
-            html: "<p>Hello</p>",
-            text: "Hello",
-            idempotencyKey: "stable-key",
-        };
-
-        await expect(provider.send(message)).resolves.toEqual({ id: "resend_123" });
-        expect(mockResend.send).toHaveBeenCalledWith(
-            expect.objectContaining({ to: "ada@example.test" }),
-            expect.objectContaining({
-                idempotencyKey: "stable-key",
-                signal: expect.any(AbortSignal),
-            })
-        );
-
-        mockResend.send.mockResolvedValue({
-            data: null,
-            error: { name: "invalid_api_key", statusCode: 401 },
-        });
-        await expect(provider.send(message)).rejects.toMatchObject({
-            name: "EmailProviderError",
-            category: "invalid_api_key",
-            statusCode: 401,
-        });
-    });
-
-    it.each([
-        [
-            "You can only send testing emails to your own email address (owner@example.test).",
-            "testing_recipient_not_allowed",
-        ],
-        [
-            "The example.test domain is not verified. Please add and verify your domain.",
-            "sender_domain_not_verified",
-        ],
-    ])("logs a safe category for Resend 403 validation failures", async (providerMessage, category) => {
-        mockResend.send.mockResolvedValue({
-            data: null,
-            error: { name: "validation_error", message: providerMessage, statusCode: 403 },
-        });
-        const provider = new ResendEmailProvider(
-            "re_test_key",
-            "Zep Docx <noreply@example.test>"
-        );
-        const warn = vi.fn();
-        const service = createEmailService(provider, config, { warn });
-
-        await expect(service.sendWelcomeEmail("ada@example.test", "Ada"))
-            .resolves.toMatchObject({ status: "FAILED", provider: "resend" });
-        expect(warn).toHaveBeenCalledWith(
-            { provider: "resend", category, statusCode: 403 },
-            "Email provider rejected or failed to accept a message"
-        );
-        expect(JSON.stringify(warn.mock.calls)).not.toContain("example.test");
+        await expect(service.sendWelcomeEmail("ada@example.test", "Ada")).resolves.toMatchObject({ status: "NOT_SENT", provider: "none" });
     });
 });

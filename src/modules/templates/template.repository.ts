@@ -1,4 +1,5 @@
-import type { Prisma } from "../../generated/prisma/client.js";
+import { Prisma } from "../../generated/prisma/client.js";
+import { readCreatedAtNumberedPage } from "../../infrastructure/database/numbered-page.js";
 import { prisma } from "../../infrastructure/database/prisma.js";
 
 export const templateSelect = {
@@ -16,6 +17,26 @@ export const templateSelect = {
     updatedAt: true,
 } satisfies Prisma.TemplateSelect;
 
+type TemplateFilters = { status?: "DRAFT" | "ACTIVE" | "ARCHIVED"; search?: string; sort: "NEWEST" | "OLDEST" };
+const templateListSelect = {
+    ...templateSelect,
+    _count: { select: { recipients: { where: { deletedAt: null } } } },
+} satisfies Prisma.TemplateSelect;
+
+type NumberedTemplate = Prisma.TemplateGetPayload<{ select: typeof templateSelect }> & { recipientCount: number };
+
+function ownedTemplateFilter(ownerId: string, filters: TemplateFilters): Prisma.TemplateWhereInput {
+    return {
+        creatorId: ownerId,
+        deletedAt: null,
+        status: filters.status,
+        OR: filters.search ? [
+            { name: { contains: filters.search, mode: "insensitive" } },
+            { description: { contains: filters.search, mode: "insensitive" } },
+        ] : undefined,
+    };
+}
+
 export const templateRepository = {
     findOwned(ownerId: string, templateId: string) {
         return prisma.template.findFirst({
@@ -29,32 +50,42 @@ export const templateRepository = {
             select: templateSelect,
         });
     },
-    listOwned(ownerId: string, filters: { status?: "DRAFT" | "ACTIVE" | "ARCHIVED"; search?: string; sort: "NEWEST" | "OLDEST" }, first: number, cursor?: { createdAt: Date; id: string }) {
+    listOwned(ownerId: string, filters: TemplateFilters, first: number, cursor?: { createdAt: Date; id: string }) {
         const direction = filters.sort === "OLDEST" ? "asc" : "desc";
         const comparison = direction === "asc" ? "gt" : "lt";
         return prisma.template.findMany({
             where: {
-                creatorId: ownerId,
-                deletedAt: null,
-                ...(filters.status && { status: filters.status }),
-                AND: [
-                    ...(filters.search ? [{ OR: [
-                        { name: { contains: filters.search, mode: "insensitive" as const } },
-                        { description: { contains: filters.search, mode: "insensitive" as const } },
-                    ] }] : []),
-                    ...(cursor ? [{ OR: [
-                        { createdAt: { [comparison]: cursor.createdAt } },
-                        { createdAt: cursor.createdAt, id: { [comparison]: cursor.id } },
-                    ] }] : []),
-                ],
+                ...ownedTemplateFilter(ownerId, filters),
+                AND: cursor ? { OR: [
+                    { createdAt: { [comparison]: cursor.createdAt } },
+                    { createdAt: cursor.createdAt, id: { [comparison]: cursor.id } },
+                ] } : undefined,
             },
-            select: {
-                ...templateSelect,
-                _count: { select: { recipients: { where: { deletedAt: null } } } },
-            },
+            select: templateListSelect,
             orderBy: [{ createdAt: direction }, { id: direction }],
             take: first + 1,
         });
+    },
+    async listOwnedPage(ownerId: string, filters: TemplateFilters, first: number, page: number) {
+        const search = `%${filters.search}%`;
+        const { records, ...pagination } = await readCreatedAtNumberedPage<NumberedTemplate>({
+            table: Prisma.sql`public.templates`,
+            filter: Prisma.sql`creator_id = ${ownerId}::uuid AND deleted_at IS NULL
+                ${filters.status ? Prisma.sql`AND status = ${filters.status}::public."TemplateStatus"` : Prisma.empty}
+                ${filters.search ? Prisma.sql`AND (name ILIKE ${search} OR description ILIKE ${search})` : Prisma.empty}`,
+            projection: Prisma.sql`
+                record.id, record.creator_id AS "creatorId", record.name, record.description, record.subject,
+                record.message, record.signing_mode::text AS "signingMode", record.status::text AS status,
+                record.configuration_version AS "configurationVersion", record.structural_version AS "structuralVersion",
+                record.created_at AS "createdAt", record.updated_at AS "updatedAt",
+                (SELECT count(*)::int FROM public.template_recipients
+                 WHERE template_id = record.id AND deleted_at IS NULL) AS "recipientCount"`,
+            first, requestedPage: page, ascending: filters.sort === "OLDEST",
+        });
+        return {
+            records: records.map(({ recipientCount, ...record }) => ({ ...record, _count: { recipients: recipientCount } })),
+            ...pagination,
+        };
     },
     create(tx: Prisma.TransactionClient, data: Prisma.TemplateUncheckedCreateInput) {
         return tx.template.create({ data, select: templateSelect });

@@ -51,6 +51,12 @@ export const normalizeError = (error: unknown): AppError => {
 
             case "P2024":
             case "P2037":
+            case "P1000":
+            case "P1001":
+            case "P1002":
+            case "P1008":
+            case "P1011":
+            case "P1017":
                 return new AppError(
                     "Database temporarily unavailable",
                     503,

@@ -9,14 +9,11 @@ import {
     type StackProps,
 } from "aws-cdk-lib";
 
-import {
-    CfnIntegration,
-    CfnRoute,
-    CfnStage,
-    HttpApi,
-} from "aws-cdk-lib/aws-apigatewayv2";
+import { CfnRestApi, EndpointType, LambdaIntegration, RestApi } from "aws-cdk-lib/aws-apigateway";
 
 import {
+    AnyPrincipal,
+    CfnPolicy,
     Effect,
     ManagedPolicy,
     PolicyDocument,
@@ -38,22 +35,28 @@ import {
     RetentionDays,
 } from "aws-cdk-lib/aws-logs";
 
+import { CfnSecurityGroupEgress, CfnVPCEndpoint } from "aws-cdk-lib/aws-ec2";
+import { BlockPublicAccess, Bucket, BucketEncryption, HttpMethods, ObjectOwnership } from "aws-cdk-lib/aws-s3";
+
+import { createBackgroundJobs } from "./background-jobs.js";
 import type { Construct } from "constructs";
 import database from "../rds/development.json";
 import vpcIam from "../rds/vpc-iam.json";
 
 interface DevApiStackProps extends StackProps {
     readonly lambdaZip: string;
+    readonly storageOrigins?: readonly string[];
     readonly rdsApplicationSecurityGroupId?: string;
+    readonly localDocumentEmailRecipients?: readonly string[];
 }
 
 const functionName = "zep-docx-dev-api";
+const cognitoUserPoolId = "us-east-1_9SBrmq2dy";
 
 const developmentSecret = "zep-docx/dev/api";
 
 const secretFields = [
     "DATABASE_URL",
-    "JWT_SECRET",
     "INVITATION_ENCRYPTION_KEY",
     "DB_HEALTH_TOKEN",
 ] as const;
@@ -65,7 +68,10 @@ export class DevApiStack extends Stack {
         props: DevApiStackProps
     ) {
         super(scope, id, props);
-        const rdsApplicationSecurityGroupId = props.rdsApplicationSecurityGroupId;
+        const rdsApplicationSecurityGroupId = database.applicationSecurityGroupId;
+        if (props.rdsApplicationSecurityGroupId !== undefined && props.rdsApplicationSecurityGroupId !== rdsApplicationSecurityGroupId) {
+            throw new Error("The Lambda security group must match the reviewed RDS configuration.");
+        }
 
         // ==========================================
         // 1. Lambda CloudWatch Log Group
@@ -101,27 +107,25 @@ export class DevApiStack extends Stack {
             permissionsBoundary: lambdaPermissionsBoundary,
 
             inlinePolicies: {
-                ...(rdsApplicationSecurityGroupId && {
-                    ManageVpcInterfaces: new PolicyDocument({
-                        statements: [
-                            PolicyStatement.fromJson(vpcIam.boundaryStatement),
-                            new PolicyStatement({
-                                effect: Effect.DENY,
-                                actions: vpcIam.boundaryStatement.Action,
-                                resources: ["*"],
-                                conditions: {
-                                    ArnEquals: {
-                                        "lambda:SourceFunctionArn": this.formatArn({
-                                            service: "lambda",
-                                            resource: "function",
-                                            resourceName: functionName,
-                                            arnFormat: ArnFormat.COLON_RESOURCE_NAME,
-                                        }),
-                                    },
+                ManageVpcInterfaces: new PolicyDocument({
+                    statements: [
+                        PolicyStatement.fromJson(vpcIam.boundaryStatement),
+                        new PolicyStatement({
+                            effect: Effect.DENY,
+                            actions: vpcIam.boundaryStatement.Action,
+                            resources: ["*"],
+                            conditions: {
+                                ArnEquals: {
+                                    "lambda:SourceFunctionArn": this.formatArn({
+                                        service: "lambda",
+                                        resource: "function",
+                                        resourceName: functionName,
+                                        arnFormat: ArnFormat.COLON_RESOURCE_NAME,
+                                    }),
                                 },
-                            }),
-                        ],
-                    }),
+                            },
+                        }),
+                    ],
                 }),
                 WriteApiLogs: new PolicyDocument({
                     statements: [
@@ -152,6 +156,127 @@ export class DevApiStack extends Stack {
         // ==========================================
         // 4. Lambda Function
         // ==========================================
+
+        const storageOrigins = props.storageOrigins ?? ["http://localhost:4200", "http://localhost:3000"];
+        const bucket = new Bucket(this, "ApplicationAssets", {
+            bucketName: "zep-docx-prod-assets",
+            blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
+            objectOwnership: ObjectOwnership.BUCKET_OWNER_ENFORCED,
+            encryption: BucketEncryption.S3_MANAGED,
+            enforceSSL: true,
+            versioned: true,
+            removalPolicy: RemovalPolicy.RETAIN,
+            cors: [{
+                allowedOrigins: [...storageOrigins],
+                allowedMethods: [HttpMethods.GET, HttpMethods.HEAD, HttpMethods.PUT],
+                allowedHeaders: ["Content-Type", "If-None-Match", "Range"],
+                exposedHeaders: ["Accept-Ranges", "Content-Range", "Content-Length", "Content-Disposition", "ETag"],
+                maxAge: 300,
+            }],
+            lifecycleRules: [
+                { prefix: "temporary/", expiration: Duration.days(1), noncurrentVersionExpiration: Duration.days(1) },
+                { prefix: "temporary/", expiredObjectDeleteMarker: true },
+                { prefix: "profiles/", noncurrentVersionExpiration: Duration.days(30), expiredObjectDeleteMarker: true },
+                { abortIncompleteMultipartUploadAfter: Duration.days(1) },
+            ],
+        });
+
+        const storageStatements = [
+            new PolicyStatement({
+                actions: ["s3:GetObject", "s3:PutObject", "s3:AbortMultipartUpload"],
+                resources: ["temporary/*", "profiles/*", "assets/*"].map(prefix => bucket.arnForObjects(prefix)),
+            }),
+            new PolicyStatement({
+                actions: ["s3:DeleteObject"],
+                resources: ["temporary/*", "profiles/*", "assets/users/*", "assets/signing-recipients/*"].map(prefix => bucket.arnForObjects(prefix)),
+            }),
+            new PolicyStatement({
+                actions: ["s3:GetObject"],
+                resources: [bucket.arnForObjects("artifacts/*")],
+            }),
+        ];
+        const workerEnvironment = {
+            NODE_ENV: "production",
+            LOG_LEVEL: "info",
+            DB_POOL_MAX: "1",
+            CLIENT_URL: "https://localhost",
+            STORAGE_ENABLED: "true",
+            STORAGE_MAX_FILE_SIZE_MB: "100",
+            PDF_MAX_SOURCE_BYTES: "104857600",
+            PDF_MAX_SOURCE_PAGES: "1000",
+            PDF_MAX_OUTPUT_BYTES: "134217728",
+            PDF_MAX_AUDIT_CERTIFICATE_PAGES: "100",
+            PDF_WORKER_CONCURRENT: "2",
+            PDF_CLAIM_LEASE_SECONDS: "600",
+            JOB_EXECUTION_BUDGET_SECONDS: "240",
+            STORAGE_BUCKET: bucket.bucketName,
+            DATABASE_URL: SecretValue.secretsManager(developmentSecret, { jsonField: "RDS_DATABASE_URL" }).unsafeUnwrap(),
+            INVITATION_ENCRYPTION_KEY: SecretValue.secretsManager(developmentSecret, { jsonField: "INVITATION_ENCRYPTION_KEY" }).unsafeUnwrap(),
+        };
+        const jobs = createBackgroundJobs(this, role, lambdaPermissionsBoundary, bucket, props.lambdaZip, workerEnvironment,
+            props.localDocumentEmailRecipients ?? []);
+        const storagePolicy = new CfnPolicy(this, "ReadConfirmedCognitoUser", {
+            policyName: "ReadConfirmedCognitoUser",
+            policyDocument: new PolicyDocument({
+                statements: [
+                    new PolicyStatement({
+                        actions: ["cognito-idp:AdminGetUser"],
+                        resources: [this.formatArn({
+                            service: "cognito-idp",
+                            resource: "userpool",
+                            resourceName: cognitoUserPoolId,
+                            arnFormat: ArnFormat.SLASH_RESOURCE_NAME,
+                        })],
+                    }),
+                    ...storageStatements,
+                    jobs.apiPublish,
+                ],
+            }).toJSON(),
+            roles: [role.roleName],
+        });
+
+        bucket.addToResourcePolicy(new PolicyStatement({
+            effect: Effect.DENY,
+            principals: [new AnyPrincipal()],
+            actions: ["s3:PutObject"],
+            resources: [bucket.arnForObjects("artifacts/*")],
+            conditions: { StringNotEquals: { "s3:if-none-match": "*" }, Bool: { "s3:ObjectCreationOperation": "true" } },
+        }));
+        bucket.addToResourcePolicy(new PolicyStatement({
+            effect: Effect.DENY,
+            principals: [new AnyPrincipal()],
+            actions: ["s3:DeleteObject", "s3:DeleteObjectVersion"],
+            resources: [bucket.arnForObjects("artifacts/*")],
+        }));
+
+        const endpoint = new CfnVPCEndpoint(this, "ApplicationS3Gateway", {
+            vpcId: database.vpcId,
+            vpcEndpointType: "Gateway",
+            tags: [{ key: "ZepDocxStack", value: this.stackName }],
+            serviceName: `com.amazonaws.${this.region}.s3`,
+            routeTableIds: ["rtb-0f313938eaa65a953", "rtb-0fe5e2769febf9395"],
+            policyDocument: new PolicyDocument({
+                statements: [...storageStatements.map(statement => new PolicyStatement({
+                    actions: statement.actions,
+                    resources: statement.resources,
+                    principals: [new AnyPrincipal()],
+                    conditions: { ArnEquals: { "aws:PrincipalArn": role.roleArn } },
+                })), ...jobs.workerStorage.map(statement => new PolicyStatement({
+                    actions: statement.actions,
+                    resources: statement.resources,
+                    principals: [new AnyPrincipal()],
+                    conditions: { ArnEquals: { "aws:PrincipalArn": jobs.workerRole.roleArn } },
+                }))],
+            }).toJSON(),
+        });
+        const storageEgress = new CfnSecurityGroupEgress(this, "LambdaS3TlsEgress", {
+            groupId: rdsApplicationSecurityGroupId,
+            ipProtocol: "tcp",
+            fromPort: 443,
+            toPort: 443,
+            destinationPrefixListId: "pl-63a5400a",
+            description: "HTTPS to the regional S3 gateway endpoint",
+        });
 
         const app = new Function(this, "ApiFunction", {
             functionName,
@@ -185,18 +310,25 @@ export class DevApiStack extends Stack {
 
                 CLIENT_URL: "https://localhost",
 
-                COOKIE_SECURE: "true",
 
                 EMAIL_PROVIDER: "none",
 
-                STORAGE_ENABLED: "false",
+                STORAGE_ENABLED: "true",
+                STORAGE_MAX_FILE_SIZE_MB: "100",
+                PDF_MAX_SOURCE_BYTES: "104857600",
+                PDF_MAX_SOURCE_PAGES: "1000",
+                STORAGE_BUCKET: bucket.bucketName,
 
-                JOB_PROVIDER: "local",
-                ...(rdsApplicationSecurityGroupId && {
-                    RDS_DATABASE_HOST: database.host,
-                    RDS_DATABASE_NAME: database.database,
-                    RDS_DATABASE_USER: database.runtimeRole,
-                }),
+                SQS_JOB_QUEUE_URL: jobs.queueUrl,
+                COGNITO_USER_POOL_ID: cognitoUserPoolId,
+                COGNITO_CLIENT_ID: "v97jst6sflmh0o8910ropv4fj",
+                CORS_ALLOWED_ORIGINS: storageOrigins.join(","),
+                COGNITO_CLIENT_SECRET: SecretValue.secretsManager(developmentSecret, {
+                        jsonField: "COGNITO_CLIENT_SECRET",
+                }).unsafeUnwrap(),
+                COGNITO_RATE_LIMIT_KEY: SecretValue.secretsManager(developmentSecret, {
+                        jsonField: "COGNITO_RATE_LIMIT_KEY",
+                }).unsafeUnwrap(),
 
                 // Lambda environment values are resolved
                 // by CloudFormation at deployment.
@@ -206,7 +338,7 @@ export class DevApiStack extends Stack {
                         SecretValue.secretsManager(
                             developmentSecret,
                             {
-                                jsonField: rdsApplicationSecurityGroupId && name === "DATABASE_URL"
+                                jsonField: name === "DATABASE_URL"
                                     ? "RDS_DATABASE_URL" : name,
                             }
                         ).unsafeUnwrap(),
@@ -215,160 +347,41 @@ export class DevApiStack extends Stack {
             },
         });
 
-        if (rdsApplicationSecurityGroupId) {
-            const functionResource = app.node.defaultChild as CfnFunction;
-            functionResource.vpcConfig = {
-                securityGroupIds: [rdsApplicationSecurityGroupId],
-                subnetIds: database.subnetIds,
-                ipv6AllowedForDualStack: false,
-            };
-        }
+        app.node.addDependency(endpoint, storageEgress, storagePolicy, jobs.sqsEndpoint);
+        jobs.worker.node.addDependency(endpoint, storageEgress);
+        new CfnOutput(this, "JobsQueueUrl", { value: jobs.queueUrl });
 
-        // ==========================================
-        // 5. HTTP API Gateway
-        // ==========================================
+        const functionResource = app.node.defaultChild as CfnFunction;
+        functionResource.vpcConfig = {
+            securityGroupIds: [rdsApplicationSecurityGroupId],
+            subnetIds: database.subnetIds,
+            ipv6AllowedForDualStack: false,
+        };
 
-        const api = new HttpApi(this, "HttpApi", {
-            apiName: functionName,
-            createDefaultStage: false,
+        // Preserve the retained gateway log group in the existing stack.
+        new LogGroup(this, "GatewayLogs", {
+            logGroupName: `/aws/apigateway/${functionName}`,
+            retention: RetentionDays.TWO_WEEKS,
+            removalPolicy: RemovalPolicy.RETAIN,
         });
 
-        // ==========================================
-        // 6. API Gateway Lambda Integration
-        // ==========================================
-
-        const integration = new CfnIntegration(
-            this,
-            "ExpressIntegration",
-            {
-                apiId: api.apiId,
-
-                integrationType: "AWS_PROXY",
-
-                integrationUri: app.functionArn,
-
-                integrationMethod: "POST",
-
-                payloadFormatVersion: "2.0",
-
-                timeoutInMillis: 29_000,
-            }
-        );
-
-        // ==========================================
-        // 7. Public API Routes
-        // ==========================================
-
-        // The Lambda smoke-test surface is deliberately limited to health.
-
-        const routes = [
-            ["Graphql", "POST /graphql"],
-            ["Health", "GET /health"],
-            ["DatabaseHealth", "GET /health/db"],
-        ].map(([name, routeKey]) => {
-            const path = routeKey.slice(routeKey.indexOf(" ") + 1);
-            const route = new CfnRoute(
-                this,
-                `${name}Route`,
-                {
-                    apiId: api.apiId,
-
-                    routeKey,
-
-                    target: `integrations/${integration.ref}`,
-                }
-            );
-
-            app.addPermission(`${name}Invoke`, {
-                principal: new ServicePrincipal(
-                    "apigateway.amazonaws.com"
-                ),
-
-                // Invocation ARNs match concrete request paths.
-                // Greedy segments use IAM wildcards.
-                sourceArn: api.arnForExecuteApi(
-                    "*",
-                    path,
-                    "$default"
-                ),
-            });
-
-            return route;
+        const api = new RestApi(this, "RestApi", {
+            restApiName: functionName,
+            endpointConfiguration: { types: [EndpointType.REGIONAL] },
+            binaryMediaTypes: ["*/*"],
+            cloudWatchRole: false,
+            deployOptions: {
+                stageName: "production",
+                throttlingRateLimit: 2,
+                throttlingBurstLimit: 2,
+            },
         });
+        const apiResource = api.node.defaultChild as CfnRestApi;
+        apiResource.tags.setTag("ZepDocxStack", this.stackName);
+        const integration = new LambdaIntegration(app, { proxy: true, allowTestInvoke: false });
+        api.root.addMethod("ANY", integration);
+        api.root.addResource("{proxy+}").addMethod("ANY", integration);
 
-        // ==========================================
-        // 8. API Gateway CloudWatch Log Group
-        // ==========================================
-
-        const gatewayLogs = new LogGroup(
-            this,
-            "GatewayLogs",
-            {
-                logGroupName:
-                    `/aws/apigateway/${functionName}`,
-
-                retention: RetentionDays.TWO_WEEKS,
-
-                removalPolicy: RemovalPolicy.RETAIN,
-            }
-        );
-
-        // ==========================================
-        // 9. API Gateway Default Stage
-        // ==========================================
-
-        const stage = new CfnStage(
-            this,
-            "DefaultStage",
-            {
-                apiId: api.apiId,
-
-                stageName: "$default",
-
-                autoDeploy: true,
-
-                defaultRouteSettings: {
-                    throttlingRateLimit: 2,
-                    throttlingBurstLimit: 2,
-                },
-
-                accessLogSettings: {
-                    destinationArn: this.formatArn({
-                        service: "logs",
-
-                        resource: "log-group",
-
-                        resourceName:
-                            gatewayLogs.logGroupName,
-
-                        arnFormat:
-                            ArnFormat.COLON_RESOURCE_NAME,
-                    }),
-
-                    format: JSON.stringify({
-                        requestId: "$context.requestId",
-
-                        routeKey: "$context.routeKey",
-
-                        status: "$context.status",
-
-                        responseLatency:
-                            "$context.responseLatency",
-                    }),
-                },
-            }
-        );
-
-        for (const route of routes) {
-            stage.addResourceDependency(route);
-        }
-
-        // ==========================================
-        // 10. CloudFormation Outputs
-        // ==========================================
-
-        new CfnOutput(this, "ApiUrl", {
-            value: api.apiEndpoint,
-        });
+        new CfnOutput(this, "ApiUrl", { value: api.url });
     }
 }

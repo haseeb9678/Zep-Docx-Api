@@ -1,6 +1,7 @@
 import { requireUserWorkspace } from "../../common/guards/auth.guard.js";
 import type { GraphQLContext } from "../../graphql/context.js";
 import { revisionService } from "./revision.service.js";
+import { fileService } from "../files/file.service.js";
 
 interface RevisionResolverArgs {
     envelopeId?: unknown;
@@ -10,9 +11,18 @@ interface RevisionResolverArgs {
     idempotencyKey?: unknown;
     first?: unknown;
     after?: unknown;
+    knownVersion?: string | null;
 }
 
 export const revisionResolvers = {
+    CreatorSigningPreview: {
+        async sourceDownloadUrl(parent: { sourceAssetId: string | null }, _args: unknown, context: GraphQLContext) {
+            const user = requireUserWorkspace(context.user);
+            if (!parent.sourceAssetId) return null;
+            const grant = await fileService.requestDownload(user.id, parent.sourceAssetId, getAuditContext(context));
+            return grant.downloadUrl;
+        },
+    },
     Query: {
         envelopeRevisions(
             _parent: unknown,
@@ -43,7 +53,8 @@ export const revisionResolvers = {
             return revisionService.getCreatorSigningPreview(
                 user.id,
                 args.envelopeId,
-                args.revisionId
+                args.revisionId,
+                args.knownVersion,
             );
         },
     },

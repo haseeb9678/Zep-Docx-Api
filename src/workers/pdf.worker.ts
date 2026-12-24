@@ -1,12 +1,12 @@
-import { randomUUID, createHash } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { Readable } from "node:stream";
 import { dispatchCommittedJobs } from "../common/jobs/job-dispatch.js";
 
-import { prisma, disconnectDatabase } from "../infrastructure/database/prisma.js";
+import { prisma } from "../infrastructure/database/prisma.js";
 import { env } from "../config/env.js";
 import { logger } from "../config/logger.js";
 import { getStorageProvider } from "../infrastructure/storage/storage.service.js";
-import { renderSignedPdf, sha256Buffer } from "../modules/pdf/pdf-renderer.service.js";
+import { PdfRenderingError, renderSignedPdf, sha256Buffer } from "../modules/pdf/pdf-renderer.service.js";
 import { renderAuditCertificate } from "../modules/audit-certificate/audit-certificate.service.js";
 import { getRecipientAssetPrefix } from "../modules/signing/signing-asset.service.js";
 import { SIGNATURE_IMAGE_RENDERING_VERSION, signatureImageChecksum } from "../modules/signing/signature-image-checksum.js";
@@ -175,6 +175,7 @@ export const processPdfJob = async (job: PdfJob, budgetMs = Infinity): Promise<v
                 });
                 if (completed.count !== 1) throw classifiedError("STALE_WORKER", "Stale worker fencing token");
                 await tx.envelope.update({
+                    select: { id: true },
                     where: { id: job.envelopeId },
                     data: { status: "COMPLETED", completedAt: publishedAt },
                 });
@@ -398,12 +399,19 @@ export const processPdfJob = async (job: PdfJob, budgetMs = Infinity): Promise<v
             }
         }
         if (!currentCheckpoint) {
-            signed = await renderSignedPdf(
-                sourceBytes,
-                snapshot.fields,
-                renderValues,
-                env.PDF_MAX_PAGES,
-            );
+            try {
+                signed = await renderSignedPdf(
+                    sourceBytes,
+                    snapshot.fields,
+                    renderValues,
+                    env.PDF_MAX_SOURCE_PAGES,
+                );
+            } catch (error) {
+                if (error instanceof PdfRenderingError) {
+                    throw classifiedError(error.code, error.message);
+                }
+                throw classifiedError("PDF_RENDER_FAILED", "Signed PDF rendering failed", false);
+            }
             if (signed.bytes.length > env.PDF_MAX_OUTPUT_BYTES) {
                 throw classifiedError("OUTPUT_TOO_LARGE", "Generated signed PDF exceeds the configured limit");
             }
@@ -490,9 +498,9 @@ export const processPdfJob = async (job: PdfJob, budgetMs = Infinity): Promise<v
                 ipAddress: true,
             },
             orderBy: [{ createdAt: "asc" }, { id: "asc" }],
-            take: env.PDF_MAX_PAGES * 18 + 1,
+            take: env.PDF_MAX_AUDIT_CERTIFICATE_PAGES * 18 + 1,
         });
-        if (auditEvents.length > env.PDF_MAX_PAGES * 18) {
+        if (auditEvents.length > env.PDF_MAX_AUDIT_CERTIFICATE_PAGES * 18) {
             throw classifiedError("AUDIT_HISTORY_TOO_LARGE", "Audit history exceeds the configured certificate page limit");
         }
         const signingEventsByRecipient = new Map<string, typeof auditEvents>();
@@ -524,74 +532,78 @@ export const processPdfJob = async (job: PdfJob, budgetMs = Infinity): Promise<v
         if (!currentCertificateCheckpoint) {
             const certificateId = randomUUID();
             const generatedAt = new Date();
-            audit = await renderAuditCertificate({
-                envelopeId: data.envelopeId,
-                revisionId: data.id,
-                revisionNumber: data.revisionNumber,
-                title: snapshot.title,
-                documentName: snapshot.document.name,
-                sourceChecksum,
-                signedPdfChecksum: signed.checksumSha256,
-                signingMode: snapshot.signingMode,
-                issuedAt: data.issuedAt.toISOString(),
-                completedAt: completedAt.toISOString(),
-                renderingVersion: 1,
-                generatedAt: generatedAt.toISOString(),
-                signedPdfGeneratedAt: currentCheckpoint.generatedAt,
-                certificateId,
-                signedDocumentId,
-                creatorName: [data.envelope.creator.firstName, data.envelope.creator.lastName].filter(Boolean).join(" "),
-                creatorEmail: data.envelope.creator.email,
-                createdAt: data.envelope.createdAt.toISOString(),
-                sentAt: data.envelope.sentAt?.toISOString() ?? null,
-                originalChecksum: sourceAsset.checksum,
-                recipients: data.recipients.map((recipient) => ({
-                    name: recipient.name,
-                    email: recipient.email,
-                    role: recipient.role,
-                    signingOrder: recipient.signingOrder,
-                    status: recipient.status,
-                    viewedAt: recipient.viewedAt?.toISOString() ?? null,
-                    completedAt: recipient.completedAt?.toISOString() ?? null,
-                    ipAddress: signingEventsByRecipient.get(recipient.recipientId)
-                        ?.find((event) => event.eventType === "RECIPIENT_SIGNED" || event.eventType === "RECIPIENT_APPROVED")
-                        ?.ipAddress ?? null,
-                    authenticationMethod: signingEventsByRecipient.get(recipient.recipientId)
-                        ?.some((event) => event.eventType === "SIGNING_INVITATION_EXCHANGED")
-                        ? "Invitation link (service event recorded)"
-                        : null,
-                    signatureMethods: [...new Set(data.fieldValues
-                        .filter((value) => value.revisionRecipientId === recipient.id && value.signatureArtifact)
-                        .flatMap((value): string[] => {
-                            switch (value.signatureArtifact?.type) {
-                                case "TYPED": return ["Typed signature"];
-                                case "DRAWN": return ["Drawn signature"];
-                                case "UPLOADED": return ["Uploaded signature"];
-                                default: return [];
-                            }
-                        }))],
-                })),
-                consents: consents.map((consent) => ({
-                    recipientName: consent.revisionRecipient.name,
-                    policyVersion: consent.policyVersion,
-                    consentTextHash: consent.consentTextHash,
-                    acceptedAt: consent.acceptedAt.toISOString(),
-                })),
-                auditTimeline: auditEvents.map((event) => ({
-                    eventType: event.eventType,
-                    createdAt: event.createdAt.toISOString(),
-                    actorName: event.actorRecipient?.name ?? (
-                        [event.actorUser?.firstName, event.actorUser?.lastName].filter(Boolean).join(" ") ||
-                        (event.actorType === "SYSTEM" ? "Signing service" : null)
-                    ),
-                    actorType: event.actorType,
-                    ipAddress: event.ipAddress,
-                })),
-            });
+            try {
+                audit = await renderAuditCertificate({
+                    envelopeId: data.envelopeId,
+                    revisionId: data.id,
+                    revisionNumber: data.revisionNumber,
+                    title: snapshot.title,
+                    documentName: snapshot.document.name,
+                    sourceChecksum,
+                    signedPdfChecksum: signed.checksumSha256,
+                    signingMode: snapshot.signingMode,
+                    issuedAt: data.issuedAt.toISOString(),
+                    completedAt: completedAt.toISOString(),
+                    renderingVersion: 1,
+                    generatedAt: generatedAt.toISOString(),
+                    signedPdfGeneratedAt: currentCheckpoint.generatedAt,
+                    certificateId,
+                    signedDocumentId,
+                    creatorName: [data.envelope.creator.firstName, data.envelope.creator.lastName].filter(Boolean).join(" "),
+                    creatorEmail: data.envelope.creator.email,
+                    createdAt: data.envelope.createdAt.toISOString(),
+                    sentAt: data.envelope.sentAt?.toISOString() ?? null,
+                    originalChecksum: sourceAsset.checksum,
+                    recipients: data.recipients.map((recipient) => ({
+                        name: recipient.name,
+                        email: recipient.email,
+                        role: recipient.role,
+                        signingOrder: recipient.signingOrder,
+                        status: recipient.status,
+                        viewedAt: recipient.viewedAt?.toISOString() ?? null,
+                        completedAt: recipient.completedAt?.toISOString() ?? null,
+                        ipAddress: signingEventsByRecipient.get(recipient.recipientId)
+                            ?.find((event) => event.eventType === "RECIPIENT_SIGNED" || event.eventType === "RECIPIENT_APPROVED")
+                            ?.ipAddress ?? null,
+                        authenticationMethod: signingEventsByRecipient.get(recipient.recipientId)
+                            ?.some((event) => event.eventType === "SIGNING_INVITATION_EXCHANGED")
+                            ? "Invitation link (service event recorded)"
+                            : null,
+                        signatureMethods: [...new Set(data.fieldValues
+                            .filter((value) => value.revisionRecipientId === recipient.id && value.signatureArtifact)
+                            .flatMap((value): string[] => {
+                                switch (value.signatureArtifact?.type) {
+                                    case "TYPED": return ["Typed signature"];
+                                    case "DRAWN": return ["Drawn signature"];
+                                    case "UPLOADED": return ["Uploaded signature"];
+                                    default: return [];
+                                }
+                            }))],
+                    })),
+                    consents: consents.map((consent) => ({
+                        recipientName: consent.revisionRecipient.name,
+                        policyVersion: consent.policyVersion,
+                        consentTextHash: consent.consentTextHash,
+                        acceptedAt: consent.acceptedAt.toISOString(),
+                    })),
+                    auditTimeline: auditEvents.map((event) => ({
+                        eventType: event.eventType,
+                        createdAt: event.createdAt.toISOString(),
+                        actorName: event.actorRecipient?.name ?? (
+                            [event.actorUser?.firstName, event.actorUser?.lastName].filter(Boolean).join(" ") ||
+                            (event.actorType === "SYSTEM" ? "Signing service" : null)
+                        ),
+                        actorType: event.actorType,
+                        ipAddress: event.ipAddress,
+                    })),
+                });
+            } catch {
+                throw classifiedError("AUDIT_CERTIFICATE_RENDER_FAILED", "Audit certificate rendering failed", false);
+            }
             if (audit.bytes.length > env.PDF_MAX_OUTPUT_BYTES) {
                 throw classifiedError("OUTPUT_TOO_LARGE", "Generated certificate exceeds the configured limit");
             }
-            if (audit.pageCount > env.PDF_MAX_PAGES) {
+            if (audit.pageCount > env.PDF_MAX_AUDIT_CERTIFICATE_PAGES) {
                 throw classifiedError("AUDIT_HISTORY_TOO_LARGE", "Certificate exceeds the configured page limit");
             }
             const certificateKey = `${baseKey}/audit-certificate.pdf`;
@@ -658,7 +670,7 @@ export const processPdfJob = async (job: PdfJob, budgetMs = Infinity): Promise<v
                 data: {
                     id: signedDocumentId,
                     ownerId: data.envelope.creatorId,
-                    provider: env.STORAGE_PROVIDER,
+                    provider: "AWS_S3",
                     bucket: currentCheckpoint.bucket,
                     objectKey: signedKey,
                     originalFilename: `${snapshot.document.name.replace(/\.pdf$/i, "").slice(0, 232)}-signed.pdf`,
@@ -675,7 +687,7 @@ export const processPdfJob = async (job: PdfJob, budgetMs = Infinity): Promise<v
                 data: {
                     id: certificateId,
                     ownerId: data.envelope.creatorId,
-                    provider: env.STORAGE_PROVIDER,
+                    provider: "AWS_S3",
                     bucket: currentCertificateCheckpoint.bucket,
                     objectKey: certificateKey,
                     originalFilename: `${snapshot.document.name.replace(/\.pdf$/i, "").slice(0, 232)}-audit-certificate.pdf`,
@@ -689,6 +701,7 @@ export const processPdfJob = async (job: PdfJob, budgetMs = Infinity): Promise<v
                 },
             });
             await tx.signedDocument.create({
+                select: { id: true },
                 data: { envelopeId: data.envelopeId, jobId: job.id, documentId: snapshot.document.id, assetId: signedAsset.id },
             });
             await tx.finalizationArtifact.createMany({
@@ -708,11 +721,12 @@ export const processPdfJob = async (job: PdfJob, budgetMs = Infinity): Promise<v
                 })),
             });
             await tx.envelope.update({
-                where: { id: data.envelopeId },
+                select: { id: true },
+                    where: { id: data.envelopeId },
                 data: { status: "COMPLETED", completedAt: publishedAt },
             });
             await tx.auditEvent.create({
-                data: {
+                select: { id: true }, data: {
                     envelopeId: data.envelopeId,
                     envelopeRevisionId: data.id,
                     actorType: "SYSTEM",
@@ -726,7 +740,7 @@ export const processPdfJob = async (job: PdfJob, budgetMs = Infinity): Promise<v
                 },
             });
             await tx.auditEvent.create({
-                data: {
+                select: { id: true }, data: {
                     envelopeId: data.envelopeId,
                     envelopeRevisionId: data.id,
                     actorType: "SYSTEM",
@@ -913,7 +927,6 @@ function isSignedPdfCheckpoint(
         typeof data.pageCount === "number" &&
         Number.isSafeInteger(data.pageCount) &&
         data.pageCount > 0 &&
-        data.pageCount <= env.PDF_MAX_PAGES &&
         typeof data.signedDocumentId === "string" &&
         /^[0-9a-f-]{36}$/i.test(data.signedDocumentId) &&
         typeof data.generatedAt === "string" &&
@@ -987,7 +1000,7 @@ function decodeCertificateCheckpoint(
         typeof data.pageCount !== "number" ||
         !Number.isSafeInteger(data.pageCount) ||
         data.pageCount <= 0 ||
-        data.pageCount > env.PDF_MAX_PAGES ||
+        data.pageCount > env.PDF_MAX_AUDIT_CERTIFICATE_PAGES ||
         typeof data.certificateId !== "string" ||
         !/^[0-9a-f-]{36}$/i.test(data.certificateId) ||
         typeof data.generatedAt !== "string" ||
@@ -1094,41 +1107,3 @@ const verifyUploadedArtifact = async (
         );
     }
 };
-
-export const runPdfWorkerOnce = async (): Promise<number> => {
-    const jobs = await claimPdfJobBatch();
-    await Promise.all(
-        jobs.slice(0, env.PDF_WORKER_CONCURRENT).map((job) =>
-            processPdfJob(job)
-        )
-    );
-    return jobs.length;
-};
-
-const workerMain = async (): Promise<void> => {
-    const watch = process.argv.includes("--watch");
-    let shouldStopWatching = false;
-    process.once("SIGINT", () => { shouldStopWatching = true; });
-    process.once("SIGTERM", () => { shouldStopWatching = true; });
-    try {
-        do {
-            const processed = await runPdfWorkerOnce();
-            logger.info({ processed }, "PDF finalization worker batch completed");
-            if (watch && !shouldStopWatching) {
-                await new Promise((resolve) => setTimeout(resolve, env.PDF_WORKER_POLL_INTERVAL_MS));
-            }
-        } while (watch && !shouldStopWatching);
-    } finally {
-        await disconnectDatabase();
-    }
-};
-
-if (process.argv[1]?.replaceAll("\\", "/").endsWith("/src/workers/pdf.worker.ts")) {
-    workerMain().catch((error) => {
-        logger.error(
-            { errorName: error instanceof Error ? error.name : "UnknownError" },
-            "PDF finalization worker failed"
-        );
-        process.exitCode = 1;
-    });
-}

@@ -30,16 +30,36 @@ trap 'rm -rf -- "$work"' EXIT
 mkdir -- "$work/build" "$work/runtime"
 cp -- "$root"/{package.json,package-lock.json,tsconfig.json,prisma7.config.ts} "$work/build/"
 cp -R -- "$root"/{src,prisma} "$work/build/"
+cp -R -- "$root/assets" "$work/build/"
+mkdir -p -- "$work/build/aws/rds"
+cp -- "$root/aws/rds/"{development.json,us-east-1-bundle.pem} "$work/build/aws/rds/"
 
 (
     cd -- "$work/build"
     npm ci --include=dev --no-audit --no-fund
-    # The Prisma config requires a valid URL for these offline commands.
-    export DIRECT_URL="postgresql://fixture:fixture@127.0.0.1:1/zep_lambda_build"
-    export DOTENV_CONFIG_PATH="$work/no-env-file"
     ./node_modules/.bin/prisma validate --config prisma7.config.ts
     ./node_modules/.bin/prisma generate --config prisma7.config.ts
-    ./node_modules/.bin/tsc --sourceMap false
+    if [[ ${ZEP_DOCX_PACKAGE_RUN_TESTS:-0} == 1 ]]; then
+        NODE_ENV=test \
+        DATABASE_URL=postgresql://fixture:fixture@127.0.0.1:1/zep_lambda_build \
+        CLIENT_URL=https://frontend.example.test \
+        COGNITO_USER_POOL_ID=us-east-1_TestPool \
+        COGNITO_CLIENT_ID=TestClient \
+        COGNITO_CLIENT_SECRET=fixture-cognito-client-secret \
+        COGNITO_RATE_LIMIT_KEY=fixture-cognito-rate-limit-key-for-tests \
+        DOTENV_CONFIG_PATH=unused-lambda-build.env \
+        npm test
+    fi
+    tsc_options=(--sourceMap false)
+    if [[ ${ZEP_DOCX_PACKAGE_EMIT_ONLY:-0} == 1 ]]; then
+        if [[ ${ZEP_DOCX_PACKAGE_RUN_TESTS:-0} == 1 ]]; then
+            echo 'Verified packaging requires type-checked emission.' >&2
+            exit 1
+        fi
+        # A separately type-checked source snapshot can be emitted on a small build host.
+        tsc_options+=(--noCheck)
+    fi
+    ./node_modules/.bin/tsc "${tsc_options[@]}"
     find dist -type f -name '*.test.js' -delete
 )
 
@@ -50,9 +70,9 @@ if [[ -n $migration_output ]]; then
     tar -czf "$migration_output" -C "$work/build" node node_modules prisma prisma7.config.ts aws
 fi
 
-cp -R -- "$work/build/dist" "$root/assets" "$work/runtime/"
+cp -R -- "$work/build/"{dist,assets} "$work/runtime/"
 mkdir -p -- "$work/runtime/aws/rds"
-cp -- "$root/aws/rds/us-east-1-bundle.pem" "$work/runtime/aws/rds/"
+cp -- "$root/aws/rds/"{development.json,us-east-1-bundle.pem} "$work/runtime/aws/rds/"
 cp -- "$root"/{package.json,package-lock.json} "$work/runtime/"
 (
     cd -- "$work/runtime"
@@ -62,36 +82,80 @@ cp -- "$root"/{package.json,package-lock.json} "$work/runtime/"
 
     test -f dist/lambda.js
     test -f dist/generated/prisma/client.js
+    test -f node_modules/pg/package.json
+    test -s aws/rds/development.json
     test -s aws/rds/us-east-1-bundle.pem
-    test -s assets/fonts/Allura-Regular.ttf
-    test -s 'assets/fonts/Inter[opsz,wght].ttf'
+    for font in Allura-Regular.ttf GreatVibes-Regular.ttf IBMPlexMono-Regular.ttf \
+        'Inter[opsz,wght].ttf' KaushanScript-Regular.ttf 'NotoSansSC[wght].ttf' Pacifico-Regular.ttf; do
+        test -s "assets/fonts/$font" || { echo "Missing PDF font: $font" >&2; exit 1; }
+    done
     node --input-type=module <<'JS'
-import { hashPassword, verifyPassword } from "./dist/common/security/password.js";
-const fixture = "lambda-package-native-smoke";
-if (!await verifyPassword(fixture, await hashPassword(fixture))) {
-    throw new Error("Native Argon2 smoke test failed");
-}
 Object.assign(process.env, {
     NODE_ENV: "test",
     DATABASE_URL: "postgresql://fixture:fixture@127.0.0.1:1/zep_lambda_build",
     CLIENT_URL: "https://frontend.example.test",
-    JWT_SECRET: "a".repeat(128),
+            COGNITO_USER_POOL_ID: "us-east-1_TestPool",
+            COGNITO_CLIENT_ID: "TestClient",
+            COGNITO_CLIENT_SECRET: "fixture-cognito-client-secret",
+            COGNITO_RATE_LIMIT_KEY: "fixture-cognito-rate-limit-key-for-tests",
     EMAIL_PROVIDER: "none",
-    JOB_PROVIDER: "local",
+    DB_HEALTH_TOKEN: "local-package-probe-fixture",
     STORAGE_ENABLED: "false",
     DOTENV_CONFIG_PATH: "unused-lambda-build.env",
 });
 const { handler } = await import("./dist/lambda.js");
-const health = await handler({
-    version: "2.0",
-    rawPath: "/health",
-    rawQueryString: "",
+if (handler.length !== 2) {
+    throw new Error("Packaged Lambda handler must accept only event and context");
+}
+const { disconnectDatabase } = await import("./dist/infrastructure/database/prisma.js");
+const healthEvent = {
+    resource: "/{proxy+}",
+    path: "/health",
+    httpMethod: "GET",
     headers: {},
-    requestContext: { http: { method: "GET", sourceIp: "203.0.113.1" } },
-});
+    body: null,
+    pathParameters: { proxy: "health" },
+    requestContext: { stage: "production", path: "/production/health", identity: { sourceIp: "203.0.113.1" } },
+};
+const health = await handler(healthEvent, {});
 if (health.statusCode !== 200 || !JSON.parse(health.body).success) {
     throw new Error("Packaged Lambda health smoke test failed");
 }
+const graphQL = await handler({
+    ...healthEvent,
+    path: "/graphql",
+    httpMethod: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: Buffer.from(JSON.stringify({ query: "{ health { success } }" })).toString("base64"),
+    isBase64Encoded: true,
+    pathParameters: { proxy: "graphql" },
+    requestContext: { ...healthEvent.requestContext, path: "/production/graphql" },
+}, {});
+if (graphQL.statusCode !== 200 || JSON.parse(graphQL.body).data?.health?.success !== true) {
+    throw new Error("Packaged Lambda GraphQL health smoke test failed");
+}
+const probeEvent = {
+    ...healthEvent,
+    path: "/health/db",
+    pathParameters: { proxy: "health/db" },
+    requestContext: { ...healthEvent.requestContext, path: "/production/health/db" },
+};
+try {
+    const probe = await handler(probeEvent, {});
+    if (probe.statusCode !== 401) {
+        throw new Error("Packaged Lambda database probe did not require authorization");
+    }
+    const authorizedProbe = await handler({
+        ...probeEvent,
+        headers: { Authorization: `Bearer ${process.env.DB_HEALTH_TOKEN}` },
+    }, {});
+    if (authorizedProbe.statusCode !== 503 || JSON.parse(authorizedProbe.body).success !== false) {
+        throw new Error("Packaged Lambda database probe did not handle the unavailable fixture");
+    }
+} finally {
+    await disconnectDatabase();
+}
+console.log("Verified the packaged handler, REST and GraphQL health, and Prisma probe authorization and failure handling.");
 JS
 
     export TZ=UTC LC_ALL=C

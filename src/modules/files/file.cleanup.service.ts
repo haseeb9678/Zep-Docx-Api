@@ -16,7 +16,7 @@ export const cleanupExpiredFileUploads = async (
     const expired = await prisma.$transaction(async (tx) => {
         const candidates = await tx.fileAsset.findMany({
             where: {
-                status: { in: ["PENDING", "UPLOADED"] },
+                status: "PENDING",
                 deletedAt: null,
                 uploadExpiresAt: { lte: now },
             },
@@ -30,7 +30,7 @@ export const cleanupExpiredFileUploads = async (
         const changed = await tx.fileAsset.updateMany({
             where: {
                 id: { in: ids },
-                status: { in: ["PENDING", "UPLOADED"] },
+                status: "PENDING",
                 deletedAt: null,
                 uploadExpiresAt: { lte: now },
             },

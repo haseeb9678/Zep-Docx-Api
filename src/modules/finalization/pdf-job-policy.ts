@@ -88,7 +88,11 @@ export function getPdfRecoveryAction(input: {
     if (input.hasPublishedArtifact) return "REVIEW_PUBLISHED_ARTIFACT";
     if (!input.jobStatus) return "QUEUE_MISSING_JOB";
     if (input.jobStatus === "COMPLETED") return "REQUEUE_MISSING_ARTIFACT";
-    if (input.jobStatus === "FAILED" && input.lastErrorCode === "PDF_GENERATION_FAILED") {
+    if (
+        input.jobStatus === "FAILED" &&
+        ["PDF_GENERATION_FAILED", "PDF_RENDER_FAILED", "AUDIT_CERTIFICATE_RENDER_FAILED"]
+            .includes(input.lastErrorCode ?? "")
+    ) {
         return "REQUEUE_TRANSIENT_FAILURE";
     }
     return "NONE";

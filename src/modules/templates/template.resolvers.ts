@@ -7,11 +7,14 @@ interface TemplateArgs {
     recipientId?: unknown;
     recipientIds?: unknown;
     sourceAssetId?: unknown;
+    clearFields?: unknown;
+    expectedConfigurationVersion?: unknown;
     templateId?: unknown;
     input?: unknown;
     idempotencyKey?: unknown;
     first?: unknown;
     after?: unknown;
+    page?: unknown;
     status?: unknown;
     search?: unknown;
     sort?: unknown;
@@ -32,7 +35,11 @@ export const templateResolvers = {
     },
     Mutation: {
         attachTemplateDocument: (_: unknown, args: TemplateArgs, context: GraphQLContext) =>
-            templateService.attachDocument(requireUserWorkspace(context.user).id, args.id, { sourceAssetId: args.sourceAssetId }),
+            templateService.attachDocument(requireUserWorkspace(context.user).id, args.id, {
+                sourceAssetId: args.sourceAssetId,
+                clearFields: args.clearFields,
+                expectedConfigurationVersion: args.expectedConfigurationVersion,
+            }),
         addTemplateRecipient: (_: unknown, args: TemplateArgs, context: GraphQLContext) =>
             templateService.addRecipient(requireUserWorkspace(context.user).id, args.id, args.input),
         updateTemplateRecipient: (_: unknown, args: TemplateArgs, context: GraphQLContext) =>

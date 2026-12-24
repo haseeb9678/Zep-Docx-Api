@@ -5,6 +5,7 @@ import app from "./app.js";
 import { env } from "./config/env.js";
 import { logger } from "./config/logger.js";
 import { emailRuntimeSummary } from "./config/email-runtime.js";
+import { startDevelopmentFileWorker } from "./workers/development-file.worker.js";
 
 import { initializeGraphQL } from "./graphql/express.js";
 
@@ -15,7 +16,17 @@ import {
 
 const startServer = async () => {
     // Verify database connectivity
-    await connectDatabase();
+    try {
+        await connectDatabase();
+    } catch {
+        logger.fatal(env.NODE_ENV === "development"
+            ? "Cannot connect to private RDS. Start npm run db:tunnel and verify the development login and TLS configuration."
+            : "Cannot connect to the configured private RDS database.");
+        await disconnectDatabase().catch(() => {});
+        process.exit(1);
+    }
+
+    const stopFileWorker = startDevelopmentFileWorker();
 
     // Create HTTP server
     const httpServer = createServer(app);
@@ -30,6 +41,7 @@ const startServer = async () => {
         if (isShuttingDown) return;
 
         isShuttingDown = true;
+        stopFileWorker();
 
         logger.info({ signal }, "Shutting down server");
 

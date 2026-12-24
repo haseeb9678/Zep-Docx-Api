@@ -1,9 +1,17 @@
 import "dotenv/config";
 import { z } from "zod";
 import { hasHeaderControls, isEmailFrom, isEmailMailbox } from "../infrastructure/email/email.address.js";
+import { validateDatabaseTarget } from "../infrastructure/database/connection.js";
+import {
+    PDF_AUDIT_CERTIFICATE_DEFAULT_MAX_PAGES,
+    PDF_AUDIT_CERTIFICATE_MAX_PAGES,
+    PDF_OUTPUT_MAX_BYTES,
+    PDF_SOURCE_MAX_BYTES,
+    PDF_SOURCE_MAX_PAGES,
+} from "./pdf-limits.js";
 
 const emailFromSchema = z.string().refine(isEmailFrom, "EMAIL_FROM must be an email address or a display name with an email address").transform((value) => value.trim());
-const emailProviderSchema = z.enum(["none", "console", "resend", "ses"]);
+const emailProviderSchema = z.enum(["none", "console", "ses"]);
 
 const optionalEmailFromSchema = z.preprocess(
     (value) => typeof value === "string" && value.trim() === "" ? undefined : value,
@@ -17,13 +25,9 @@ const optionalSecretSchema = z.preprocess(
     (value) => typeof value === "string" && value.trim() === "" ? undefined : value,
     z.string().trim().min(1).optional()
 );
-const optionalStorageEndpointSchema = z.preprocess(
+const optionalUrlSchema = z.preprocess(
     (value) => typeof value === "string" && value.trim() === "" ? undefined : value,
     z.url({ protocol: /^https$/ }).optional()
-);
-const optionalStorageStringSchema = z.preprocess(
-    (value) => typeof value === "string" && value.trim() === "" ? undefined : value,
-    z.string().trim().min(1).optional()
 );
 
 export const parseFrontendOrigin = (value: string): string | undefined => {
@@ -51,6 +55,13 @@ const originListSchema = z.string().transform((value, context) => {
 
 const loopbackHosts = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
+export const cognitoEnvSchema = z.object({
+    COGNITO_USER_POOL_ID: z.string().trim().regex(/^[a-z]{2}(?:-[a-z0-9]+)+-\d_[A-Za-z0-9]+$/),
+    COGNITO_CLIENT_ID: z.string().trim().regex(/^[A-Za-z0-9]{1,128}$/),
+    COGNITO_CLIENT_SECRET: z.string().min(24),
+    COGNITO_RATE_LIMIT_KEY: z.string().min(32),
+});
+
 export const envSchema = z.object({
     // Application configuration
     NODE_ENV: z
@@ -76,8 +87,10 @@ export const envSchema = z.object({
         protocol: /^https?$/,
     }),
     CORS_ALLOWED_ORIGINS: originListSchema.optional(),
+    ...cognitoEnvSchema.partial().shape,
 
     // Logging configuration
+    PERFORMANCE_LOG_SAMPLE_RATE: z.coerce.number().min(0).max(1).default(0),
     LOG_LEVEL: z
         .enum([
             "fatal",
@@ -94,41 +107,25 @@ export const envSchema = z.object({
     DATABASE_URL: z.url({
         protocol: /^postgres(ql)?$/,
     }),
-    RDS_DATABASE_HOST: z.string().optional(),
-    RDS_DATABASE_NAME: z.string().optional(),
-    RDS_DATABASE_USER: z.string().optional(),
-
-    DIRECT_URL: z.url({
-        protocol: /^postgres(ql)?$/,
-    }).optional(),
-
     // Database connection pool configuration
     DB_POOL_MAX: z.coerce
         .number()
         .int()
         .min(1)
         .max(50)
-        .default(process.env.NODE_ENV === "production" ? 1 : 5),
+        .default(process.env.NODE_ENV === "production" ? 1 : 2),
 
     // Object storage configuration (disabled unless explicitly enabled)
     STORAGE_ENABLED: z.enum(["true", "false"])
         .default("false")
         .transform((value) => value === "true"),
-    STORAGE_PROVIDER: z.enum(["NEON", "AWS_S3"]).default("NEON"),
-    STORAGE_ENDPOINT: optionalStorageEndpointSchema,
-    STORAGE_REGION: optionalStorageStringSchema,
     STORAGE_BUCKET: z.preprocess(
         (value) => typeof value === "string" && value.trim() === "" ? undefined : value,
         z.string().trim().min(3).max(63)
             .regex(/^[a-z0-9](?:[a-z0-9.-]*[a-z0-9])$/)
             .optional()
     ),
-    STORAGE_ACCESS_KEY_ID: optionalStorageStringSchema,
-    STORAGE_SECRET_ACCESS_KEY: optionalSecretSchema,
-    STORAGE_FORCE_PATH_STYLE: z.enum(["true", "false"])
-        .default("true")
-        .transform((value) => value === "true"),
-    STORAGE_MAX_FILE_SIZE_MB: z.coerce.number().int().min(1).max(50).default(25),
+    STORAGE_MAX_FILE_SIZE_MB: z.coerce.number().int().min(1).max(100).default(100),
     STORAGE_UPLOAD_URL_TTL_SECONDS: z.coerce.number().int().min(30).max(900).default(300),
     STORAGE_DOWNLOAD_URL_TTL_SECONDS: z.coerce.number().int().min(30).max(900).default(300),
     STORAGE_PENDING_UPLOAD_TTL_SECONDS: z.coerce.number().int().min(300).max(86_400).default(3600),
@@ -148,19 +145,14 @@ export const envSchema = z.object({
     INVITATION_RESEND_COOLDOWN_SECONDS: z.coerce.number().int().min(1).max(3600).default(60),
     INVITATION_RESEND_LIMIT_PER_HOUR: z.coerce.number().int().min(1).max(20).default(5),
     OUTBOX_WORKER_BATCH_SIZE: z.coerce.number().int().min(1).max(100).default(20),
-    OUTBOX_WORKER_CONCURRENT: z.coerce.number().int().min(1).max(20).default(5),
     OUTBOX_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(20).default(5),
     OUTBOX_CLAIM_LEASE_SECONDS: z.coerce.number().int().min(30).max(3600).default(120),
-    CRON_SECRET: optionalSecretSchema,
-    JOB_PROVIDER: z.enum(["local", "qstash"]).default("local"),
-    PUBLIC_BACKEND_URL: optionalStorageEndpointSchema.refine((value) => {
+    SQS_JOB_QUEUE_URL: optionalUrlSchema.refine(value => {
         if (!value) return true;
-        const url = URL.parse(value);
-        return !!url && !url.username && !url.password && url.pathname === "/" && !url.search && !url.hash;
-    }, "PUBLIC_BACKEND_URL must be an HTTPS origin"),
-    QSTASH_TOKEN: optionalSecretSchema,
-    QSTASH_CURRENT_SIGNING_KEY: optionalSecretSchema,
-    QSTASH_NEXT_SIGNING_KEY: optionalSecretSchema,
+        const url = new URL(value);
+        return url.protocol === "https:" && /^sqs\.[a-z0-9-]+\.amazonaws\.com$/.test(url.hostname) &&
+            /^\/\d{12}\/[a-zA-Z0-9_-]{1,80}$/.test(url.pathname) && !url.username && !url.password && !url.port && !url.search && !url.hash;
+    }, "Use the regional HTTPS URL of a standard SQS queue"),
     JOB_EXECUTION_BUDGET_SECONDS: z.coerce.number().int().min(15).max(270).default(240),
     MAX_REVISION_SNAPSHOT_BYTES: z.coerce.number().int().min(1024).max(2_097_152).default(2_097_152),
     SIGNING_SESSION_TTL_HOURS: z.coerce.number().int().min(1).max(24).default(8),
@@ -175,12 +167,13 @@ export const envSchema = z.object({
     MAX_FIELD_LABEL_LENGTH: z.coerce.number().int().min(1).max(255).default(200),
     MAX_FIELD_PLACEHOLDER_LENGTH: z.coerce.number().int().min(1).max(255).default(250),
     MAX_FIELD_CONFIGURATION_BYTES: z.coerce.number().int().min(1024).max(65536).default(16384),
-    PDF_MAX_SOURCE_BYTES: z.coerce.number().int().min(1_048_576).max(100_000_000).default(25_000_000),
-    PDF_MAX_OUTPUT_BYTES: z.coerce.number().int().min(1_048_576).max(100_000_000).default(50_000_000),
-    PDF_MAX_PAGES: z.coerce.number().int().min(1).max(1000).default(100),
+    PDF_MAX_SOURCE_BYTES: z.coerce.number().int().min(1_048_576).max(PDF_SOURCE_MAX_BYTES).default(PDF_SOURCE_MAX_BYTES),
+    PDF_MAX_OUTPUT_BYTES: z.coerce.number().int().min(1_048_576).max(PDF_OUTPUT_MAX_BYTES).default(PDF_OUTPUT_MAX_BYTES),
+    PDF_MAX_SOURCE_PAGES: z.coerce.number().int().min(1).max(PDF_SOURCE_MAX_PAGES).default(PDF_SOURCE_MAX_PAGES),
+    PDF_MAX_AUDIT_CERTIFICATE_PAGES: z.coerce.number().int().min(1)
+        .max(PDF_AUDIT_CERTIFICATE_MAX_PAGES).default(PDF_AUDIT_CERTIFICATE_DEFAULT_MAX_PAGES),
     PDF_WORKER_CONCURRENT: z.coerce.number().int().min(1).max(10).default(2),
     PDF_CLAIM_LEASE_SECONDS: z.coerce.number().int().min(30).max(3600).default(600),
-    PDF_WORKER_POLL_INTERVAL_MS: z.coerce.number().int().min(250).max(60_000).default(2_000),
 
     // API rate limiting
     RATE_LIMIT_WINDOW_MS: z.coerce
@@ -194,19 +187,6 @@ export const envSchema = z.object({
         .int()
         .positive()
         .default(200),
-
-    // Authentication Rate Limiting
-    AUTH_RATE_LIMIT_WINDOW_MS: z.coerce
-        .number()
-        .int()
-        .positive()
-        .default(900000),
-
-    AUTH_RATE_LIMIT_MAX: z.coerce
-        .number()
-        .int()
-        .positive()
-        .default(5),
 
     // GraphQL operation limits
     GRAPHQL_MAX_DEPTH: z.coerce
@@ -232,67 +212,7 @@ export const envSchema = z.object({
         .int()
         .positive()
         .default(2000),
-    // Authentication Configuration
-    AUTH_PROVIDER: z.literal("LOCAL").default("LOCAL"),
-    AUTH_SIGNUP_OTP_ENABLED: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
-
-    // JWT Configuration
-    JWT_SECRET: z
-        .string()
-        .regex(
-            /^[a-fA-F0-9]{128}$/,
-            "JWT_SECRET must be a 128-character hexadecimal string"
-        ),
-
-    JWT_ACCESS_TOKEN_EXPIRES_IN: z
-        .string()
-        .regex(
-            /^[1-9]\d*[smhd]$/,
-            "JWT expiration must be a valid duration, e.g. 15m, 1h, 7d"
-        )
-        .default("15m"),
-
-    JWT_ISSUER: z
-        .string()
-        .trim()
-        .min(1, "JWT_ISSUER is required")
-        .default("zep-dot"),
-
-    JWT_AUDIENCE: z
-        .string()
-        .trim()
-        .min(1, "JWT_AUDIENCE is required")
-        .default("zep-dot-api"),
-
-    // Refresh Token Configuration
-    REFRESH_TOKEN_EXPIRES_IN_DAYS: z
-        .coerce
-        .number()
-        .int()
-        .min(1)
-        .max(90)
-        .default(7),
-
-    SESSION_ABSOLUTE_LIFETIME_DAYS: z.coerce
-        .number()
-        .int()
-        .min(1)
-        .max(90)
-        .default(30),
-
-    COOKIE_NAME: z.string().trim().min(1).default("zep_dot_refresh"),
-    COOKIE_SECURE: z.enum(["true", "false"]).default("false"),
-    COOKIE_SAMESITE: z.enum(["lax", "strict", "none"]).default("lax"),
-    COOKIE_DOMAIN: z.string().trim().optional(),
-
-    EMAIL_VERIFICATION_TOKEN_TTL_MINUTES: z.coerce
-        .number().int().min(5).max(1440).default(60),
-    AUTH_OTP_TTL_MINUTES: z.coerce
-        .number().int().min(5).max(30).default(10),
-    PASSWORD_RESET_TOKEN_TTL_MINUTES: z.coerce
-        .number().int().min(5).max(1440).default(30),
-    EMAIL_PROVIDER: emailProviderSchema.optional(),
-    EMAIL_DELIVERY_MODE: emailProviderSchema.optional(),
+    EMAIL_PROVIDER: emailProviderSchema.default("console"),
     AWS_REGION: z.preprocess(
         (value) => typeof value === "string" ? value.trim() || undefined : value,
         z.string().regex(/^[a-z]{2}(?:-[a-z0-9]+)+-\d+$/).optional()
@@ -306,39 +226,23 @@ export const envSchema = z.object({
         (value) => typeof value === "string" ? value.trim() || undefined : value,
         z.string().regex(/^[a-zA-Z0-9_-]{1,64}$/).optional()
     ),
-    SES_VERCEL_ROLE_ARN: z.preprocess(
-        (value) => typeof value === "string" ? value.trim() || undefined : value,
-        z.string().regex(/^arn:aws(?:-[a-z-]+)?:iam::\d{12}:role\/[\w+=,.@/-]+$/).optional()
-    ),
-    RESEND_API_KEY: optionalSecretSchema,
-    NEWSLETTER_RESEND_API_KEY: optionalSecretSchema,
-    NEWSLETTER_RESEND_TOPIC_ID: z.preprocess(
-        (value) => typeof value === "string" ? value.trim() || undefined : value,
-        z.uuid().optional()
+    LOCAL_DOCUMENT_EMAIL_RECIPIENTS: z.preprocess(
+        (value) => typeof value === "string" && value.trim() === "" ? undefined : value,
+        z.string().optional().default("")
     ),
     EMAIL_FROM: optionalEmailFromSchema,
     EMAIL_REPLY_TO: optionalEmailSchema,
     EMAIL_SUPPORT_EMAIL: optionalEmailSchema,
     EMAIL_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(10000),
 
-    GOOGLE_CLIENT_ID: z.string().trim().optional(),
-    GOOGLE_CLIENT_SECRET: z.string().trim().optional(),
-    GOOGLE_REDIRECT_URI: z.url().optional(),
-    GITHUB_CLIENT_ID: z.string().trim().optional(),
-    GITHUB_CLIENT_SECRET: z.string().trim().optional(),
-    GITHUB_REDIRECT_URI: z.url().optional(),
-    TRUSTED_FRONTEND_ORIGINS: z.preprocess(
-        (value) => typeof value === "string" && value.trim() === "" ? undefined : value,
-        originListSchema.default([])
-    ),
-}).transform((config) => {
-    const provider = config.EMAIL_PROVIDER ?? config.EMAIL_DELIVERY_MODE ?? "console";
-    return { ...config, EMAIL_PROVIDER: provider, EMAIL_DELIVERY_MODE: provider };
 }).superRefine((config, context) => {
-    if (config.JOB_PROVIDER === "qstash") {
-        for (const name of ["PUBLIC_BACKEND_URL", "QSTASH_TOKEN", "QSTASH_CURRENT_SIGNING_KEY", "QSTASH_NEXT_SIGNING_KEY"] as const) {
-            if (!config[name]) context.addIssue({ code: "custom", path: [name], message: `${name} is required when JOB_PROVIDER=qstash` });
-        }
+    try {
+        validateDatabaseTarget(config);
+    } catch (error) {
+        context.addIssue({ code: "custom", path: ["DATABASE_URL"], message: (error as Error).message });
+    }
+    if (config.SQS_JOB_QUEUE_URL && config.SQS_JOB_QUEUE_URL.split(".")[1] !== config.AWS_REGION) {
+        context.addIssue({ code: "custom", path: ["AWS_REGION"], message: "AWS_REGION must match the SQS queue region" });
     }
     if (
         config.NODE_ENV === "production" &&
@@ -370,7 +274,7 @@ export const envSchema = z.object({
         });
     }
     if (config.NODE_ENV === "production") {
-        for (const key of ["CORS_ALLOWED_ORIGINS", "TRUSTED_FRONTEND_ORIGINS"] as const) {
+        for (const key of ["CORS_ALLOWED_ORIGINS"] as const) {
             const hasInsecureOrigin = config[key]?.some((origin) => {
                 const url = new URL(origin);
                 return url.protocol !== "https:" && !loopbackHosts.has(url.hostname);
@@ -387,40 +291,12 @@ export const envSchema = z.object({
             message: "The console email outbox is only available in development and test",
         });
     }
-    if (
-        config.NODE_ENV === "production" &&
-        process.env.VERCEL === "1" &&
-        config.JOB_PROVIDER === "local" &&
-        !config.CRON_SECRET
-    ) {
-        context.addIssue({
-            code: "custom",
-            path: ["CRON_SECRET"],
-            message: "CRON_SECRET is required for processing the outbox on Vercel",
-        });
-    }
     if (config.EMAIL_PROVIDER === "ses") {
         if (!config.AWS_REGION) {
             context.addIssue({ code: "custom", path: ["AWS_REGION"], message: "AWS_REGION is required when EMAIL_PROVIDER=ses" });
         }
         if (!config.EMAIL_FROM || !isEmailMailbox(config.EMAIL_FROM)) {
             context.addIssue({ code: "custom", path: ["EMAIL_FROM"], message: "Set EMAIL_FROM to a bare, verified address when EMAIL_PROVIDER=ses. Use EMAIL_FROM_NAME for the display name." });
-        }
-    }
-    if (config.EMAIL_PROVIDER === "resend") {
-        if (!config.RESEND_API_KEY) {
-            context.addIssue({
-                code: "custom",
-                path: ["RESEND_API_KEY"],
-                message: "RESEND_API_KEY is required when EMAIL_PROVIDER=resend",
-            });
-        }
-        if (!config.EMAIL_FROM) {
-            context.addIssue({
-                code: "custom",
-                path: ["EMAIL_FROM"],
-                message: "EMAIL_FROM is required when EMAIL_PROVIDER=resend",
-            });
         }
     }
     if (config.STORAGE_ENABLED) {
@@ -441,56 +317,13 @@ export const envSchema = z.object({
                 message: "STORAGE_BUCKET is required when STORAGE_ENABLED=true",
             });
         }
-        if (!config.STORAGE_REGION) {
-            context.addIssue({
-                code: "custom",
-                path: ["STORAGE_REGION"],
-                message: "STORAGE_REGION is required when STORAGE_ENABLED=true",
-            });
-        }
-        if (config.STORAGE_PROVIDER === "NEON") {
-            if (!config.STORAGE_ENDPOINT) {
-                context.addIssue({
-                    code: "custom",
-                    path: ["STORAGE_ENDPOINT"],
-                    message: "STORAGE_ENDPOINT is required for Neon Object Storage",
-                });
-            }
-            if (!config.STORAGE_ACCESS_KEY_ID) {
-                context.addIssue({
-                    code: "custom",
-                    path: ["STORAGE_ACCESS_KEY_ID"],
-                    message: "STORAGE_ACCESS_KEY_ID is required for Neon Object Storage",
-                });
-            }
-            if (!config.STORAGE_SECRET_ACCESS_KEY) {
-                context.addIssue({
-                    code: "custom",
-                    path: ["STORAGE_SECRET_ACCESS_KEY"],
-                    message: "STORAGE_SECRET_ACCESS_KEY is required for Neon Object Storage",
-                });
-            }
-            if (!config.STORAGE_FORCE_PATH_STYLE) {
-                context.addIssue({
-                    code: "custom",
-                    path: ["STORAGE_FORCE_PATH_STYLE"],
-                    message: "Neon Object Storage requires path-style addressing",
-                });
-            }
-        }
-        if (Boolean(config.STORAGE_ACCESS_KEY_ID) !== Boolean(config.STORAGE_SECRET_ACCESS_KEY)) {
-            context.addIssue({
-                code: "custom",
-                path: ["STORAGE_SECRET_ACCESS_KEY"],
-                message: "Provide both storage access keys or neither",
-            });
+        if (!config.AWS_REGION) {
+            context.addIssue({ code: "custom", path: ["AWS_REGION"], message: "AWS_REGION is required when storage is enabled" });
         }
     }
 }).transform((config) => ({
     ...config,
-    CORS_ALLOWED_ORIGINS: config.CORS_ALLOWED_ORIGINS ?? [
-        ...new Set([new URL(config.CLIENT_URL).origin, ...config.TRUSTED_FRONTEND_ORIGINS]),
-    ],
+    CORS_ALLOWED_ORIGINS: config.CORS_ALLOWED_ORIGINS ?? [new URL(config.CLIENT_URL).origin],
 }));
 
 // Validate environment variables

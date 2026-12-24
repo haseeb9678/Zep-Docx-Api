@@ -1,7 +1,5 @@
 import { SESv2Client, SendEmailCommand } from "@aws-sdk/client-sesv2";
-import type { Content, Message } from "@aws-sdk/client-sesv2";
-import { fromEnv } from "@aws-sdk/credential-provider-env";
-import { awsCredentialsProvider } from "@vercel/oidc-aws-credentials-provider";
+import type { Content, EmailContent } from "@aws-sdk/client-sesv2";
 
 import { hasHeaderControls, isEmailMailbox } from "./email.address.js";
 import { EmailProviderError } from "./email.provider.error.js";
@@ -16,8 +14,6 @@ interface SesOptions {
     replyTo?: string;
     timeoutMs: number;
     configurationSet?: string;
-    vercelRoleArn?: string;
-    productionRuntime?: boolean;
 }
 
 const MAX_SES_MESSAGE_BYTES = 40_000_000;
@@ -42,7 +38,7 @@ function senderHeader(from: string, name?: string): string {
     return `${words.join(" ")} <${from}>`;
 }
 
-function simpleMessage(message: EmailMessage): Message {
+function messageContent(message: EmailMessage): EmailContent {
     if (!isEmailMailbox(message.to) || hasHeaderControls(message.subject)) {
         throw new EmailProviderError("ses", "invalid_recipient_or_subject", undefined, "permanent");
     }
@@ -69,18 +65,22 @@ function simpleMessage(message: EmailMessage): Message {
     if (estimatedBytes > MAX_SES_MESSAGE_BYTES) {
         throw new EmailProviderError("ses", "message_too_large", undefined, "permanent");
     }
-    return {
-        Subject: content(message.subject),
-        Body: { Html: content(message.html), Text: content(message.text) },
-        ...(attachments?.length && { Attachments: attachments }),
-    };
+    const files = attachments?.length ? { Attachments: attachments } : {};
+    if (message.storedTemplate) {
+        const templateData = JSON.stringify(message.storedTemplate.data);
+        if (Buffer.byteLength(templateData) > 262_144) {
+            throw new EmailProviderError("ses", "template_data_too_large", undefined, "permanent");
+        }
+        return { Template: { TemplateName: message.storedTemplate.name, TemplateData: templateData, ...files } };
+    }
+    return { Simple: { Subject: content(message.subject), Body: { Html: content(message.html), Text: content(message.text) }, ...files } };
 }
 
-function configuredCredentialMethod(options: SesOptions, useRuntimeCredentials: boolean): SesCredentialMethod {
-    if (options.vercelRoleArn) return "vercel_oidc";
-    if (process.env.AWS_PROFILE && !useRuntimeCredentials) return "aws_profile";
+function configuredCredentialMethod(): SesCredentialMethod {
+    if (process.env.AWS_LAMBDA_FUNCTION_NAME) return "lambda_execution_role";
+    if (process.env.AWS_PROFILE) return "aws_profile";
     if (hasEnvironmentCredentials()) {
-        return process.env.AWS_LAMBDA_FUNCTION_NAME ? "lambda_execution_role" : "environment";
+        return "environment";
     }
     if (process.env.AWS_WEB_IDENTITY_TOKEN_FILE && process.env.AWS_ROLE_ARN) return "web_identity";
     if (process.env.AWS_CONTAINER_CREDENTIALS_RELATIVE_URI || process.env.AWS_CONTAINER_CREDENTIALS_FULL_URI) return "container_role";
@@ -103,17 +103,8 @@ export class SesEmailProvider implements EmailProvider {
             throw new EmailProviderError(this.name, "invalid_sender_configuration", undefined, "configuration");
         }
         this.from = senderHeader(options.from, options.fromName);
-        // The SDK skips environment credentials when AWS_PROFILE is set. On production
-        // SES, use the deployed key pair when a local profile also leaked into the runtime.
-        const useRuntimeCredentials = Boolean(options.productionRuntime && process.env.AWS_PROFILE && hasEnvironmentCredentials());
-        this.failureContext = { awsRegion: options.region, credentialMethod: configuredCredentialMethod(options, useRuntimeCredentials) };
-        this.client = client ?? new SESv2Client({
-            region: options.region,
-            maxAttempts: 1,
-            ...(options.vercelRoleArn
-                ? { credentials: awsCredentialsProvider({ roleArn: options.vercelRoleArn }) }
-                : useRuntimeCredentials ? { credentials: fromEnv() } : {}),
-        });
+        this.failureContext = { awsRegion: options.region, credentialMethod: configuredCredentialMethod() };
+        this.client = client ?? new SESv2Client({ region: options.region, maxAttempts: 1, useDualstackEndpoint: false });
     }
 
     async send(message: EmailMessage): Promise<EmailProviderReceipt> {
@@ -122,7 +113,7 @@ export class SesEmailProvider implements EmailProvider {
             const command = new SendEmailCommand({
                 FromEmailAddress: this.from,
                 Destination: { ToAddresses: [message.to] },
-                Content: { Simple: simpleMessage(message) },
+                Content: messageContent(message),
                 ...(this.options.replyTo && { ReplyToAddresses: [this.options.replyTo] }),
                 ...(this.options.configurationSet && { ConfigurationSetName: this.options.configurationSet }),
             });

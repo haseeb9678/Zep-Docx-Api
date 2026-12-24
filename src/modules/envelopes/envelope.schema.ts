@@ -28,6 +28,7 @@ export const envelopeTypeDefs = /* GraphQL */ `
         message: String
         status: EnvelopeStatus!
         signingMode: EnvelopeSigningMode!
+        shareSubmittedFields: Boolean!
         configurationVersion: Int!
         structuralVersion: Int!
         issuedConfigurationVersion: Int
@@ -40,12 +41,14 @@ export const envelopeTypeDefs = /* GraphQL */ `
         createdAt: String!
         updatedAt: String!
         document: EnvelopeDocument
+        workingPdfDownloadUrl: String
         recipients: [EnvelopeRecipient!]!
     }
 
     type EnvelopePageInfo {
         hasNextPage: Boolean!
         endCursor: String
+        page: Int
     }
 
     type EnvelopePage {
@@ -62,6 +65,7 @@ export const envelopeTypeDefs = /* GraphQL */ `
     }
 
     input UpdateEnvelopeInput {
+        shareSubmittedFields: Boolean
         title: String
         subject: String
         message: String
@@ -85,6 +89,17 @@ export const envelopeTypeDefs = /* GraphQL */ `
         created: Int!
         sent: Int!
         completed: Int!
+        drafts: Int!
+        awaiting: Int!
+        declined: Int!
+    }
+
+    type EnvelopeDashboardComparison {
+        created: Int!
+        drafts: Int!
+        awaiting: Int!
+        completed: Int!
+        declined: Int!
     }
 
     type EnvelopeDashboard {
@@ -96,6 +111,7 @@ export const envelopeTypeDefs = /* GraphQL */ `
         averageCompletionHours: Float
         statuses: [EnvelopeDashboardStatus!]!
         days: [EnvelopeDashboardDay!]!
+        previous: EnvelopeDashboardComparison!
     }
 
     extend type Query {
@@ -103,6 +119,7 @@ export const envelopeTypeDefs = /* GraphQL */ `
         myEnvelopes(
             first: Int = 20
             after: String
+            page: Int
             status: EnvelopeStatus
             statuses: [EnvelopeStatus!]
             search: String

@@ -13,19 +13,13 @@ export const getStorageProvider = (): StorageProvider => {
             "SERVICE_UNAVAILABLE"
         );
     }
-    if (!env.STORAGE_BUCKET || !env.STORAGE_REGION) {
+    if (!env.STORAGE_BUCKET || !env.AWS_REGION) {
         throw new AppError(
             "File storage is not configured",
             503,
             "SERVICE_UNAVAILABLE"
         );
     }
-    storageProvider ??= createS3StorageProvider({
-        endpoint: env.STORAGE_ENDPOINT,
-        region: env.STORAGE_REGION,
-        forcePathStyle: env.STORAGE_FORCE_PATH_STYLE,
-        accessKeyId: env.STORAGE_ACCESS_KEY_ID,
-        secretAccessKey: env.STORAGE_SECRET_ACCESS_KEY,
-    });
+    storageProvider ??= createS3StorageProvider(env.AWS_REGION);
     return storageProvider;
 };

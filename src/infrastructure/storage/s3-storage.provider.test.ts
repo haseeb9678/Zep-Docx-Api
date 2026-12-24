@@ -1,14 +1,13 @@
-import { describe, expect, it } from "vitest";
-import { createS3StorageProvider } from "./s3-storage.provider.js";
+import { describe, expect, it, vi } from "vitest";
+import { S3Client } from "@aws-sdk/client-s3";
+import { S3StorageProvider } from "./s3-storage.provider.js";
 
-describe("S3-compatible storage adapter", () => {
-    const provider = createS3StorageProvider({
-        endpoint: "https://objects.example.invalid",
+describe("Amazon S3 storage", () => {
+    const provider = new S3StorageProvider(new S3Client({
         region: "us-east-1",
-        forcePathStyle: true,
-        accessKeyId: "test-access-key",
-        secretAccessKey: "test-secret-key",
-    });
+        credentials: { accessKeyId: "test-access-key", secretAccessKey: "test-secret-key" },
+        requestChecksumCalculation: "WHEN_REQUIRED",
+    }));
 
     it("presigns a private PUT with the exact content length and PDF type signed", async () => {
         const result = await provider.createPresignedUploadUrl({
@@ -21,10 +20,10 @@ describe("S3-compatible storage adapter", () => {
         const url = new URL(result.url);
         const signedHeaders = url.searchParams.get("X-Amz-SignedHeaders")?.split(";");
 
-        expect(result.requiredHeaders).toEqual({ "Content-Type": "application/pdf" });
-        expect(url.pathname).toBe("/private-bucket/temporary/user-id/asset-id/upload");
+        expect(result.requiredHeaders).toEqual({ "Content-Type": "application/pdf", "If-None-Match": "*" });
+        expect(url.pathname).toBe("/temporary/user-id/asset-id/upload");
         expect(url.searchParams.get("X-Amz-Expires")).toBe("300");
-        expect(signedHeaders).toEqual(["content-length", "content-type", "host"]);
+        expect(signedHeaders).toEqual(["content-length", "content-type", "host", "if-none-match"]);
     });
 
     it("sanitizes filenames in presigned inline downloads", async () => {
@@ -53,5 +52,23 @@ describe("S3-compatible storage adapter", () => {
 
         expect(new URL(url).searchParams.get("response-content-disposition"))
             .toContain("attachment;");
+    });
+
+    it("copies the exact source version with an ETag precondition and requests SHA-256", async () => {
+        const send = vi.fn().mockResolvedValue({});
+        const storage = new S3StorageProvider({ send } as unknown as S3Client);
+        await storage.copyObject({ bucket: "private-bucket", key: "assets/attempt.pdf", sourceBucket: "private-bucket",
+            sourceKey: "temporary/a b/upload", sourceVersionId: "v+/=", sourceETag: '"source-etag"', ifNoneMatch: "*", metadata: { sha256: "digest" } });
+        expect(send.mock.calls[0][0].input).toMatchObject({ CopySource: "private-bucket/temporary/a%20b/upload?versionId=v%2B%2F%3D",
+            CopySourceIfMatch: '"source-etag"', IfNoneMatch: "*", ChecksumAlgorithm: "SHA256", MetadataDirective: "REPLACE" });
+    });
+
+    it("preserves the authoritative checksum type returned by S3", async () => {
+        const send = vi.fn().mockResolvedValue({ ContentLength: 104857600, ChecksumType: "FULL_OBJECT", ChecksumSHA256: "s3-sha256", Metadata: { sha256: "untrusted" } });
+        const storage = new S3StorageProvider({ send } as unknown as S3Client);
+        await expect(storage.headObject({ bucket: "private-bucket", key: "assets/attempt.pdf" })).resolves.toMatchObject({
+            contentLength: 104857600, checksumSha256: "s3-sha256", checksumType: "FULL_OBJECT",
+        });
+        expect(send.mock.calls[0][0].input.ChecksumMode).toBe("ENABLED");
     });
 });

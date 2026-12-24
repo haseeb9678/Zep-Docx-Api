@@ -5,6 +5,7 @@ interface SigningArgs {
     input?: unknown;
     signingCredential?: unknown;
     idempotencyKey?: unknown;
+    enabled?: unknown;
 }
 
 export const signingResolvers = {
@@ -23,6 +24,10 @@ export const signingResolvers = {
         },
     },
     Mutation: {
+        async setSigningDraftSharing(_parent: unknown, args: SigningArgs, context: GraphQLContext) {
+            const result = await signingService.setDraftSharing(args.signingCredential, args.enabled, getAuditContext(context));
+            return result.shareSavedDrafts;
+        },
         exchangeSigningInvitation(_parent: unknown, args: SigningArgs, context: GraphQLContext) {
             return signingService.exchangeInvitation(args.input, getAuditContext(context));
         },

@@ -1,7 +1,7 @@
 import { EmailProviderError } from "./email.provider.error.js";
 import type { EmailFailureDisposition, EmailProviderDiagnostics } from "./email.provider.error.js";
 
-export type SesCredentialMethod = "vercel_oidc" | "aws_profile" | "lambda_execution_role" |
+export type SesCredentialMethod = "aws_profile" | "lambda_execution_role" |
     "environment" | "web_identity" | "container_role" | "default_chain";
 
 interface SesFailureContext {

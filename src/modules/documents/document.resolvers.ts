@@ -1,6 +1,7 @@
 import { requireUserWorkspace } from "../../common/guards/auth.guard.js";
 import type { GraphQLContext } from "../../graphql/context.js";
 import { documentService } from "./document.service.js";
+import { fileService } from "../files/file.service.js";
 import type { DocumentAuditContext } from "./document.types.js";
 
 interface DocumentResolverArgs {
@@ -88,6 +89,18 @@ export const documentResolvers = {
         },
     },
     Envelope: {
+        async workingPdfDownloadUrl(
+            parent: { id: string; creatorId: string; status: string },
+            _args: unknown,
+            context: GraphQLContext
+        ) {
+            const user = requireUserWorkspace(context.user);
+            if (parent.status !== "DRAFT" || parent.creatorId !== user.id) return null;
+            const document = await context.loaders.documentByEnvelope.load(parent.id);
+            if (!document) return null;
+            const grant = await fileService.requestDownload(user.id, document.sourceAssetId, getAuditContext(context));
+            return grant.downloadUrl;
+        },
         document(
             parent: { id: string },
             _args: unknown,

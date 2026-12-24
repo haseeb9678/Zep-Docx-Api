@@ -17,6 +17,7 @@ export interface EnvelopePage {
     pageInfo: {
         hasNextPage: boolean;
         endCursor: string | null;
+        page?: number;
     };
 }
 
@@ -28,6 +29,7 @@ export interface EnvelopeView {
     message: string | null;
     status: EnvelopeSummary["status"];
     signingMode: EnvelopeSummary["signingMode"];
+    shareSubmittedFields: boolean;
     configurationVersion: number;
     structuralVersion: number;
     issuedConfigurationVersion: number | null;

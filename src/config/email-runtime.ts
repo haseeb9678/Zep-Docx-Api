@@ -8,11 +8,10 @@ export function emailRuntimeSummary() {
     return {
         pid: process.pid,
         databaseFingerprint: createHash("sha256").update(databaseTarget).digest("hex").slice(0, 16),
-        jobProvider: env.JOB_PROVIDER,
+        jobQueueConfigured: Boolean(env.SQS_JOB_QUEUE_URL),
         emailProvider: env.EMAIL_PROVIDER,
         awsRegion: env.AWS_REGION,
         awsProfileConfigured: Boolean(process.env.AWS_PROFILE),
         configurationSetConfigured: Boolean(env.SES_CONFIGURATION_SET),
-        vercelOidcConfigured: Boolean(env.SES_VERCEL_ROLE_ARN),
     };
 }

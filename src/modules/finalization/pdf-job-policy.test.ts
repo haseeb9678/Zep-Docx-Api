@@ -50,6 +50,18 @@ describe("PDF generation job policy", () => {
         })).toBe("REQUEUE_TRANSIENT_FAILURE");
         expect(getPdfRecoveryAction({
             jobStatus: "FAILED",
+            lastErrorCode: "PDF_RENDER_FAILED",
+            hasValidSignedPdf: false,
+            envelopeCompleted: false,
+        })).toBe("REQUEUE_TRANSIENT_FAILURE");
+        expect(getPdfRecoveryAction({
+            jobStatus: "FAILED",
+            lastErrorCode: "SOURCE_PAGE_LIMIT_EXCEEDED",
+            hasValidSignedPdf: false,
+            envelopeCompleted: false,
+        })).toBe("NONE");
+        expect(getPdfRecoveryAction({
+            jobStatus: "FAILED",
             lastErrorCode: "SIGNATURE_EVIDENCE_MISSING",
             hasValidSignedPdf: false,
             envelopeCompleted: false,

@@ -27,6 +27,7 @@ export const createEnvelopeSchema = z.strictObject({
 });
 
 export const updateEnvelopeSchema = z.strictObject({
+    shareSubmittedFields: z.boolean().optional(),
     title: z.string().trim().min(1).max(255).optional(),
     subject: z.string().trim().min(1).max(255).optional(),
     message: z.string().trim().max(10_000).nullable().optional(),
@@ -37,6 +38,9 @@ export const updateEnvelopeSchema = z.strictObject({
     const changedKeys = Object.keys(input).filter(
         (key) => key !== "expectedConfigurationVersion"
     );
+    if (input.shareSubmittedFields !== undefined && changedKeys.length !== 1) {
+        context.addIssue({ code: "custom", message: "Change recipient visibility separately from envelope details" });
+    }
     if (changedKeys.length === 0) {
         context.addIssue({
             code: "custom",
@@ -58,6 +62,7 @@ export const updateEnvelopeSchema = z.strictObject({
 export const listEnvelopesSchema = z.strictObject({
     first: z.coerce.number().int().min(1).max(100).default(20),
     after: z.string().max(2048).optional(),
+    page: z.number().int().min(1).max(2_147_483_647).optional(),
     status: envelopeStatusSchema.optional(),
     statuses: z.array(envelopeStatusSchema).min(1).max(8).optional(),
     search: z.string().trim().max(100).optional(),
@@ -65,7 +70,8 @@ export const listEnvelopesSchema = z.strictObject({
     createdFrom: z.iso.datetime().optional(),
     createdBefore: z.iso.datetime().optional(),
     includeTotal: z.boolean().optional(),
-}).refine(({ status, statuses }) => !status || !statuses, "Provide status or statuses");
+}).refine(({ status, statuses }) => !status || !statuses, "Provide status or statuses")
+    .refine(({ after, page }) => after === undefined || page === undefined, "Provide after or page");
 
 export type CreateEnvelopeInput = z.infer<typeof createEnvelopeSchema>;
 export type UpdateEnvelopeInput = z.infer<typeof updateEnvelopeSchema>;

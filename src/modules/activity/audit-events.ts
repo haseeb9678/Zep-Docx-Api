@@ -1,9 +1,9 @@
 import type { Prisma } from "../../generated/prisma/client.js";
 import type { AuthProvider, UserRole } from "../../generated/prisma/enums.js";
-import { prisma } from "../../infrastructure/database/prisma.js";
-import { logger } from "../../config/logger.js";
 
 export const auditCatalog = {
+    SIGNING_DRAFT_SHARING_GRANTED: ["SIGNING", "Recipient shared saved drafts"],
+    SIGNING_DRAFT_SHARING_WITHDRAWN: ["SIGNING", "Recipient stopped sharing saved drafts"],
     AUTH_REGISTERED: ["AUTHENTICATION", "Account registered"],
     AUTH_LOGIN_SUCCEEDED: ["AUTHENTICATION", "Signed in"],
     AUTH_LOGIN_FAILED: ["AUTHENTICATION", "Sign-in failed", "FAILURE"],
@@ -81,7 +81,6 @@ export function auditPlatform(userAgent = "") {
     if (/Linux/i.test(userAgent)) return "Linux";
     return undefined;
 }
-
 type AuditWriter = { auditEvent: { create: (args: {
     data: Prisma.AuditEventUncheckedCreateInput; select: { id: true };
 }) => PromiseLike<{ id: string }> };
@@ -113,27 +112,4 @@ export async function recordAudit(tx: AuditWriter, eventType: RecordedEvent, inp
         },
         select: { id: true },
     });
-}
-
-// Anonymous traffic and identified attempts have independent per-process write budgets.
-let failureWindow = 0;
-const failures = { known: 0, anonymous: 0 };
-export async function recordAuthenticationFailure(
-    eventType: "AUTH_LOGIN_FAILED" | "AUTH_OAUTH_FAILED",
-    input: { userId?: string; role?: UserRole; provider: AuthProvider; userAgent?: string; requestId?: string },
-) {
-    const minute = Math.floor(Date.now() / 60_000);
-    if (failureWindow !== minute) {
-        failureWindow = minute;
-        failures.known = 0;
-        failures.anonymous = 0;
-    }
-    const bucket = input.userId ? "known" : "anonymous";
-    if (failures[bucket] >= (input.userId ? 120 : 30)) return;
-    failures[bucket]++;
-    try {
-        await recordAudit(prisma, eventType, input);
-    } catch {
-        logger.warn("Authentication failure audit could not be stored");
-    }
 }

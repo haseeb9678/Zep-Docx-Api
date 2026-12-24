@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { dispatchCommittedJobs } from "../../common/jobs/job-dispatch.js";
 import { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { Readable } from "node:stream";
@@ -11,6 +12,7 @@ import { logger } from "../../config/logger.js";
 import { Prisma } from "../../generated/prisma/client.js";
 import { prisma } from "../../infrastructure/database/prisma.js";
 import { getStorageProvider } from "../../infrastructure/storage/storage.service.js";
+import { supportsPdfPageRotation } from "../pdf/pdf-coordinate.js";
 import { fileRepository } from "./file.repository.js";
 import { fileIdSchema, requestFileUploadSchema } from "./file.validation.js";
 import type {
@@ -20,7 +22,7 @@ import type {
 import { toFileAssetView } from "./file.types.js";
 
 const MiB = 1024 * 1024;
-const CLAIM_LEASE_MS = 15 * 60 * 1000;
+
 const allowedActivePdfKeys = new Set([
     "/JavaScript",
     "/JS",
@@ -30,10 +32,11 @@ const allowedActivePdfKeys = new Set([
     "/EmbeddedFiles",
     "/RichMedia",
 ]);
-const MAX_ACTIVE_CONFIRMATIONS = 1;
-let activeConfirmations = 0;
 
-class UploadTooLargeError extends Error {}
+
+class UploadTooLargeError extends AppError {
+    constructor() { super("Uploaded file exceeds the configured size limit", 413, "PAYLOAD_TOO_LARGE"); }
+}
 
 export const fileService = {
     async requestUpload(
@@ -53,7 +56,9 @@ export const fileService = {
         if (!bucket) {
             throw new AppError("File storage is not configured", 503, "SERVICE_UNAVAILABLE");
         }
-        const maximumSize = env.STORAGE_MAX_FILE_SIZE_MB * MiB;
+        const maximumSize = request.purpose === "SOURCE_PDF"
+            ? env.PDF_MAX_SOURCE_BYTES
+            : env.STORAGE_MAX_FILE_SIZE_MB * MiB;
         if (request.sizeBytes > maximumSize) {
             throw new AppError(
                 "File exceeds the configured size limit",
@@ -66,7 +71,9 @@ export const fileService = {
         const uploadExpiresAt = new Date(
             Date.now() + env.STORAGE_PENDING_UPLOAD_TTL_SECONDS * 1000
         );
-        const finalObjectKey = `assets/users/${ownerId}/${assetId}/${randomUUID()}.pdf`;
+        const finalObjectKey = request.purpose === "PROFILE_PHOTO"
+            ? `profiles/${ownerId}/${assetId}.png`
+            : `assets/users/${ownerId}/${assetId}/${randomUUID()}.pdf`;
         const temporaryObjectKey = getTemporaryKey(ownerId, assetId);
 
         let asset: Awaited<ReturnType<typeof prisma.fileAsset.create>>;
@@ -113,12 +120,12 @@ export const fileService = {
                     data: {
                         id: assetId,
                         ownerId,
-                        provider: env.STORAGE_PROVIDER,
+                        provider: "AWS_S3",
                         bucket,
                         objectKey: finalObjectKey,
                         temporaryObjectKey,
                         originalFilename: request.filename,
-                        mimeType: "application/pdf",
+                        mimeType: request.mimeType,
                         sizeBytes: BigInt(request.sizeBytes),
                         purpose: request.purpose,
                         status: "PENDING",
@@ -126,6 +133,7 @@ export const fileService = {
                     },
                 });
                 await tx.auditEvent.create({
+                    select: { id: true },
                     data: {
                         actorType: "USER",
                         actorUserId: ownerId,
@@ -160,7 +168,7 @@ export const fileService = {
             const presigned = await storage.createPresignedUploadUrl({
                 bucket: asset.bucket,
                 key: temporaryObjectKey,
-                contentType: "application/pdf",
+                contentType: request.mimeType,
                 sizeBytes: request.sizeBytes,
                 expiresInSeconds: env.STORAGE_UPLOAD_URL_TTL_SECONDS,
             });
@@ -192,128 +200,148 @@ export const fileService = {
         }
     },
 
-    async confirmUpload(
-        ownerId: string,
-        assetIdValue: unknown,
-        audit: FileAuditContext = {},
-        signal?: AbortSignal
-    ): Promise<FileAssetView> {
+    async confirmUpload(ownerId: string, assetIdValue: unknown, audit: FileAuditContext = {}, signal?: AbortSignal): Promise<FileAssetView> {
         const assetId = fileIdSchema.parse(assetIdValue);
         const current = await fileRepository.findOwnedAsset(ownerId, assetId);
-        if (!current) throw notFound();
-        if (current.status === "READY") return toFileAssetView(current);
-
-        const now = new Date();
-        if (!current.uploadExpiresAt || current.uploadExpiresAt <= now) {
-            await prisma.fileAsset.updateMany({
-                where: { id: assetId, ownerId, status: { in: ["PENDING", "UPLOADED"] } },
-                data: { status: "FAILED" },
+        if (!current || current.provider !== "AWS_S3") throw notFound();
+        if (current.status !== "PENDING") return toFileAssetView(current);
+        if (!current.uploadExpiresAt || current.uploadExpiresAt <= new Date()) {
+            throw new AppError("Upload has expired. Choose the PDF again.", 409, "CONFLICT");
+        }
+        const metadata = await getStorageProvider().headObject({ bucket: current.bucket, key: current.temporaryObjectKey ?? getTemporaryKey(ownerId, assetId), signal }).catch(error => {
+            if (isStorageNotFound(error)) throw new AppError("Upload did not reach storage. Choose the PDF and upload again.", 409, "CONFLICT");
+            throw error;
+        });
+        assertExpectedSize(metadata.contentLength, current.sizeBytes, maxFileSizeForPurpose(current.purpose));
+        if (metadata.contentType?.toLowerCase() !== current.mimeType) {
+            throw new AppError("Uploaded file type does not match the authorized type", 415, "UNSUPPORTED_MEDIA_TYPE");
+        }
+        if (!metadata.versionId || metadata.versionId === "null" || !metadata.eTag) {
+            throw new AppError("Versioned file storage is required", 503, "SERVICE_UNAVAILABLE");
+        }
+        await prisma.$transaction(async tx => {
+            const changed = await tx.fileAsset.updateMany({
+                where: { id: assetId, ownerId, status: "PENDING", deletedAt: null, uploadExpiresAt: { gt: new Date() } },
+                data: { status: "UPLOADED" },
             });
-            throw new AppError("Upload has expired", 409, "CONFLICT");
-        }
+            if (!changed.count) return;
+            await tx.outboxEvent.create({ data: {
+                id: assetId, eventType: "FILE_VERIFICATION_REQUESTED", aggregateType: "FileAsset", aggregateId: assetId,
+                payload: { ownerId, versionId: metadata.versionId!, eTag: metadata.eTag!, audit: auditData(audit) },
+            } });
+        });
+        await dispatchCommittedJobs({ fileJobId: assetId });
+        return resolveLostConfirmation(ownerId, assetId);
+    },
 
+    /** Worker only. The READY transaction fences publication with the durable outbox lease. */
+    async verifyUpload(ownerId: string, assetId: string, jobId: string, lockToken: string,
+        versionId: string, eTag: string, signal?: AbortSignal, audit: FileAuditContext = {}): Promise<FileAssetView> {
+        const claim = await fileRepository.findOwnedAsset(ownerId, assetId);
+        if (!claim || claim.provider !== "AWS_S3") throw notFound();
+        if (claim.status !== "UPLOADED") {
+            await prisma.outboxEvent.updateMany({
+                where: { id: jobId, status: "PROCESSING", lockToken, lockExpiresAt: { gt: new Date() } },
+                data: { status: "PROCESSED", processedAt: new Date(), lockToken: null, lockExpiresAt: null },
+            });
+            return toFileAssetView(claim);
+        }
         const storage = getStorageProvider();
-        let claim: Awaited<ReturnType<typeof fileRepository.findOwnedAsset>> = null;
-        if (current.status === "PENDING") {
-            const claimed = await fileRepository.updateOwnedAsset(
-                {
-                    id: assetId,
-                    ownerId,
-                    status: "PENDING",
-                    deletedAt: null,
-                    uploadExpiresAt: { gt: now },
-                },
-                { status: "UPLOADED" }
-            );
-            if (claimed.count !== 1) {
-                return resolveLostConfirmation(ownerId, assetId);
-            }
-        } else if (current.status === "UPLOADED") {
-            const leaseExpiredAt = new Date(Date.now() - CLAIM_LEASE_MS);
-            if (current.updatedAt > leaseExpiredAt) {
-                throw new AppError(
-                    "Upload confirmation is already in progress",
-                    409,
-                    "CONFLICT"
-                );
-            }
-            const claimed = await fileRepository.updateOwnedAsset(
-                {
-                    id: assetId,
-                    ownerId,
-                    status: "UPLOADED",
-                    updatedAt: current.updatedAt,
-                    uploadExpiresAt: { gt: now },
-                },
-                { status: "UPLOADED" }
-            );
-            if (claimed.count !== 1) {
-                return resolveLostConfirmation(ownerId, assetId);
-            }
-        } else {
-            throw new AppError("Upload cannot be confirmed", 409, "CONFLICT");
-        }
-
-        claim = await fileRepository.findOwnedAsset(ownerId, assetId);
-        if (!claim || claim.status !== "UPLOADED") {
-            throw new AppError("Upload confirmation claim was lost", 409, "CONFLICT");
-        }
-
+        // File identity is immutable in PostgreSQL. S3's destination precondition also fences stale copies.
+        const destinationKey = claim.objectKey;
         const temporaryKey = claim.temporaryObjectKey
             ?? getTemporaryKey(ownerId, assetId);
-        let verificationStarted = false;
         try {
-            return await withConfirmationSlot(signal, async () => {
-                verificationStarted = true;
-                if (claim.uploadExpiresAt && claim.uploadExpiresAt <= new Date()) {
-                    throw new AppError("Upload has expired", 409, "CONFLICT");
+            const temporaryMetadata = { versionId, eTag };
+            const source = await storage.getObjectStream({
+                bucket: claim.bucket,
+                key: temporaryKey,
+                versionId: temporaryMetadata.versionId,
+                ifMatch: temporaryMetadata.eTag,
+                signal,
+            });
+            const maximumSize = maxFileSizeForPurpose(claim.purpose);
+            assertExpectedSize(source.contentLength, claim.sizeBytes, maximumSize);
+            const { bytes, checksum } = await readBoundedObject(
+                source.stream,
+                Number(claim.sizeBytes),
+                maximumSize,
+                signal
+            );
+            let pdfPageCount: number | null = null;
+            if (claim.purpose === "PROFILE_PHOTO") {
+                await validateProfilePhoto(bytes);
+            } else {
+                pdfPageCount = await validatePdf(bytes);
+            }
+
+            try { await storage.copyObject({
+                sourceBucket: claim.bucket,
+                sourceKey: temporaryKey,
+                sourceVersionId: versionId,
+                sourceETag: eTag,
+                bucket: claim.bucket,
+                key: destinationKey,
+                ifNoneMatch: "*",
+                contentType: claim.mimeType,
+                metadata: { sha256: checksum },
+                signal,
+            }); } catch (error) {
+                // An interrupted attempt may already have copied it. Independently verify the existing bytes below.
+                if (!(typeof error === "object" && error !== null &&
+                    (("name" in error && error.name === "PreconditionFailed") ||
+                    ("$metadata" in error && (error.$metadata as { httpStatusCode?: number })?.httpStatusCode === 412)))) throw error;
+            }
+            const finalMetadata = await storage.headObject({
+                bucket: claim.bucket,
+                key: destinationKey,
+                signal,
+            });
+
+            assertExpectedSize(
+                finalMetadata.contentLength,
+                claim.sizeBytes,
+                maximumSize
+            );
+
+            const expectedChecksum = Buffer
+                .from(checksum, "hex")
+                .toString("base64");
+
+            const hasFullObjectChecksum =
+                finalMetadata.checksumType === "FULL_OBJECT" &&
+                !!finalMetadata.checksumSha256;
+
+            if (hasFullObjectChecksum) {
+                if (finalMetadata.checksumSha256 !== expectedChecksum) {
+                    throw new AppError(
+                        "Stored file verification failed",
+                        400,
+                        "BAD_USER_INPUT"
+                    );
                 }
-                const temporaryMetadata = await storage.headObject({
-                    bucket: claim.bucket,
-                    key: temporaryKey,
-                    signal,
-                });
-                assertExpectedSize(temporaryMetadata.contentLength, claim.sizeBytes);
-
-                const source = await storage.getObjectStream({
-                    bucket: claim.bucket,
-                    key: temporaryKey,
-                    signal,
-                });
-                assertExpectedSize(source.contentLength, claim.sizeBytes);
-                const { bytes, checksum } = await readBoundedObject(
-                    source.stream,
-                    Number(claim.sizeBytes),
-                    signal
-                );
-                const pdfPageCount = await validatePdf(bytes);
-
-                await storage.uploadStream({
-                    bucket: claim.bucket,
-                    key: claim.objectKey,
-                    body: Readable.from([bytes]),
-                    contentLength: bytes.byteLength,
-                    contentType: "application/pdf",
-                    metadata: { sha256: checksum },
-                    signal,
-                });
-                const finalMetadata = await storage.headObject({
-                    bucket: claim.bucket,
-                    key: claim.objectKey,
-                    signal,
-                });
-                assertExpectedSize(finalMetadata.contentLength, claim.sizeBytes);
+            } else {
                 const finalObject = await storage.getObjectStream({
                     bucket: claim.bucket,
-                    key: claim.objectKey,
+                    key: destinationKey,
+                    versionId: finalMetadata.versionId,
+                    ifMatch: finalMetadata.eTag,
                     signal,
                 });
-                assertExpectedSize(finalObject.contentLength, claim.sizeBytes);
+
+                assertExpectedSize(
+                    finalObject.contentLength,
+                    claim.sizeBytes,
+                    maximumSize
+                );
+
                 const finalChecksum = await checksumStream(
                     finalObject.stream,
                     Number(claim.sizeBytes),
+                    maximumSize,
                     signal
                 );
+
                 if (finalChecksum !== checksum) {
                     throw new AppError(
                         "Stored file verification failed",
@@ -321,143 +349,69 @@ export const fileService = {
                         "BAD_USER_INPUT"
                     );
                 }
+            }
 
-                const verifiedAt = new Date();
-                const ready = await prisma.$transaction(async (tx) => {
-                    const updated = await tx.fileAsset.updateMany({
-                        where: {
-                            id: assetId,
-                            ownerId,
-                            status: "UPLOADED",
-                            updatedAt: claim.updatedAt,
-                            deletedAt: null,
-                        },
-                        data: {
-                            status: "READY",
-                            checksum,
-                            pdfPageCount,
-                            verifiedAt,
-                        },
-                    });
-                    if (updated.count !== 1) {
-                        throw new AppError(
-                            "Upload confirmation claim was lost",
-                            409,
-                            "CONFLICT"
-                        );
-                    }
-                    await tx.auditEvent.create({
-                        data: {
-                            actorType: "USER",
-                            actorUserId: ownerId,
-                            eventType: "FILE_UPLOAD_CONFIRMED",
-                            entityType: "FileAsset",
-                            entityId: assetId,
-                            metadata: { sizeBytes: bytes.byteLength },
-                            ...auditData(audit),
-                        },
-                    });
-                    return tx.fileAsset.findFirstOrThrow({
-                        where: { id: assetId, ownerId, status: "READY" },
-                    });
+            const verifiedAt = new Date();
+            const ready = await prisma.$transaction(async (tx) => {
+                const lease = await tx.outboxEvent.updateMany({
+                    where: { id: jobId, status: "PROCESSING", lockToken, lockExpiresAt: { gt: new Date() } },
+                    data: { status: "PROCESSED", processedAt: new Date(), lockToken: null, lockExpiresAt: null },
                 });
-                return toFileAssetView(ready);
-            });
-        } catch (error) {
-            if (!verificationStarted) {
-                await prisma.fileAsset.updateMany({
+                if (lease.count !== 1) throw new AppError("Verification lease was lost", 409, "CONFLICT");
+                const updated = await tx.fileAsset.updateMany({
                     where: {
                         id: assetId,
                         ownerId,
                         status: "UPLOADED",
                         updatedAt: claim.updatedAt,
+                        deletedAt: null,
                     },
-                    data: { status: "PENDING" },
+                    data: {
+                        status: "READY",
+                        checksum,
+                        pdfPageCount,
+                        verifiedAt,
+                    },
                 });
-                throw error;
-            }
-            const failed = await prisma.fileAsset.updateMany({
-                where: {
-                    id: assetId,
-                    ownerId,
-                    status: "UPLOADED",
-                    updatedAt: claim.updatedAt,
-                },
-                data: { status: "FAILED" },
-            });
-            let cleanupSafe = failed.count === 1;
-            if (!cleanupSafe) {
-                const latest = await fileRepository.findOwnedAssetIncludingDeleted(
-                    ownerId,
-                    assetId
-                );
-                if (latest?.status === "READY") return toFileAssetView(latest);
-                if (
-                    latest?.status === "UPLOADED" &&
-                    latest.updatedAt.getTime() !== claim.updatedAt.getTime()
-                ) {
+                if (updated.count !== 1) {
                     throw new AppError(
-                        "Upload confirmation claim was replaced",
+                        "Upload confirmation claim was lost",
                         409,
                         "CONFLICT"
                     );
                 }
-                cleanupSafe = latest?.status === "DELETED" ||
-                    latest?.status === "FAILED";
-            }
-            if (cleanupSafe) {
-                await deleteObjectAfterFailure(storage, {
-                    bucket: claim.bucket,
-                    key: claim.objectKey,
-                }, assetId);
-                await deleteObjectAfterFailure(storage, {
-                    bucket: claim.bucket,
-                    key: temporaryKey,
-                }, assetId);
-            } else {
-                throw new AppError(
-                    "Upload state changed before verification completed",
-                    409,
-                    "CONFLICT"
-                );
-            }
-            if (error instanceof AppError) throw error;
-            if (isStorageNotFound(error)) {
-                throw new AppError(
-                    "Uploaded object was not found",
-                    409,
-                    "CONFLICT"
-                );
-            }
-            if (error instanceof UploadTooLargeError) {
-                throw new AppError(
-                    "Uploaded file exceeds the configured size limit",
-                    413,
-                    "PAYLOAD_TOO_LARGE"
-                );
-            }
-            logger.error(
-                {
-                    assetId,
-                    errorName: error instanceof Error ? error.name : "UnknownError",
-                },
-                "Could not confirm uploaded file"
-            );
-            if (signal?.aborted) {
-                throw new AppError("Upload confirmation was cancelled", 409, "CONFLICT");
-            }
-            throw new AppError(
-                "Could not verify uploaded file",
-                503,
-                "SERVICE_UNAVAILABLE"
-            );
+                await tx.auditEvent.create({
+                    select: { id: true },
+                    data: {
+                        actorType: "USER",
+                        actorUserId: ownerId,
+                        eventType: "FILE_UPLOAD_CONFIRMED",
+                        entityType: "FileAsset",
+                        entityId: assetId,
+                        metadata: { sizeBytes: bytes.byteLength },
+                        ...auditData(audit),
+                    },
+                });
+                return tx.fileAsset.findFirstOrThrow({
+                    where: { id: assetId, ownerId, status: "READY" },
+                });
+            });
+            return toFileAssetView(ready);
+        } catch (error) {
+            // A different lease may have published this immutable key. Cleanup is handled from terminal file state.
+            throw error;
         }
+    },
+
+    async requireOwnedProfilePhoto(ownerId: string, value: unknown): Promise<void> {
+        const asset = await fileRepository.findOwnedAsset(ownerId, fileIdSchema.parse(value));
+        if (asset?.purpose !== "PROFILE_PHOTO") throw notFound();
     },
 
     async getOwnedAsset(ownerId: string, assetIdValue: unknown): Promise<FileAssetView> {
         const assetId = fileIdSchema.parse(assetIdValue);
         const asset = await fileRepository.findOwnedAsset(ownerId, assetId);
-        if (!asset || asset.status !== "READY") throw notFound();
+        if (!asset) throw notFound();
         return toFileAssetView(asset);
     },
 
@@ -469,7 +423,7 @@ export const fileService = {
     ): Promise<{ downloadUrl: string; expiresAt: string }> {
         const assetId = fileIdSchema.parse(assetIdValue);
         const asset = await fileRepository.findOwnedAsset(ownerId, assetId);
-        if (!asset || asset.status !== "READY") throw notFound();
+        if (!asset || asset.status !== "READY" || asset.provider !== "AWS_S3") throw notFound();
 
         const expiresAt = new Date(
             Date.now() + env.STORAGE_DOWNLOAD_URL_TTL_SECONDS * 1000
@@ -480,10 +434,12 @@ export const fileService = {
                     bucket: asset.bucket,
                     key: asset.objectKey,
                     filename: asset.originalFilename,
+                    mimeType: asset.mimeType,
                     expiresInSeconds: env.STORAGE_DOWNLOAD_URL_TTL_SECONDS,
                     signal,
                 });
             await prisma.auditEvent.create({
+                select: { id: true },
                 data: {
                     actorType: "USER",
                     actorUserId: ownerId,
@@ -550,6 +506,7 @@ export const fileService = {
                     throw new AppError("Upload cannot be cancelled", 409, "CONFLICT");
                 }
                 await tx.auditEvent.create({
+                    select: { id: true },
                     data: {
                         actorType: "USER",
                         actorUserId: ownerId,
@@ -601,19 +558,44 @@ const resolveLostConfirmation = async (
     assetId: string
 ): Promise<FileAssetView> => {
     const current = await fileRepository.findOwnedAsset(ownerId, assetId);
-    if (current?.status === "READY") return toFileAssetView(current);
-    throw new AppError(
-        "Upload confirmation is already in progress",
-        409,
-        "CONFLICT"
-    );
+    if (current) return toFileAssetView(current);
+    throw notFound();
 };
 
 const getTemporaryKey = (ownerId: string, assetId: string): string =>
     `temporary/users/${ownerId}/${assetId}/upload`;
 
-const assertExpectedSize = (actual: number, expected: bigint): void => {
-    if (actual > env.STORAGE_MAX_FILE_SIZE_MB * MiB) {
+async function validateProfilePhoto(bytes: Buffer): Promise<void> {
+    const pngSignature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
+    try {
+        if (bytes.length < 45 || !bytes.subarray(0, 8).equals(pngSignature) ||
+            bytes.readUInt32BE(8) !== 13 || bytes.toString("ascii", 12, 16) !== "IHDR") {
+            throw new Error("Invalid PNG header");
+        }
+        const width = bytes.readUInt32BE(16);
+        const height = bytes.readUInt32BE(20);
+        if (width < 1 || height < 1 || width > 192 || height > 192 ||
+            bytes.includes("acTL") || bytes.toString("ascii", bytes.length - 8, bytes.length - 4) !== "IEND") {
+            throw new Error("Unsupported PNG");
+        }
+        const pdf = await PDFDocument.create();
+        await pdf.embedPng(bytes);
+    } catch {
+        throw new AppError("Upload a supported PNG profile photo", 415, "UNSUPPORTED_MEDIA_TYPE");
+    }
+}
+
+const maxFileSizeForPurpose = (purpose: string): number =>
+    purpose === "SOURCE_PDF"
+        ? env.PDF_MAX_SOURCE_BYTES
+        : env.STORAGE_MAX_FILE_SIZE_MB * MiB;
+
+const assertExpectedSize = (
+    actual: number,
+    expected: bigint,
+    maximumSize = env.STORAGE_MAX_FILE_SIZE_MB * MiB
+): void => {
+    if (actual > maximumSize) {
         throw new UploadTooLargeError();
     }
     if (BigInt(actual) !== expected) {
@@ -628,25 +610,59 @@ const assertExpectedSize = (actual: number, expected: bigint): void => {
 const readBoundedObject = async (
     stream: Readable,
     expectedSize: number,
+    maximumSize: number,
     signal?: AbortSignal
 ): Promise<{ bytes: Buffer; checksum: string }> => {
-    const chunks: Buffer[] = [];
-    let total = 0;
+    if (
+        !Number.isSafeInteger(expectedSize) ||
+        expectedSize < 1 ||
+        expectedSize > maximumSize
+    ) {
+        stream.destroy();
+        throw new UploadTooLargeError();
+    }
+
+    const bytes = Buffer.allocUnsafe(expectedSize);
     const hash = createHash("sha256");
+
+    let total = 0;
+
     const sink = new Writable({
         write(chunk: Buffer | string, _encoding, callback) {
-            const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
-            total += buffer.byteLength;
-            if (total > env.STORAGE_MAX_FILE_SIZE_MB * MiB) {
+            const buffer = Buffer.isBuffer(chunk)
+                ? chunk
+                : Buffer.from(chunk);
+
+            if (total + buffer.byteLength > maximumSize) {
                 callback(new UploadTooLargeError());
                 return;
             }
+
+            if (total + buffer.byteLength > expectedSize) {
+                callback(
+                    new AppError(
+                        "Uploaded file size does not match the requested size",
+                        400,
+                        "BAD_USER_INPUT"
+                    )
+                );
+                return;
+            }
+
+            buffer.copy(bytes, total);
             hash.update(buffer);
-            chunks.push(buffer);
+
+            total += buffer.byteLength;
             callback();
         },
     });
-    await pipeline(stream, sink, signal ? { signal } : {});
+
+    await pipeline(
+        stream,
+        sink,
+        signal ? { signal } : {}
+    );
+
     if (total !== expectedSize) {
         throw new AppError(
             "Uploaded file size does not match the requested size",
@@ -654,42 +670,17 @@ const readBoundedObject = async (
             "BAD_USER_INPUT"
         );
     }
+
     return {
-        bytes: Buffer.concat(chunks, total),
+        bytes,
         checksum: hash.digest("hex"),
     };
-};
-
-const withConfirmationSlot = async <T>(
-    signal: AbortSignal | undefined,
-    operation: () => Promise<T>
-): Promise<T> => {
-    if (signal?.aborted) {
-        throw new AppError("Upload confirmation was cancelled", 409, "CONFLICT");
-    }
-
-    if (activeConfirmations >= MAX_ACTIVE_CONFIRMATIONS) {
-        throw new AppError(
-            "File verification capacity is busy; retry shortly",
-            429,
-            "TOO_MANY_REQUESTS"
-        );
-    }
-    activeConfirmations += 1;
-
-    try {
-        if (signal?.aborted) {
-            throw new AppError("Upload confirmation was cancelled", 409, "CONFLICT");
-        }
-        return await operation();
-    } finally {
-        activeConfirmations -= 1;
-    }
 };
 
 const checksumStream = async (
     stream: Readable,
     expectedSize: number,
+    maximumSize: number,
     signal?: AbortSignal
 ): Promise<string> => {
     const hash = createHash("sha256");
@@ -698,7 +689,7 @@ const checksumStream = async (
         write(chunk: Buffer | string, _encoding, callback) {
             const buffer = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
             total += buffer.byteLength;
-            if (total > env.STORAGE_MAX_FILE_SIZE_MB * MiB) {
+            if (total > maximumSize) {
                 callback(new UploadTooLargeError());
                 return;
             }
@@ -718,6 +709,9 @@ const checksumStream = async (
 };
 
 export const validatePdf = async (bytes: Buffer): Promise<number> => {
+    if (bytes.length > env.PDF_MAX_SOURCE_BYTES) {
+        throw new AppError("PDF exceeds the configured source size limit", 413, "PAYLOAD_TOO_LARGE");
+    }
     if (bytes.length < 5 || bytes.subarray(0, 5).toString("ascii") !== "%PDF-") {
         throw new AppError("Uploaded file is not a PDF", 415, "UNSUPPORTED_MEDIA_TYPE");
     }
@@ -735,8 +729,11 @@ export const validatePdf = async (bytes: Buffer): Promise<number> => {
         throw new AppError("Password-protected PDFs are not supported", 400, "BAD_USER_INPUT");
     }
     const pageCount = document.getPageCount();
-    if (pageCount < 1 || pageCount > 1000) {
+    if (pageCount < 1 || pageCount > env.PDF_MAX_SOURCE_PAGES) {
         throw new AppError("PDF page count is outside the supported range", 400, "BAD_USER_INPUT");
+    }
+    if (document.getPages().some((page) => !supportsPdfPageRotation(page))) {
+        throw new AppError("PDF pages with rotation are not supported", 400, "BAD_USER_INPUT");
     }
     const objects = document.context.enumerateIndirectObjects();
     if (objects.length > 100_000) {
@@ -772,7 +769,12 @@ export const ensureVerifiedPdfPageCount = async (
             "CONFLICT"
         );
     }
-    if (asset.pdfPageCount !== null) return asset.pdfPageCount;
+    if (asset.pdfPageCount !== null) {
+        if (asset.pdfPageCount < 1 || asset.pdfPageCount > env.PDF_MAX_SOURCE_PAGES) {
+            throw new AppError("PDF page count is outside the supported range", 400, "BAD_USER_INPUT");
+        }
+        return asset.pdfPageCount;
+    }
 
     const storage = getStorageProvider();
     const object = await storage.getObjectStream({
@@ -780,10 +782,11 @@ export const ensureVerifiedPdfPageCount = async (
         key: asset.objectKey,
         signal,
     });
-    assertExpectedSize(object.contentLength, asset.sizeBytes);
+    assertExpectedSize(object.contentLength, asset.sizeBytes, env.PDF_MAX_SOURCE_BYTES);
     const { bytes, checksum } = await readBoundedObject(
         object.stream,
         Number(asset.sizeBytes),
+        env.PDF_MAX_SOURCE_BYTES,
         signal
     );
     if (checksum !== asset.checksum) {

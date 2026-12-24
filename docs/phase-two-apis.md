@@ -20,7 +20,7 @@ flowchart LR
     API --> Auth[Existing JWT and session validation]
     Auth --> Services[File and envelope services]
     Services --> Repos[Selective Prisma repositories]
-    Repos --> DB[(Neon PostgreSQL)]
+    Repos --> DB[(Private AWS RDS PostgreSQL)]
     Services --> Storage[StorageProvider interface]
     Storage --> S3[S3-compatible adapter]
     S3 --> Bucket[(Private Neon Object Storage or Amazon S3)]
@@ -47,7 +47,7 @@ instantiate an S3 client when storage is disabled. A file operation returns
 | `STORAGE_ACCESS_KEY_ID` | empty | Required for Neon; optional with AWS's default credential chain. |
 | `STORAGE_SECRET_ACCESS_KEY` | empty | Required for Neon; optional with AWS's default credential chain. |
 | `STORAGE_FORCE_PATH_STYLE` | `true` | Required by Neon. |
-| `STORAGE_MAX_FILE_SIZE_MB` | `25` | Configurable from 1 to 50 MB; 50 MB is an implementation safety ceiling, not a product limit. |
+| `STORAGE_MAX_FILE_SIZE_MB` | `100` | Generic non-source-PDF upload ceiling in MiB. Source PDFs use `PDF_MAX_SOURCE_BYTES` (100 MiB maximum) and `PDF_MAX_SOURCE_PAGES` (1,000 pages maximum) instead. |
 | `STORAGE_UPLOAD_URL_TTL_SECONDS` | `300` | Valid range 30-900 seconds. |
 | `STORAGE_DOWNLOAD_URL_TTL_SECONDS` | `300` | Valid range 30-900 seconds. |
 | `STORAGE_PENDING_UPLOAD_TTL_SECONDS` | `3600` | Valid range 300-86400 seconds. |

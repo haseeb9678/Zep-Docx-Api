@@ -1,0 +1,135 @@
+{
+  "ZepDocx-DevLambdaBoundary": [
+    {
+      "Sid": "ReadAndWriteApplicationUploadObjects",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:AbortMultipartUpload"
+      ],
+      "Resource": [
+        "arn:aws:s3:::zep-docx-prod-assets/temporary/*",
+        "arn:aws:s3:::zep-docx-prod-assets/profiles/*",
+        "arn:aws:s3:::zep-docx-prod-assets/assets/*"
+      ]
+    },
+    {
+      "Sid": "DeleteReplaceableApplicationObjects",
+      "Effect": "Allow",
+      "Action": "s3:DeleteObject",
+      "Resource": [
+        "arn:aws:s3:::zep-docx-prod-assets/temporary/*",
+        "arn:aws:s3:::zep-docx-prod-assets/profiles/*",
+        "arn:aws:s3:::zep-docx-prod-assets/assets/users/*",
+        "arn:aws:s3:::zep-docx-prod-assets/assets/signing-recipients/*"
+      ]
+    },
+    {
+      "Sid": "ReadPublishedEvidence",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::zep-docx-prod-assets/artifacts/*"
+    }
+  ],
+  "cdk-hnb659fds-cfn-exec-role-718468742783-us-east-1": {
+    "Version": "2012-10-17",
+    "Statement": [
+      {
+        "Sid": "ManageOnlyApplicationBucketConfiguration",
+        "Effect": "Allow",
+        "Action": [
+          "s3:CreateBucket",
+          "s3:GetBucketLocation",
+          "s3:GetBucketPublicAccessBlock",
+          "s3:PutBucketPublicAccessBlock",
+          "s3:GetBucketOwnershipControls",
+          "s3:PutBucketOwnershipControls",
+          "s3:GetEncryptionConfiguration",
+          "s3:PutEncryptionConfiguration",
+          "s3:GetBucketVersioning",
+          "s3:PutBucketVersioning",
+          "s3:GetBucketCORS",
+          "s3:PutBucketCORS",
+          "s3:GetLifecycleConfiguration",
+          "s3:PutLifecycleConfiguration",
+          "s3:GetBucketPolicy",
+          "s3:PutBucketPolicy",
+          "s3:DeleteBucketPolicy",
+          "s3:GetBucketTagging",
+          "s3:PutBucketTagging"
+        ],
+        "Resource": "arn:aws:s3:::zep-docx-prod-assets"
+      },
+      {
+        "Sid": "CreateGatewayForStorageInApplicationVpc",
+        "Effect": "Allow",
+        "Action": "ec2:CreateVpcEndpoint",
+        "Resource": "arn:aws:ec2:us-east-1:718468742783:vpc-endpoint/*",
+        "Condition": {
+          "StringEquals": {
+            "ec2:VpceServiceName": "com.amazonaws.us-east-1.s3",
+            "aws:RequestTag/ZepDocxStack": "ZepDocxDevApiStack"
+          }
+        }
+      },
+      {
+        "Sid": "UseExistingApplicationVpcAndStorageRoutes",
+        "Effect": "Allow",
+        "Action": "ec2:CreateVpcEndpoint",
+        "Resource": [
+          "arn:aws:ec2:us-east-1:718468742783:vpc/vpc-0ca9a68e98952220e",
+          "arn:aws:ec2:us-east-1:718468742783:route-table/rtb-0f313938eaa65a953",
+          "arn:aws:ec2:us-east-1:718468742783:route-table/rtb-0fe5e2769febf9395"
+        ]
+      },
+      {
+        "Sid": "TagGatewayAtCreation",
+        "Effect": "Allow",
+        "Action": "ec2:CreateTags",
+        "Resource": "arn:aws:ec2:us-east-1:718468742783:vpc-endpoint/*",
+        "Condition": {
+          "StringEquals": {
+            "ec2:CreateAction": "CreateVpcEndpoint",
+            "aws:RequestTag/ZepDocxStack": "ZepDocxDevApiStack"
+          }
+        }
+      },
+      {
+        "Sid": "RollBackTaggedStorageGateway",
+        "Effect": "Allow",
+        "Action": "ec2:DeleteVpcEndpoints",
+        "Resource": "arn:aws:ec2:us-east-1:718468742783:vpc-endpoint/*",
+        "Condition": {
+          "StringEquals": {
+            "ec2:ResourceTag/ZepDocxStack": "ZepDocxDevApiStack"
+          }
+        }
+      },
+      {
+        "Sid": "ManageApplicationSecurityGroupEgress",
+        "Effect": "Allow",
+        "Action": [
+          "ec2:AuthorizeSecurityGroupEgress",
+          "ec2:RevokeSecurityGroupEgress"
+        ],
+        "Resource": "arn:aws:ec2:us-east-1:718468742783:security-group/sg-09bd8cb3e5ebb9fa6"
+      },
+      {
+        "Sid": "ReadRegionalGatewayAndSecurityGroups",
+        "Effect": "Allow",
+        "Action": [
+          "ec2:DescribeVpcEndpoints",
+          "ec2:DescribeSecurityGroups",
+          "ec2:DescribeSecurityGroupRules"
+        ],
+        "Resource": "*",
+        "Condition": {
+          "StringEquals": {
+            "aws:RequestedRegion": "us-east-1"
+          }
+        }
+      }
+    ]
+  }
+}

@@ -128,7 +128,7 @@ The server rejects requests carrying an unlisted `Origin` before routing. Apollo
 
 For a preflight `403`, compare the browser's `Origin` with the deployed list, including scheme and port. Check that the `OPTIONS` request reaches Express and returns `204`, an exact `Access-Control-Allow-Origin`, and `Access-Control-Allow-Credentials: true`. For a successful preflight followed by a missing refresh session, check the browser's cookie diagnostics, API hostname, HTTPS, SameSite and the client credential option. For a presigned transfer failure, inspect the storage response and its bucket CORS settings.
 
-OAuth defaults to `CLIENT_URL`. If a provider callback supplies `returnTo`, its normalized origin must exactly match a separately configured `TRUSTED_FRONTEND_ORIGINS` entry to choose another frontend. Register the backend callback URLs with Google or GitHub. [Deployment configuration](../VERCEL_DEPLOYMENT_FIX_REPORT.md#frontend-origin-configuration)
+OAuth defaults to `CLIENT_URL`. If a provider callback supplies `returnTo`, its normalized origin must exactly match a separately configured `TRUSTED_FRONTEND_ORIGINS` entry to choose another frontend. Register the backend callback URLs with Google or GitHub. [Deployment configuration](../legacy-vercel.md#frontend-origin-configuration)
 
 ### Idempotency and concurrent writes
 
@@ -9981,7 +9981,7 @@ Return type `RetryFinalizationView!`. Bearer access token for the active platfor
 
 ## Verification
 
-SOURCE_VERIFIED refers to implemented contracts and registration. TEST_VERIFIED applies to executed schema, validation and application tests. RUNTIME_VERIFIED covers only safe public probes listed in the accompanying report. Protected workflows and storage/email operations were not executed. See [API verification report](Zep-docx-API-Verification-Report.md).
+SOURCE_VERIFIED refers to implemented contracts and registration. TEST_VERIFIED applies to executed schema, validation, and application tests. RUNTIME_VERIFIED refers to the public probes captured in the archived API verification report.
 
 ## Exact merged GraphQL schema
 

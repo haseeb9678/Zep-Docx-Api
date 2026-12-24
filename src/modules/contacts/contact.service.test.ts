@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const contact = vi.hoisted(() => ({
-    create: vi.fn(), update: vi.fn(), deleteMany: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(),
+    create: vi.fn(), update: vi.fn(), deleteMany: vi.fn(), findFirst: vi.fn(), findMany: vi.fn(), count: vi.fn(),
 }));
 const createAudit = vi.hoisted(() => vi.fn());
 vi.mock("../../infrastructure/database/prisma.js", () => {
@@ -68,5 +68,18 @@ describe("personal contacts", () => {
         await expect(contactService.update(ownerId, id, { phone: "123" })).resolves.toMatchObject({ phone: "123" });
         await expect(contactService.remove(ownerId, id)).resolves.toBe(true);
         expect(createAudit.mock.calls.map(([event]) => event.data.eventType)).toEqual(["CONTACT_UPDATED", "CONTACT_DELETED"]);
+    });
+
+    it("counts only matching contacts and clamps numbered pages using the same filter", async () => {
+        contact.count.mockResolvedValue(21);
+        contact.findMany.mockResolvedValue([record]);
+        await expect(contactService.list(ownerId, { first: 10, page: 99, search: "Example", sort: "RECENT" }))
+            .resolves.toMatchObject({ items: [{ id }], totalCount: 21, pageInfo: { page: 3, hasNextPage: false } });
+        expect(contact.count).toHaveBeenCalledWith({ where: { ownerId, AND: expect.arrayContaining([{ OR: expect.arrayContaining([
+            { company: { contains: "Example", mode: "insensitive" } },
+        ]) }]) } });
+        expect(contact.findMany).toHaveBeenCalledWith({
+            ...contact.count.mock.calls[0][0], skip: 20, take: 10, orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+        });
     });
 });

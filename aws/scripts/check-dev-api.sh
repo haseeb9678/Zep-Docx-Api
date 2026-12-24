@@ -2,8 +2,8 @@
 set -euo pipefail
 
 api=$(jq -er '.ZepDocxDevApiStack.ApiUrl | strings' "$1")
-if [[ ! $api =~ ^https://[a-z0-9]+\.execute-api\.us-east-1\.amazonaws\.com/?$ ]]; then
-    echo 'Unexpected development API endpoint.' >&2
+if [[ ${api%/} != 'https://1fvzusb0vd.execute-api.us-east-1.amazonaws.com/production' ]]; then
+    echo 'Unexpected production API endpoint.' >&2
     exit 1
 fi
 api=${api%/}

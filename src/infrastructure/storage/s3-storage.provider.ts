@@ -15,7 +15,7 @@ import { NodeHttpHandler } from "@smithy/node-http-handler";
 import type { StorageProvider } from "./storage.types.js";
 
 export class S3StorageProvider implements StorageProvider {
-    constructor(private readonly client: S3Client) {}
+    constructor(private readonly client: S3Client) { }
 
     async createPresignedUploadUrl(input: Parameters<
         StorageProvider["createPresignedUploadUrl"]
@@ -27,16 +27,17 @@ export class S3StorageProvider implements StorageProvider {
                 Key: input.key,
                 ContentType: input.contentType,
                 ContentLength: input.sizeBytes,
+                IfNoneMatch: "*",
             }),
             {
                 expiresIn: input.expiresInSeconds,
-                signableHeaders: new Set(["content-type"]),
+                signableHeaders: new Set(["content-type", "content-length", "if-none-match"]),
             }
         );
 
         return {
             url,
-            requiredHeaders: { "Content-Type": input.contentType },
+            requiredHeaders: { "Content-Type": input.contentType, "If-None-Match": "*" },
         };
     }
 
@@ -59,40 +60,88 @@ export class S3StorageProvider implements StorageProvider {
         );
     }
 
-    async headObject(input: Parameters<StorageProvider["headObject"]>[0]) {
+    async headObject(
+        input: Parameters<StorageProvider["headObject"]>[0]
+    ) {
         const result = await this.client.send(
-            new HeadObjectCommand({ Bucket: input.bucket, Key: input.key }),
+            new HeadObjectCommand({
+                Bucket: input.bucket,
+                Key: input.key,
+                ChecksumMode: "ENABLED",
+            }),
             { abortSignal: input.signal }
         );
+
         if (result.ContentLength === undefined) {
-            throw new Error("Storage object response did not include its size");
+            throw new Error(
+                "Storage object response did not include its size"
+            );
         }
+
         return {
             contentLength: result.ContentLength,
             contentType: result.ContentType,
             metadata: result.Metadata ?? {},
+            eTag: result.ETag,
+            versionId: result.VersionId,
+            checksumSha256: result.ChecksumSHA256,
+            checksumType: result.ChecksumType,
         };
     }
 
-    async getObjectStream(input: Parameters<
-        StorageProvider["getObjectStream"]
-    >[0]) {
+    async getObjectStream(
+        input: Parameters<
+            StorageProvider["getObjectStream"]
+        >[0]
+    ) {
         const result = await this.client.send(
-            new GetObjectCommand({ Bucket: input.bucket, Key: input.key }),
+            new GetObjectCommand({
+                Bucket: input.bucket,
+                Key: input.key,
+                VersionId: input.versionId,
+                IfMatch: input.ifMatch,
+            }),
             { abortSignal: input.signal }
         );
+
         if (!result.Body || result.ContentLength === undefined) {
-            throw new Error("Storage object response was incomplete");
+            throw new Error(
+                "Storage object response was incomplete"
+            );
         }
+
         const stream = result.Body instanceof Readable
             ? result.Body
-            : Readable.from(result.Body as AsyncIterable<Uint8Array>);
-        return { stream, contentLength: result.ContentLength };
+            : Readable.from(
+                result.Body as AsyncIterable<Uint8Array>
+            );
+
+        return {
+            stream,
+            contentLength: result.ContentLength,
+            contentType: result.ContentType,
+            eTag: result.ETag,
+            versionId: result.VersionId,
+        };
     }
 
     async uploadStream(input: Parameters<
         StorageProvider["uploadStream"]
     >[0]): Promise<void> {
+        if (input.key.startsWith("artifacts/")) {
+            const sha256 = input.metadata?.checksumSha256;
+            await this.client.send(new PutObjectCommand({
+                Bucket: input.bucket,
+                Key: input.key,
+                Body: input.body,
+                ContentLength: input.contentLength,
+                ContentType: input.contentType,
+                Metadata: input.metadata,
+                ChecksumSHA256: sha256 ? Buffer.from(sha256, "hex").toString("base64") : undefined,
+                IfNoneMatch: "*",
+            }), { abortSignal: input.signal });
+            return;
+        }
         const abortController = new AbortController();
         const abort = (): void => abortController.abort(input.signal?.reason);
         input.signal?.addEventListener("abort", abort, { once: true });
@@ -121,19 +170,39 @@ export class S3StorageProvider implements StorageProvider {
         }
     }
 
-    async copyObject(input: Parameters<
-        StorageProvider["copyObject"]
-    >[0]): Promise<void> {
+    async copyObject(
+        input: Parameters<StorageProvider["copyObject"]>[0]
+    ): Promise<void> {
         const encodedKey = input.sourceKey
             .split("/")
             .map(encodeURIComponent)
             .join("/");
+
+        const versionQuery = input.sourceVersionId
+            ? `?versionId=${encodeURIComponent(input.sourceVersionId)}`
+            : "";
+
+        const copySource =
+            `${input.sourceBucket}/${encodedKey}${versionQuery}`;
+
         await this.client.send(
             new CopyObjectCommand({
                 Bucket: input.bucket,
                 Key: input.key,
-                CopySource: `${input.sourceBucket}/${encodedKey}`,
-                MetadataDirective: "COPY",
+                CopySource: copySource,
+                CopySourceIfMatch: input.sourceETag,
+                IfNoneMatch: input.ifNoneMatch,
+                ChecksumAlgorithm: "SHA256",
+
+                ...(input.metadata !== undefined
+                    ? {
+                        MetadataDirective: "REPLACE" as const,
+                        Metadata: input.metadata,
+                        ContentType: input.contentType,
+                    }
+                    : {
+                        MetadataDirective: "COPY" as const,
+                    }),
             }),
             { abortSignal: input.signal }
         );
@@ -177,23 +246,9 @@ const contentDisposition = (
     return `${disposition}; filename="${fallback}"; filename*=UTF-8''${encoded}`;
 };
 
-export const createS3StorageProvider = (options: {
-    endpoint?: string;
-    region: string;
-    forcePathStyle: boolean;
-    accessKeyId?: string;
-    secretAccessKey?: string;
-}): S3StorageProvider => {
+export const createS3StorageProvider = (region: string): S3StorageProvider => {
     const client = new S3Client({
-        ...(options.endpoint && { endpoint: options.endpoint }),
-        region: options.region,
-        forcePathStyle: options.forcePathStyle,
-        ...(options.accessKeyId && options.secretAccessKey && {
-            credentials: {
-                accessKeyId: options.accessKeyId,
-                secretAccessKey: options.secretAccessKey,
-            },
-        }),
+        region,
         requestHandler: new NodeHttpHandler({
             connectionTimeout: 5_000,
             socketTimeout: 20_000,

@@ -8,6 +8,9 @@ export interface NormalizedFieldBounds {
     height: number;
 }
 
+export const supportsPdfPageRotation = (page: PDFPage): boolean =>
+    page.getRotation().angle === 0;
+
 export const normalizedToPdfBounds = (
     page: PDFPage,
     field: NormalizedFieldBounds
@@ -23,10 +26,7 @@ export const normalizedToPdfBounds = (
     ) {
         throw new Error("Field bounds exceed normalized page");
     }
-    const rotation = page.getRotation().angle;
-    if (rotation !== 0) {
-        throw new Error(`Unsupported PDF page rotation: ${rotation}`);
-    }
+    if (!supportsPdfPageRotation(page)) throw new Error("Unsupported PDF page rotation");
     const box = page.getCropBox();
     const width = box.width;
     const height = box.height;

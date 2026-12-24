@@ -31,14 +31,7 @@ const lastNameSchema = z
     .max(100, "Last name cannot exceed 100 characters")
     .nullable();
 
-// Avatar URL validation
-const avatarUrlSchema = z
-    .url({
-        protocol: /^https$/,
-        error: "Avatar must be a valid HTTPS URL",
-    })
-    .max(2048, "Avatar URL is too long")
-    .nullable();
+const avatarUrlSchema = z.string().regex(/^asset:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i).nullable();
 
 // Update user profile validation
 export const updateUserProfileSchema = z

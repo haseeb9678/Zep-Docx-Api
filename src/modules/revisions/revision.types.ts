@@ -62,6 +62,7 @@ export interface RevisionRecipientView {
     invitationEmailStatus: "NOT_SENT" | "WAITING" | "QUEUED" | "SENDING" | "ACCEPTED" | "RETRY_SCHEDULED" | "FAILED" | "SUPPRESSED" | "REVOKED";
     invitationEmailRetryAt: string | null;
     invitationEmailAcceptedAt: string | null;
+    invitationEmailSuppressionReason: string | null;
     invitedAt: string | null;
     viewedAt: string | null;
     completedAt: string | null;
@@ -69,14 +70,19 @@ export interface RevisionRecipientView {
 }
 
 export interface CreatorSigningPreview {
+    previewVersion: string;
+    unchanged: boolean;
+    live: boolean;
     revisionId: string;
     revisionNumber: number;
     sourceAssetId: string | null;
     envelopeStatus: string;
+    signingMode: "SEQUENTIAL" | "PARALLEL" | null;
     recipients: Array<{
         recipientId: string;
         name: string;
         role: "SIGNER" | "APPROVER" | "CC";
+        signingOrder: number;
         status: string;
         completedAt: string | null;
     }>;
@@ -94,6 +100,7 @@ export interface CreatorSigningPreview {
         configuration: unknown;
         radioGroupId: string | null;
         value: unknown | null;
+        savedDraft: boolean;
         submittedAt: string | null;
         signatureMethod: "TYPED" | "DRAWN" | "UPLOADED" | null;
         signatureText: string | null;

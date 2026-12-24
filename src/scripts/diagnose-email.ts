@@ -13,8 +13,6 @@ console.info({
     environmentFile: resolve(process.env.DOTENV_CONFIG_PATH ?? ".env"),
     dotenvOverride: process.env.DOTENV_CONFIG_OVERRIDE === "true",
     inheritedSettingsTakePrecedenceByDefault: true,
-    legacySelectorConflicts: Boolean(process.env.EMAIL_PROVIDER && process.env.EMAIL_DELIVERY_MODE
-        && process.env.EMAIL_PROVIDER !== process.env.EMAIL_DELIVERY_MODE),
     senderConfigured: Boolean(env.EMAIL_FROM),
     senderIsBareMailbox: Boolean(env.EMAIL_FROM && isEmailMailbox(env.EMAIL_FROM)),
     senderDisplayNameConfigured: Boolean(env.EMAIL_FROM_NAME),
@@ -24,7 +22,7 @@ console.info({
 });
 
 if (process.argv.includes("--resolve-aws-profile")) {
-    if (env.EMAIL_PROVIDER !== "ses" || !env.AWS_REGION || env.SES_VERCEL_ROLE_ARN) {
+    if (env.EMAIL_PROVIDER !== "ses" || !env.AWS_REGION) {
         console.error("The credential probe requires SES with the AWS SDK default credential chain.");
         process.exitCode = 1;
     } else {

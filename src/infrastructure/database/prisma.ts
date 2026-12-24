@@ -1,19 +1,34 @@
-import { Pool } from "pg";
+import { Pool, type PoolClient } from "pg";
 import { PrismaPg } from "@prisma/adapter-pg";
 
 import { PrismaClient } from "../../generated/prisma/client.js";
 
 import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
-import { databaseConnectionOptions } from "./connection.js";
+import { databasePoolOptions } from "./connection.js";
+import { getRequestTiming, startRequestPhase } from "../../common/observability/request-performance.js";
+
+type PoolCallback = Parameters<Pool["connect"]>[0];
+
+class TimedPool extends Pool {
+    override connect(): Promise<PoolClient>;
+    override connect(callback: PoolCallback): void;
+    override connect(callback?: PoolCallback): Promise<PoolClient> | void {
+        const finish = startRequestPhase("poolAcquire");
+        if (callback) {
+            return super.connect((error, client, release) => {
+                finish?.();
+                callback(error, client, release);
+            });
+        }
+        const pending = super.connect();
+        return finish ? pending.finally(finish) : pending;
+    }
+}
 
 // PostgreSQL connection pool
-const pool = new Pool({
-    ...databaseConnectionOptions(env),
-    max: env.DB_POOL_MAX,
-    connectionTimeoutMillis: 10_000,
-    idleTimeoutMillis: 30_000,
-});
+const PoolImplementation = env.PERFORMANCE_LOG_SAMPLE_RATE > 0 ? TimedPool : Pool;
+const pool = new PoolImplementation(databasePoolOptions(env));
 
 // Handle unexpected idle connection errors
 pool.on("error", (error) => {
@@ -31,14 +46,18 @@ const adapter = new PrismaPg(pool);
 // Shared Prisma Client instance
 export const prisma = new PrismaClient({
     adapter,
-
-    // Exclude sensitive credentials from default query results
-    omit: {
-        authIdentity: {
-            password_hash: true,
-        },
-    },
+    log: env.PERFORMANCE_LOG_SAMPLE_RATE > 0 ? [{ emit: "event", level: "query" }] : [],
 });
+
+if (env.PERFORMANCE_LOG_SAMPLE_RATE > 0) {
+    prisma.$on("query", ({ duration }) => {
+        const sample = getRequestTiming();
+        if (sample) {
+            sample.queryCount++;
+            sample.queryMs += duration;
+        }
+    });
+}
 
 // Initialize and verify database connectivity
 export const connectDatabase = async (): Promise<void> => {

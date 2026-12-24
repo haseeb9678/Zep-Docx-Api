@@ -1,152 +1,131 @@
 import {
-    accountEmailUrl, documentEmailUrl, documentInfo, emailBrand, metadata, paragraph,
-    primaryAction, renderEmail, securityNotice, senderMessage, successIndicator, verificationCode,
+    accountEmailUrl, documentEmailUrl, documentInfo, emailBrand, escapeHtml, paragraph,
+    primaryAction, renderEmail, securityNotice, senderMessage, verificationCode,
+    InvalidEmailLinkError, type EmailBlock,
 } from "./email.layout.js";
-import type { EmailTemplateConfig, RenderedEmail, SigningInvitationVariant } from "./email.types.js";
+import { isEmailMailbox } from "./email.address.js";
+import type { EmailTemplateConfig, PreparedEmail, RenderedEmail, SigningInvitationVariant, StoredTemplateData } from "./email.types.js";
+
+export const businessEmailNames = {
+    invitation: "zep-docx-signing-invitation",
+    reminder: "zep-docx-signing-reminder",
+    completed: "zep-docx-envelope-completed",
+    action: "zep-docx-recipient-action",
+} as const;
+
+type BusinessEmailKind = keyof typeof businessEmailNames;
+const token = (field: string, channel = "html") => "{{{" + channel + "." + field + "}}}";
+const optional = (field: string, block: EmailBlock): EmailBlock => {
+    const start = "{{#if text." + field + "}}";
+    return { html: start + block.html + "{{/if}}", text: start + block.text + "{{/if}}" };
+};
+
+const footer: EmailBlock = optional("supportEmail", {
+    html: 'Need help? <a href="mailto:' + token("supportEmail") + '" style="color:#115E59">Contact support</a>',
+    text: "Need help? Contact " + token("supportEmail") + ".",
+});
+footer.html = "{{#unless text.supportEmail}}Zep docx{{/unless}}" + footer.html;
+
+const blocks = {
+    invitation: [
+        paragraph(token("introduction")), documentInfo(token("documentName"), [{ label: "From", value: token("senderName") }]),
+        optional("customSubject", paragraph("Subject: " + token("customSubject"), true)),
+        optional("expirationDate", paragraph("Link expires: " + token("expirationDate"), true)),
+        optional("customMessage", senderMessage(token("customMessage"))),
+        primaryAction(token("actionLabel"), token("signingUrl")), securityNotice(token("notice")),
+    ],
+    completed: [
+        paragraph(token("introduction")),
+        documentInfo(token("documentName"), [{ label: "Status", value: "Completed" }, { label: "Revision", value: token("revision") }]),
+        optional("completedAt", paragraph("Completed at: " + token("completedAt"), true)),
+        primaryAction("Download signed document", token("documentUrl")), securityNotice(token("notice")),
+    ],
+    action: [
+        paragraph(token("introduction")), documentInfo(token("documentName"), []),
+        optional("completedAt", paragraph("Recorded at: " + token("completedAt"), true)),
+        paragraph("The completed PDF is shared separately once all required actions and document processing are complete.", true),
+    ],
+};
+
+const compile = (layout: keyof typeof blocks, preview: string): RenderedEmail => {
+    const result = renderEmail({ clientUrl: "https://example.invalid" }, {
+        subject: token("subject", "text"), heading: token("heading"), preview, blocks: blocks[layout], footer,
+    });
+    return { ...result, text: result.text.replaceAll("{{{html.", "{{{text.") };
+};
+
+export const storedBusinessTemplates: Readonly<Record<BusinessEmailKind, RenderedEmail>> = {
+    invitation: compile("invitation", "Open your private invitation to review the document."),
+    reminder: compile("invitation", "A private invitation is awaiting your response."),
+    completed: compile("completed", "Your completed agreement is ready to download."),
+    action: compile("action", "A recipient step has been recorded."),
+};
+
+export const cognitoCodeTemplate = renderEmail({ clientUrl: "https://example.invalid" }, {
+    subject: "Your Zep docx security code",
+    heading: "Your security code",
+    preview: "Use this code to continue securely in Zep docx.",
+    blocks: [
+        paragraph("Enter this code in Zep docx to verify your email address or continue recovering your account."),
+        verificationCode("{####}", "For your security, keep this code private."),
+        securityNotice("If you didn't request this code, you can ignore this email."),
+    ],
+});
+
+export class InvalidEmailTemplateDataError extends Error {
+    constructor() { super("Required email template data is missing or invalid"); }
+}
+
+const normalizeSubject = (value: string) =>
+    Array.from(value.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]+/g, " ").trim()).slice(0, 200).join("");
+
+function prepare(kind: BusinessEmailKind, config: EmailTemplateConfig, fields: Record<string, string>, required: string[]): PreparedEmail {
+    if (required.some(field => typeof fields[field] !== "string" || !fields[field].trim())) {
+        throw new InvalidEmailTemplateDataError();
+    }
+    const supportEmail = config.supportEmail && isEmailMailbox(config.supportEmail) ? config.supportEmail : "";
+    const text = { ...fields, subject: normalizeSubject(fields.subject), supportEmail };
+    if (!text.subject) throw new InvalidEmailTemplateDataError();
+    const html = Object.fromEntries(Object.entries(text).map(([key, value]) =>
+        [key, escapeHtml(value).replace(/\r\n|\r|\n/g, "<br>")],
+    ));
+    const data: StoredTemplateData = { text, html };
+    const template = storedBusinessTemplates[kind];
+    const preview = (markup: string) => markup
+        .replace(/{{#(if|unless) text\.(\w+)}}([\s\S]*?){{\/\1}}/g,
+            (_, condition: string, key: string, content: string) => Boolean(text[key as keyof typeof text]) === (condition === "if") ? content : "")
+        .replace(/{{{(text|html)\.(\w+)}}}/g, (_, channel: keyof StoredTemplateData, key: string) => data[channel][key] ?? "");
+    return { subject: preview(template.subject), text: preview(template.text).trim(), html: preview(template.html),
+        storedTemplate: { name: businessEmailNames[kind], data } };
+}
 
 const utcFormat = new Intl.DateTimeFormat("en-GB", {
     day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", second: "2-digit",
     timeZone: "UTC", timeZoneName: "short", hourCycle: "h23",
 });
-
-const utc = (value: string | Date): string | undefined => {
-    const date = typeof value === "string" ? new Date(value) : value;
-    return Number.isNaN(date.getTime()) ? undefined : utcFormat.format(date);
+const utc = (value?: string): string => {
+    const date = value ? new Date(value) : undefined;
+    return date && !Number.isNaN(date.getTime()) ? utcFormat.format(date) : "";
 };
+const displayName = (value: string) => value.replace(/\s+/g, " ").trim();
+const intro = (name: string, message: string) => displayName(name) ? "Hi " + displayName(name) + ",\n" + message : message;
 
-const displayName = (value: string): string => value.replace(/\s+/g, " ").trim();
-const intro = (name: string, message: string) => {
-    const recipient = displayName(name);
-    return paragraph(recipient ? `Hi ${recipient},\n${message}` : message);
-};
-const productSubject = (title: string) => `${title} | ${emailBrand}`;
-const expiresIn = (minutes: number) => `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+function privateActionUrl(config: EmailTemplateConfig, value: string, purpose: "sign" | "completed"): string {
+    const href = documentEmailUrl(config, value, purpose);
+    const url = new URL(href);
+    const authorizedLocalLink = config.allowLocalSigningLinks === true && url.origin === "http://localhost:4200";
+    if (process.env.NODE_ENV === "production" && !authorizedLocalLink &&
+        (url.protocol !== "https:" || /^(?:localhost|.+\.localhost|127(?:\.\d+){3}|\[::1\])$/i.test(url.hostname))) {
+        throw new InvalidEmailLinkError();
+    }
+    return href;
+}
 
-const otpContent = {
-    verify: {
-        subject: "Verify your email address",
-        heading: "Verify your email address.",
-        intro: "You're one step away from getting started with Zep docx. Enter the verification code below to confirm your email address.",
-        preview: "Confirm your email address to finish setting up your account.",
-    },
-    reset: {
-        subject: "Your password reset code",
-        heading: "Let's reset your password.",
-        intro: "We received a request to reset your Zep docx password. Use the security code below to continue.",
-        preview: "Continue with your password reset.",
-    },
-    change: {
-        subject: "Your password change code",
-        heading: "Confirm your password change.",
-        intro: "Enter this code to confirm the password change you requested.",
-        preview: "Confirm your password change.",
-    },
-    signIn: {
-        subject: "Your sign-in verification code",
-        heading: "Confirm your sign-in.",
-        intro: "Enter this verification code to finish signing in to Zep docx.",
-        preview: "Finish signing in to your account.",
-    },
-} as const;
-
-export const renderAuthOtpEmail = (
-    config: EmailTemplateConfig,
-    input: { firstName: string; code: string; expiresInMinutes: number; purpose?: "reset" | "verify" | "change" },
-): RenderedEmail => {
-    const copy = otpContent[input.purpose ?? "signIn"];
-    return renderEmail(config, {
-        subject: productSubject(copy.subject),
-        heading: copy.heading,
-        preview: copy.preview,
-        blocks: [
-            intro(input.firstName, copy.intro),
-            verificationCode(input.code, `This code expires in ${expiresIn(input.expiresInMinutes)}.`),
-            securityNotice("Keep this code to yourself. If you didn't request it, you can ignore this email.",
-                input.purpose === "reset" ? "Your security comes first." : undefined),
-        ],
-    });
-};
-
-export const renderVerificationEmail = (
-    config: EmailTemplateConfig,
-    input: { firstName: string; token: string; expiresInMinutes: number },
-): RenderedEmail => renderEmail(config, {
-    subject: productSubject("Verify your email address"),
-    heading: "Verify your email address.",
-    preview: "Confirm your email address to finish setting up your account.",
-    blocks: [
-        intro(input.firstName, "Confirm your email address to finish setting up your Zep docx account."),
-        primaryAction("Verify email address", accountEmailUrl(config, "/verify-email", input.token)),
-        securityNotice(`This link expires in ${expiresIn(input.expiresInMinutes)}. If you didn't request verification, you can ignore this email.`),
-    ],
+export const renderWelcomeEmail = (config: EmailTemplateConfig, input: { firstName: string }): RenderedEmail => renderEmail(config, {
+    subject: "Welcome to " + emailBrand, heading: "Welcome to " + emailBrand, preview: "Your email is verified and your account is ready.",
+    blocks: [paragraph(intro(input.firstName, "Your email is verified and your account is ready.")),
+        primaryAction("Open your account", accountEmailUrl(config, "/"))],
 });
-
-export const renderPasswordResetEmail = (
-    config: EmailTemplateConfig,
-    input: { firstName: string; token: string; expiresInMinutes: number },
-): RenderedEmail => renderEmail(config, {
-    subject: productSubject("Reset your password"),
-    heading: "Let's reset your password.",
-    preview: "Continue with your password reset.",
-    blocks: [
-        intro(input.firstName, "We received a request to reset your Zep docx password. Use the private link below to continue."),
-        primaryAction("Reset password", accountEmailUrl(config, "/reset-password", input.token)),
-        securityNotice(`This link expires in ${expiresIn(input.expiresInMinutes)}. Keep it private. If you didn't request a reset, you can ignore this email.`,
-            "Your security comes first."),
-    ],
-});
-
-export const renderWelcomeEmail = (
-    config: EmailTemplateConfig,
-    input: { firstName: string },
-): RenderedEmail => renderEmail(config, {
-    subject: `Welcome to ${emailBrand}`,
-    heading: `Welcome to ${emailBrand}.`,
-    preview: "Your email is verified and your account is ready.",
-    blocks: [
-        intro(input.firstName, "Your email is verified and your account is ready. You can now sign in and start preparing documents."),
-        primaryAction("Open your account", accountEmailUrl(config, "/")),
-    ],
-});
-
-export const renderPasswordChangedEmail = (
-    config: EmailTemplateConfig,
-    input: { firstName: string; changedAt: Date },
-): RenderedEmail => {
-    const when = utc(input.changedAt);
-    return renderEmail(config, {
-        subject: productSubject("Your password was changed"),
-        heading: "Your password changed.",
-        preview: "Confirmation of a recent change to your account.",
-        blocks: [
-            intro(input.firstName, "The password for your Zep docx account was changed."),
-            ...(when ? [metadata([{ label: "Changed at", value: when }])] : []),
-            securityNotice("If you didn't make this change, reset your password immediately and contact support if you need help."),
-        ],
-    });
-};
-
-export const renderNewLoginEmail = (
-    config: EmailTemplateConfig,
-    input: { firstName: string; loggedInAt: Date; ipAddress?: string; userAgent?: string },
-): RenderedEmail => {
-    const when = utc(input.loggedInAt);
-    const details = [
-        ...(when ? [{ label: "Sign-in time", value: when }] : []),
-        ...(input.ipAddress ? [{ label: "IP address", value: input.ipAddress }] : []),
-        ...(input.userAgent ? [{ label: "Browser or device", value: input.userAgent }] : []),
-    ];
-    return renderEmail(config, {
-        subject: productSubject("New sign-in to your account"),
-        heading: "New sign-in detected.",
-        preview: "Review a new sign-in to your Zep docx account.",
-        blocks: [
-            intro(input.firstName, "We noticed a new sign-in to your Zep docx account."),
-            ...(details.length ? [metadata(details)] : []),
-            securityNotice("If this wasn't you, change your password and review your active sessions."),
-        ],
-    });
-};
 
 interface SigningInvitation {
     recipientName: string;
@@ -160,104 +139,56 @@ interface SigningInvitation {
     approver?: boolean;
 }
 
-const signingCopy = (sender: string, variant: SigningInvitationVariant | undefined, approver: boolean) => {
-    const verb = approver ? "approve" : "sign";
-    const label = `Review and ${verb} document`;
-    if (variant === "sequential") {
-        return { heading: `It's your turn to ${verb}.`, label,
-            intro: `Your ${approver ? "approval" : "signing"} step for ${sender}'s document is now available.` };
-    }
-    if (variant === "reminder") {
-        return { heading: `A reminder to complete your ${approver ? "approval" : "signature"}.`,
-            label: approver ? "Continue review" : "Continue signing",
-            intro: `A document from ${sender} is awaiting your ${approver ? "approval" : "signature"}.` };
-    }
-    return { heading: `Your ${approver ? "approval" : "signature"} is requested.`, label,
-        intro: `${sender} has invited you to review and ${approver ? "approve" : "electronically sign"} a document using Zep docx.` };
-};
-
-export const renderSigningInvitationEmail = (config: EmailTemplateConfig, input: SigningInvitation): RenderedEmail => {
+export function renderSigningInvitationEmail(config: EmailTemplateConfig, input: SigningInvitation): PreparedEmail {
     const sender = displayName(input.creatorName ?? "") || "The document sender";
-    const copy = signingCopy(sender, input.variant, input.approver === true);
-    const deadline = input.expiresAt ? utc(input.expiresAt) : undefined;
-    const message = input.creatorMessage?.trim();
-    const providedSubject = input.envelopeSubject.trim();
+    const verb = input.approver ? "approve" : "sign";
     const request = input.approver ? "approval" : "signature";
-    return renderEmail(config, {
-        subject: input.variant === "reminder" ? `Reminder from ${sender} to complete your ${request}`
-            : input.variant === "sequential" ? `It's your turn to ${input.approver ? "approve" : "sign"}`
-            : `${sender} has requested your ${request}`,
-        heading: copy.heading,
-        preview: input.variant === "reminder"
-            ? "A private invitation is awaiting your response."
-            : "Open your private invitation to review the document.",
-        blocks: [
-            intro(input.recipientName, copy.intro),
-            documentInfo(input.envelopeTitle, [
-                { label: "From", value: sender },
-                ...(providedSubject ? [{ label: "Subject", value: providedSubject }] : []),
-                ...(deadline ? [{ label: "Link expires", value: deadline }] : []),
-            ]),
-            ...(message ? [senderMessage(message)] : []),
-            primaryAction(copy.label, documentEmailUrl(config, input.signingLink, "sign")),
-            securityNotice("This is your personal signing link. It grants access to the issued document, so please don't forward it.",
-                undefined, input.variant === "reminder"),
-        ],
-    });
-};
+    const reminder = input.variant === "reminder";
+    const sequential = input.variant === "sequential";
+    const heading = reminder ? "A reminder to complete your " + request : sequential
+        ? "It's your turn to " + verb : "Your " + request + " is requested";
+    const subject = reminder ? "Reminder from " + sender + " to complete your " + request : sequential
+        ? "It's your turn to " + verb : sender + " has requested your " + request;
+    return prepare(reminder ? "reminder" : "invitation", config, {
+        subject, heading, senderName: sender, documentName: input.envelopeTitle,
+        introduction: intro(input.recipientName, reminder
+            ? "A document from " + sender + " is awaiting your " + request + "."
+            : sender + " has invited you to review and " + verb + " a document."),
+        customSubject: input.envelopeSubject.trim(), customMessage: input.creatorMessage?.trim() ?? "",
+        expirationDate: utc(input.expiresAt), signingUrl: privateActionUrl(config, input.signingLink, "sign"),
+        actionLabel: reminder ? (input.approver ? "Continue review" : "Continue signing") : "Review and " + verb + " document",
+        notice: "This private link is assigned to you. Please don't forward it.",
+    }, ["subject", "documentName", "signingUrl"]);
+}
 
-export const renderCompletionEmail = (
-    config: EmailTemplateConfig,
-    input: {
-        recipientName: string; envelopeTitle: string; revisionNumber: number;
-        completedAt: string; linkExpiresAt: string; completedDocumentLink: string; hasApprovers?: boolean;
-    },
-): RenderedEmail => {
-    const completed = utc(input.completedAt);
-    const expires = utc(input.linkExpiresAt);
-    return renderEmail(config, {
-        subject: `Completed: ${input.envelopeTitle}`,
-        heading: "Signed. Sealed. Completed.",
-        preview: "Your completed agreement is ready to download.",
-        blocks: [
-            successIndicator(),
-            intro(input.recipientName, input.hasApprovers
-                ? "All required participants have completed their steps. Your completed agreement is ready to download."
-                : "All required participants have signed your document. Your completed agreement is ready to download."),
-            documentInfo(input.envelopeTitle, [
-                { label: "Status", value: "Completed" },
-                { label: "Revision", value: String(input.revisionNumber) },
-                ...(completed ? [{ label: "Completed at", value: completed }] : []),
-            ]),
-            primaryAction("Download signed document", documentEmailUrl(config, input.completedDocumentLink, "completed")),
-            securityNotice(`This private link is assigned to you and grants access to the completed revision.${expires
-                ? ` It expires at ${expires}.` : ""} Please don't forward it.`),
-        ],
-    });
-};
+export function renderCompletionEmail(config: EmailTemplateConfig, input: {
+    recipientName: string; envelopeTitle: string; revisionNumber: number;
+    completedAt: string; linkExpiresAt: string; completedDocumentLink: string; hasApprovers?: boolean;
+}): PreparedEmail {
+    const expiry = utc(input.linkExpiresAt);
+    return prepare("completed", config, {
+        subject: "Completed: " + input.envelopeTitle, heading: "Your completed agreement is ready",
+        introduction: intro(input.recipientName, input.hasApprovers
+            ? "All required participants have completed their steps."
+            : "All required participants have signed this document."),
+        documentName: input.envelopeTitle, revision: String(input.revisionNumber), completedAt: utc(input.completedAt),
+        documentUrl: privateActionUrl(config, input.completedDocumentLink, "completed"),
+        notice: "This private link is assigned to you." + (expiry ? " It expires at " + expiry + "." : "") + " Please don't forward it.",
+    }, ["documentName", "documentUrl"]);
+}
 
-export const renderRecipientActionEmail = (
-    config: EmailTemplateConfig,
-    input: {
-        name: string; signerName: string; documentTitle: string; action: "signed" | "approved";
-        creatorNotice: boolean; completedAt: string;
-    },
-): RenderedEmail => {
-    const recorded = utc(input.completedAt);
-    const heading = input.creatorNotice
-        ? (input.action === "approved" ? "A recipient approved your document." : "A recipient signed your document.")
-        : (input.action === "approved" ? "Your approval was recorded." : "Your signature was recorded.");
-    return renderEmail(config, {
-        subject: input.creatorNotice ? `Recipient activity · ${input.documentTitle}`
-            : `${input.action === "approved" ? "Your approval receipt" : "Your signing receipt"} · ${input.documentTitle}`,
-        heading,
-        preview: "A recipient step has been recorded.",
-        blocks: [
-            intro(input.name, input.creatorNotice
-                ? `${displayName(input.signerName) || "A recipient"} ${input.action} your document.`
-                : `We recorded that you ${input.action} the document below.`),
-            documentInfo(input.documentTitle, recorded ? [{ label: "Recorded at", value: recorded }] : []),
-            paragraph("The completed PDF is shared separately once all required actions and document processing are complete.", true),
-        ],
-    });
-};
+export function renderRecipientActionEmail(config: EmailTemplateConfig, input: {
+    name: string; signerName: string; documentTitle: string; action: "signed" | "approved";
+    creatorNotice: boolean; completedAt: string;
+}): PreparedEmail {
+    const approval = input.action === "approved";
+    const heading = input.creatorNotice ? "A recipient " + input.action + " your document"
+        : "Your " + (approval ? "approval" : "signature") + " was recorded";
+    return prepare("action", config, {
+        heading, subject: heading + " - " + input.documentTitle, documentName: input.documentTitle,
+        introduction: intro(input.name, input.creatorNotice
+            ? (displayName(input.signerName) || "A recipient") + " " + input.action + " your document."
+            : "We recorded that you " + input.action + " the document below."),
+        completedAt: utc(input.completedAt),
+    }, ["documentName"]);
+}

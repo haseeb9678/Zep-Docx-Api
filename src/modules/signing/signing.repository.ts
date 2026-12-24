@@ -2,6 +2,21 @@ import type { Prisma } from "../../generated/prisma/client.js";
 import { prisma } from "../../infrastructure/database/prisma.js";
 import type { SigningPrincipal } from "./signing.types.js";
 
+const signatureArtifactSelect = {
+    id: true,
+    type: true,
+    envelopeRevisionId: true,
+    revisionRecipientId: true,
+    adoptedText: true,
+    styleId: true,
+    asset: {
+        select: {
+            id: true, ownerId: true, bucket: true, objectKey: true, mimeType: true,
+            purpose: true, status: true, checksum: true, verifiedAt: true, deletedAt: true,
+        },
+    },
+} satisfies Prisma.SignatureArtifactSelect;
+
 export const signingRepository = {
     findInvitationByHash(tokenHash: string) {
         return prisma.signingSession.findUnique({
@@ -46,6 +61,7 @@ export const signingRepository = {
                                 creator: { select: { firstName: true, lastName: true } },
                                 status: true,
                                 signingMode: true,
+                                shareSubmittedFields: true,
                                 expiresAt: true,
                                 currentRevisionId: true,
                             },
@@ -80,30 +96,7 @@ export const signingRepository = {
                 signatureArtifactId: true,
                 status: true,
                 submittedAt: true,
-                signatureArtifact: {
-                    select: {
-                        id: true,
-                        type: true,
-                        envelopeRevisionId: true,
-                        revisionRecipientId: true,
-                        adoptedText: true,
-                        styleId: true,
-                        asset: {
-                            select: {
-                                id: true,
-                                ownerId: true,
-                                bucket: true,
-                                objectKey: true,
-                                mimeType: true,
-                                purpose: true,
-                                status: true,
-                                checksum: true,
-                                verifiedAt: true,
-                                deletedAt: true,
-                            },
-                        },
-                    },
-                },
+                signatureArtifact: { select: signatureArtifactSelect },
             },
         });
     },
@@ -140,18 +133,20 @@ export const signingRepository = {
             },
         });
     },
-    findSubmittedOrdinaryValues(tx: Prisma.TransactionClient, revisionId: string, recipientId: string) {
+    findSharedSubmittedValues(tx: Prisma.TransactionClient, revisionId: string, recipientId: string) {
         return tx.fieldValue.findMany({
             where: {
                 envelopeRevisionId: revisionId,
                 recipientId: { not: recipientId },
                 status: "SUBMITTED",
                 submittedAt: { not: null },
-                signatureArtifactId: null,
-                assetId: null,
-                revisionRecipient: { status: "COMPLETED" },
+                revisionRecipient: { status: "COMPLETED", envelopeRevisionId: revisionId },
             },
-            select: { fieldId: true, recipientId: true, value: true, revisionRecipient: { select: { recipientId: true } } },
+            select: {
+                fieldId: true, recipientId: true, value: true, assetId: true, revisionRecipientId: true,
+                revisionRecipient: { select: { recipientId: true } },
+                signatureArtifact: { select: signatureArtifactSelect },
+            },
         });
     },
     findAsset(tx: Prisma.TransactionClient, assetId: string) {
@@ -179,7 +174,7 @@ export const signingRepository = {
         });
     },
     createAudit(tx: Prisma.TransactionClient, data: Prisma.AuditEventUncheckedCreateInput) {
-        return tx.auditEvent.create({ data });
+        return tx.auditEvent.create({ data, select: { id: true } });
     },
     findRevisionRecipients(tx: Prisma.TransactionClient, revisionId: string) {
         return tx.revisionRecipient.findMany({

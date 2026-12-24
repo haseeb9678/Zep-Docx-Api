@@ -59,6 +59,7 @@ export const signingTypeDefs = /* GraphQL */ `
     }
 
     type SigningContextView {
+        shareSavedDrafts: Boolean!
         revisionId: ID!
         revisionNumber: Int!
         title: String!
@@ -216,6 +217,7 @@ export const signingTypeDefs = /* GraphQL */ `
     }
 
     extend type Mutation {
+        setSigningDraftSharing(signingCredential: String!, enabled: Boolean!): Boolean!
         exchangeSigningInvitation(input: ExchangeSigningInvitationInput!): SigningExchangeResult!
         acceptElectronicConsent(input: AcceptElectronicConsentInput!, idempotencyKey: String): ConsentAcceptanceView!
         requestSigningAssetUpload(input: RequestSigningAssetUploadInput!): SigningAssetUploadResult!

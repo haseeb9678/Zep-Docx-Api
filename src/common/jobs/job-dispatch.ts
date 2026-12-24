@@ -1,6 +1,6 @@
 import { logger } from "../../config/logger.js";
 
-export type JobDispatchScope = { envelopeId: string } | { emailId: string };
+export type JobDispatchScope = { envelopeId: string } | { emailId: string } | { fileJobId: string };
 
 type Dispatcher = (scope: JobDispatchScope) => Promise<void>;
 
@@ -14,7 +14,7 @@ export const configureJobDispatcher = (dispatch: Dispatcher): void => {
 export const dispatchCommittedJobs = async (scope: JobDispatchScope): Promise<void> => {
     if ("emailId" in scope) {
         logger.info({
-            eventName: "email.outbox.committed", jobId: scope.emailId, dispatchMode: dispatcher ? "queue" : "poll",
+            eventName: "email.outbox.committed", jobId: scope.emailId, dispatchMode: dispatcher ? "queue" : "deferred",
         }, "Account email job committed");
     }
     await dispatcher?.(scope);

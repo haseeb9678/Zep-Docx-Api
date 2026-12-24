@@ -72,6 +72,28 @@ describe("envelope editing", () => {
         expect(envelope.updateMany).not.toHaveBeenCalled();
         expect(mocks.repository.revokeActiveSigningSessions).not.toHaveBeenCalled();
     });
+
+    it.each(["DRAFT", "SENT", "IN_PROGRESS"])("updates just recipient visibility in %s", async (status) => {
+        mocks.repository.findOwnedEnvelopeInTransaction
+            .mockResolvedValueOnce({ ...envelopeRecord, status })
+            .mockResolvedValueOnce({ ...envelopeRecord, status, shareSubmittedFields: true });
+        mocks.repository.updateOwnedInTransaction.mockResolvedValue({ count: 1 });
+
+        await expect(envelopeService.updateEnvelope(ownerId, envelopeId, { shareSubmittedFields: true }))
+            .resolves.toMatchObject({ shareSubmittedFields: true, configurationVersion: 1 });
+        expect(mocks.repository.updateOwnedInTransaction).toHaveBeenCalledWith(
+            expect.anything(),
+            { id: envelopeId, creatorId: ownerId, deletedAt: null, status: { in: ["DRAFT", "SENT", "IN_PROGRESS"] } },
+            { shareSubmittedFields: true }
+        );
+    });
+
+    it.each(["FINALIZING", "COMPLETED", "DECLINED", "EXPIRED", "VOIDED"])("locks recipient visibility in %s", async (status) => {
+        mocks.repository.findOwnedEnvelopeInTransaction.mockResolvedValue({ ...envelopeRecord, status });
+        await expect(envelopeService.updateEnvelope(ownerId, envelopeId, { shareSubmittedFields: true }))
+            .rejects.toMatchObject({ statusCode: 409 });
+        expect(mocks.repository.updateOwnedInTransaction).not.toHaveBeenCalled();
+    });
 });
 
 vi.mock("./envelope.repository.js", () => ({
@@ -94,6 +116,7 @@ const envelopeRecord = {
     message: null,
     status: "DRAFT",
     signingMode: "SEQUENTIAL",
+    shareSubmittedFields: false,
     currentRevisionId: null,
     configurationVersion: 1,
     structuralVersion: 1,

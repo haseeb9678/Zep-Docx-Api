@@ -7,7 +7,6 @@ import {
 import {
     userTypeDefs,
 } from "../modules/users/user.schema.js";
-import { authTypeDefs } from "../modules/auth/auth.schema.js";
 import { fileTypeDefs } from "../modules/files/file.schema.js";
 import { envelopeTypeDefs } from "../modules/envelopes/envelope.schema.js";
 import { documentTypeDefs } from "../modules/documents/document.schema.js";
@@ -39,7 +38,6 @@ export const typeDefs = mergeTypeDefs([
     baseTypeDefs,
     healthTypeDefs,
     userTypeDefs,
-    authTypeDefs,
     envelopeTypeDefs,
     documentTypeDefs,
     recipientTypeDefs,

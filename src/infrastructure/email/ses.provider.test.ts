@@ -13,7 +13,6 @@ vi.mock("@aws-sdk/client-sesv2", async (load) => ({
         constructor(options: unknown) { mocks.client(options); }
     },
 }));
-vi.mock("@vercel/oidc-aws-credentials-provider", () => ({ awsCredentialsProvider: mocks.oidc }));
 
 import { envSchema } from "../../config/env.js";
 import { createConfiguredEmailProvider, createEmailService } from "./email.service.js";
@@ -21,15 +20,19 @@ import { SesEmailProvider } from "./ses.provider.js";
 
 const config = {
     CLIENT_URL: "https://app.example.test",
-    DATABASE_URL: "postgresql://synthetic:synthetic@localhost:5432/synthetic",
-    JWT_SECRET: "a".repeat(128),
+    DATABASE_URL: "postgresql://synthetic:synthetic@localhost:5432/synthetic_test",
+            COGNITO_USER_POOL_ID: "us-east-1_TestPool",
+            COGNITO_CLIENT_ID: "TestClient",
+            COGNITO_CLIENT_SECRET: "fixture-cognito-client-secret",
+            COGNITO_RATE_LIMIT_KEY: "fixture-cognito-rate-limit-key-for-tests",
     NODE_ENV: "test",
     EMAIL_PROVIDER: "ses",
     AWS_REGION: "ap-southeast-2",
     EMAIL_FROM: "sender@example.test",
 };
 const productionConfig = {
-    ...config, NODE_ENV: "production", INVITATION_ENCRYPTION_KEY: "a".repeat(64), CRON_SECRET: "fixture",
+    ...config, NODE_ENV: "production", INVITATION_ENCRYPTION_KEY: "a".repeat(64),
+    DATABASE_URL: "postgresql://zep_docx_runtime:fixture@zep-doc-prod.cwz6gyku4cwa.us-east-1.rds.amazonaws.com:5432/zep",
 };
 const options = {
     region: config.AWS_REGION, from: config.EMAIL_FROM, timeoutMs: 10_000,
@@ -54,7 +57,7 @@ describe("SES email adapter", () => {
         };
         await expect(provider.send({ ...message, attachments: [document] })).resolves.toEqual({ id: "ses-message-id" });
         await provider.send(message);
-        expect(mocks.client).toHaveBeenCalledExactlyOnceWith({ region: options.region, maxAttempts: 1 });
+        expect(mocks.client).toHaveBeenCalledExactlyOnceWith({ region: options.region, maxAttempts: 1, useDualstackEndpoint: false });
         const [command, sendOptions] = mocks.send.mock.calls[0] as [SendEmailCommand, { abortSignal: AbortSignal }];
         expect(command.input).toEqual({
             FromEmailAddress: '"Zep \\"Docs\\"" <sender@example.test>',
@@ -85,16 +88,16 @@ describe("SES email adapter", () => {
         const service = createEmailService(new SesEmailProvider(options), {
             clientUrl: config.CLIENT_URL,
         }, { warn: vi.fn() });
-        await expect(service.sendAuthOtpEmail(message.to, "Fixture", "042681", 10, "synthetic-id", "verify"))
+        await expect(service.sendWelcomeEmail(message.to, "Fixture"))
             .resolves.toMatchObject({ status: "ACCEPTED" });
         const [command] = mocks.send.mock.calls[0] as [SendEmailCommand];
         const body = command.input.Content?.Simple?.Body;
         expect(body?.Html).toMatchObject({ Charset: "UTF-8" });
-        expect(body?.Html?.Data).toContain('bgcolor="#EEEEEE"');
+        expect(body?.Html?.Data).toContain('bgcolor="#F1F5F9"');
         expect(body?.Html?.Data).toContain('bgcolor="#FFFFFF"');
-        expect(body?.Html?.Data).toContain('max-width:640px');
-        expect(body?.Html?.Data).toContain('font-size:38px');
-        expect(body?.Text?.Data).toContain("042681");
+        expect(body?.Html?.Data).toContain('max-width:576px');
+        expect(body?.Html?.Data).toContain('font-size:24px');
+        expect(body?.Text?.Data).toContain("Fixture");
         expect(body?.Text?.Data).not.toContain("<table");
     });
 
@@ -132,7 +135,7 @@ describe("SES email adapter", () => {
         mocks.send.mockRejectedValue(failure);
         const warn = vi.fn();
         const service = createEmailService(new SesEmailProvider(options), undefined, { warn });
-        const result = await service.sendVerificationEmail(message.to, "Fixture", "synthetic-token", 30);
+        const result = await service.sendWelcomeEmail(message.to, "Fixture");
         expect(result).toMatchObject({ status: "FAILED", provider: "ses", disposition });
         expect(result.retryable !== false).toBe(retryable);
         expect(mocks.send).toHaveBeenCalledTimes(1);
@@ -158,7 +161,7 @@ describe("SES email adapter", () => {
         });
         const warn = vi.fn();
         await createEmailService(new SesEmailProvider(options), undefined, { warn })
-            .sendPasswordResetEmail(message.to, "Fixture", "sensitive-reset-token", 30);
+            .sendWelcomeEmail(message.to, "Fixture");
         expect(warn).toHaveBeenCalledExactlyOnceWith({
             provider: "ses",
             category: "aws_access_denied",
@@ -201,49 +204,16 @@ describe("SES email adapter", () => {
         expect(JSON.stringify(warn.mock.calls)).not.toContain("sensitive-value");
     });
 
-    it("selects SES explicitly and keeps Resend, console and disabled modes available", () => {
-        expect(createConfiguredEmailProvider(envSchema.parse({ ...config, EMAIL_DELIVERY_MODE: "resend" }))?.name).toBe("ses");
-        expect(createConfiguredEmailProvider(envSchema.parse({
-            ...config, EMAIL_PROVIDER: undefined, EMAIL_DELIVERY_MODE: "resend", RESEND_API_KEY: "fixture",
-        }))?.name).toBe("resend");
+    it("selects SES and keeps console and disabled modes available", () => {
+        expect(createConfiguredEmailProvider(envSchema.parse(config))?.name).toBe("ses");
         expect(createConfiguredEmailProvider(envSchema.parse({ ...config, EMAIL_PROVIDER: "console" }))?.name).toBe("development-outbox");
         expect(createConfiguredEmailProvider(envSchema.parse({ ...config, EMAIL_PROVIDER: "none" }))).toBeNull();
     });
 
-    it("validates provider-specific settings and opts into Vercel OIDC only with an explicit role", () => {
+    it("requires a bare verified sender and region when SES is selected", () => {
         expect(envSchema.safeParse({ ...config, AWS_REGION: undefined, EMAIL_FROM: undefined }).error?.issues)
-            .toEqual(expect.arrayContaining([
-                expect.objectContaining({ path: ["AWS_REGION"] }), expect.objectContaining({ path: ["EMAIL_FROM"] }),
-            ]));
+            .toEqual(expect.arrayContaining([expect.objectContaining({ path: ["AWS_REGION"] }), expect.objectContaining({ path: ["EMAIL_FROM"] })]));
         expect(envSchema.safeParse({ ...config, EMAIL_FROM: "Sender <sender@example.test>" }).success).toBe(false);
-        expect(envSchema.safeParse({ ...config, EMAIL_PROVIDER: "resend" }).success).toBe(false);
-        const roleArn = "arn:aws:iam::123456789012:role/zep-fixture";
-        const credentials = vi.fn();
-        vi.stubEnv("AWS_PROFILE", "local-fixture");
-        vi.stubEnv("AWS_ACCESS_KEY_ID", "synthetic-id");
-        vi.stubEnv("AWS_SECRET_ACCESS_KEY", "synthetic-secret");
-        mocks.oidc.mockReturnValue(credentials);
-        createConfiguredEmailProvider(envSchema.parse({ ...productionConfig, SES_VERCEL_ROLE_ARN: roleArn }));
-        expect(mocks.oidc).toHaveBeenCalledExactlyOnceWith({ roleArn });
-        expect(mocks.client).toHaveBeenCalledExactlyOnceWith({ region: config.AWS_REGION, maxAttempts: 1, credentials });
-    });
-
-    it("uses the deployed credentials when a local profile is also set in production", async () => {
-        vi.stubEnv("AWS_PROFILE", "missing-local-fixture");
-        vi.stubEnv("AWS_ACCESS_KEY_ID", "synthetic-id");
-        vi.stubEnv("AWS_SECRET_ACCESS_KEY", "synthetic-secret");
-        vi.stubEnv("AWS_SESSION_TOKEN", "synthetic-session");
-        vi.stubEnv("AWS_LAMBDA_FUNCTION_NAME", undefined);
-        const provider = createConfiguredEmailProvider(envSchema.parse(productionConfig))!;
-        const clientConfig = mocks.client.mock.calls[0][0];
-        await expect(clientConfig.credentials()).resolves.toMatchObject({
-            accessKeyId: "synthetic-id", secretAccessKey: "synthetic-secret", sessionToken: "synthetic-session",
-        });
-        mocks.send.mockRejectedValueOnce({ name: "CredentialsProviderError" });
-        await expect(provider.send(message)).rejects.toMatchObject({
-            diagnostics: { credentialMethod: "environment" },
-        });
-        expect(process.env.AWS_PROFILE).toBe("missing-local-fixture");
     });
 
     it("retains default profile resolution for local development", () => {
@@ -251,15 +221,32 @@ describe("SES email adapter", () => {
         vi.stubEnv("AWS_ACCESS_KEY_ID", "synthetic-id");
         vi.stubEnv("AWS_SECRET_ACCESS_KEY", "synthetic-secret");
         createConfiguredEmailProvider(envSchema.parse(config));
-        expect(mocks.client).toHaveBeenCalledExactlyOnceWith({ region: config.AWS_REGION, maxAttempts: 1 });
+        expect(mocks.client).toHaveBeenCalledExactlyOnceWith({ region: config.AWS_REGION, maxAttempts: 1, useDualstackEndpoint: false });
+    });
+
+    it("sends a stored signing template and keeps HTML escaping out of the plain-text data", async () => {
+        const service = createEmailService(new SesEmailProvider(options), { clientUrl: "https://app.example.test" });
+        const input = {
+            recipientName: "Ada", envelopeTitle: "A & B", envelopeSubject: "Please review",
+            creatorMessage: "<script>test</script>", signingLink: "https://app.example.test/sign/synthetic",
+        };
+        await expect(service.sendSigningInvitationEmail(message.to, { ...input, envelopeTitle: "" }, "fixture"))
+            .resolves.toMatchObject({ status: "FAILED", failureCategory: "invalid_template_data", retryable: false });
+        expect(mocks.send).not.toHaveBeenCalled();
+        await expect(service.sendSigningInvitationEmail(message.to, input, "fixture")).resolves.toMatchObject({ status: "ACCEPTED" });
+        const content = mocks.send.mock.calls[0][0].input.Content;
+        expect(content).not.toHaveProperty("Simple");
+        expect(content.Template.TemplateName).toBe("zep-docx-signing-invitation");
+        const data = JSON.parse(content.Template.TemplateData);
+        expect(data.html.documentName).toBe("A &amp; B");
+        expect(data.html.customMessage).toBe("&lt;script&gt;test&lt;/script&gt;");
+        expect(data.text.customMessage).toBe("<script>test</script>");
     });
 
     it.each(["", "  \t "])("normalizes blank optional SES settings", async (blank) => {
-        const parsed = envSchema.parse({ ...config, SES_CONFIGURATION_SET: blank, SES_VERCEL_ROLE_ARN: blank });
+        const parsed = envSchema.parse({ ...config, SES_CONFIGURATION_SET: blank });
         expect(parsed.SES_CONFIGURATION_SET).toBeUndefined();
-        expect(parsed.SES_VERCEL_ROLE_ARN).toBeUndefined();
         await createConfiguredEmailProvider(parsed)!.send(message);
-        expect(mocks.oidc).not.toHaveBeenCalled();
         expect(mocks.send.mock.calls[0][0].input).not.toHaveProperty("ConfigurationSetName");
     });
 });

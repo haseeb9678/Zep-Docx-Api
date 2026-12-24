@@ -18,14 +18,15 @@ const sha256 = value => createHash("sha256").update(value).digest("hex");
 const migrationUrl = path => new URL(`prisma/migrations/${path}`, root);
 
 function history() {
-    const names = readdirSync(migrationUrl(""), { withFileTypes: true })
-        .filter(entry => entry.isDirectory() && entry.name <= baselineEnd)
+    const allNames = readdirSync(migrationUrl(""), { withFileTypes: true })
+        .filter(entry => entry.isDirectory())
         .map(entry => entry.name).sort();
+    const names = allNames.filter(name => name <= baselineEnd);
     if (names.length !== 23 || names.at(-1) !== baselineEnd ||
         !names.includes(phaseEightRepair) || !names.includes(finalizationForeignKey)) {
         throw new Error("The reviewed Stage 02 baseline migration list has changed.");
     }
-    const sql = new Map(names.map(name => [name, readFileSync(migrationUrl(`${name}/migration.sql`), "utf8")]));
+    const sql = new Map(allNames.map(name => [name, readFileSync(migrationUrl(`${name}/migration.sql`), "utf8")]));
     const order = names.filter(name => name !== phaseEightRepair);
     order.splice(order.indexOf(finalizationForeignKey) + 1, 0, phaseEightRepair);
     const digest = sha256(JSON.stringify(order.map(name => [name, sha256(sql.get(name).replace(/\r\n/g, "\n"))])));
@@ -95,6 +96,7 @@ export async function createDatabaseRoles(client, config, passwords) {
         await client.query("REVOKE CREATE, USAGE ON SCHEMA public FROM PUBLIC");
         await client.query(`GRANT CONNECT ON DATABASE ${databaseName} TO ${runtime}, ${migration}`);
         await client.query(`GRANT USAGE, CREATE ON SCHEMA public TO ${migration}`);
+        await client.query(`GRANT USAGE ON SCHEMA public TO ${runtime}`);
         await client.query("COMMIT");
     } catch (error) {
         await client.query("ROLLBACK");
@@ -148,6 +150,7 @@ export async function initializeBaseline(client, prisma) {
         for (const name of names) {
             if (!applied.has(name)) prisma("resolve", "--applied", name);
         }
+        prisma("deploy");
         prisma("status");
         await client.query(`DROP TABLE ${receipt}`);
         prisma("diff", "--from-config-datasource", "--to-schema", "prisma/schema.prisma", "--exit-code");
@@ -157,7 +160,7 @@ export async function initializeBaseline(client, prisma) {
     }
 }
 
-function prismaCommand(connection) {
+export function prismaCommand(connection) {
     const {
         RDS_MASTER_USER, RDS_MASTER_PASSWORD, RDS_MIGRATION_PASSWORD, RDS_RUNTIME_PASSWORD,
         ...migrationEnvironment
@@ -170,8 +173,8 @@ function prismaCommand(connection) {
             cwd: root,
             env: {
                 ...migrationEnvironment,
-                DIRECT_URL: connection,
-                DOTENV_CONFIG_PATH: "unused-stage02-migration.env",
+                PRISMA_MIGRATION_URL: connection,
+                PRISMA_ALLOW_RDS_MIGRATIONS: "1",
                 CHECKPOINT_DISABLE: "1",
             },
             encoding: "utf8",
@@ -183,15 +186,50 @@ function prismaCommand(connection) {
     };
 }
 
+export async function grantRuntimePrivileges(client, config) {
+    const { rows: [session] } = await client.query("SELECT current_user AS owner");
+    if (session.owner !== config.migrationRole || config.runtimeRole === config.migrationRole) {
+        throw new Error("Run application grants as the separate migration owner.");
+    }
+    const runtime = escapeIdentifier(config.runtimeRole);
+    await client.query("BEGIN");
+    try {
+        await client.query("SELECT pg_advisory_xact_lock($1)", [lock]);
+        const { rows: objects } = await client.query(`
+            SELECT c.relname, c.relkind
+            FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'S')
+            AND c.relowner = (SELECT oid FROM pg_roles WHERE rolname = current_user)
+            AND c.relname NOT IN ('_prisma_migrations', '_zep_docx_stage02_baseline')
+            ORDER BY c.relname
+        `);
+        if (!objects.some(object => object.relkind !== "S")) {
+            throw new Error("No application tables are owned by the migration login.");
+        }
+        for (const { relname, relkind } of objects) {
+            const object = `public.${escapeIdentifier(relname)}`;
+            await client.query(relkind === "S"
+                ? `GRANT USAGE ON SEQUENCE ${object} TO ${runtime}`
+                : `GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE ${object} TO ${runtime}`);
+        }
+        await client.query("COMMIT");
+        return objects.length;
+    } catch (error) {
+        await client.query("ROLLBACK");
+        throw error;
+    }
+}
+
 async function main(command) {
-    if (!["inspect", "roles", "baseline", "verify-runtime"].includes(command)) {
-        throw new Error("Usage: node aws/rds/initialize.mjs inspect|roles|baseline|verify-runtime");
+    if (!["inspect", "roles", "baseline", "grant-runtime", "verify-runtime"].includes(command)) {
+        throw new Error("Usage: node aws/rds/initialize.mjs inspect|roles|baseline|grant-runtime|verify-runtime");
     }
     const master = command === "inspect" || command === "roles";
+    const migration = command === "baseline" || command === "grant-runtime";
     const user = master ? process.env.RDS_MASTER_USER
-        : command === "baseline" ? database.migrationRole : database.runtimeRole;
+        : migration ? database.migrationRole : database.runtimeRole;
     const password = process.env[master ? "RDS_MASTER_PASSWORD"
-        : command === "baseline" ? "RDS_MIGRATION_PASSWORD" : "RDS_RUNTIME_PASSWORD"];
+        : migration ? "RDS_MIGRATION_PASSWORD" : "RDS_RUNTIME_PASSWORD"];
     if (!user || !password) throw new Error("Supply the credential for the requested operation through masked input.");
 
     const client = new Client({
@@ -223,19 +261,20 @@ async function main(command) {
             const url = new URL(`postgresql://${database.host}:${database.port}/${database.database}`);
             url.username = user;
             url.password = password;
-            url.searchParams.set("sslmode", "require");
-            url.searchParams.set("sslaccept", "strict");
-            url.searchParams.set("sslcert", fileURLToPath(caUrl));
             const count = await initializeBaseline(client, prismaCommand(url.href));
             console.log(`Verified the RDS schema and recorded ${count} preserved Prisma migrations.`);
+        } else if (command === "grant-runtime") {
+            const count = await grantRuntimePrivileges(client, database);
+            console.log(`Granted application access on ${count} tables and sequences.`);
         } else {
             const { rows: [rights] } = await client.query(`
-                SELECT 1 AS probe,
-                    has_schema_privilege(current_user, 'public', 'USAGE,CREATE') AS schema_access,
-                    has_database_privilege(current_user, current_database(), 'TEMP') AS can_create_temp
+                SELECT has_schema_privilege('public', 'USAGE') AS can_use_schema,
+                    has_schema_privilege('public', 'CREATE') AS can_create,
+                    has_database_privilege(current_database(), 'TEMP') AS can_create_temp,
+                    has_table_privilege('public._prisma_migrations', 'SELECT,INSERT,UPDATE,DELETE') AS can_access_ledger
             `);
-            if (rights.probe !== 1 || rights.schema_access || rights.can_create_temp) {
-                throw new Error("The runtime role does not have the Stage 02 connectivity-only permissions.");
+            if (!rights.can_use_schema || rights.can_create || rights.can_create_temp || rights.can_access_ledger) {
+                throw new Error("The runtime role must use the application schema without DDL or ledger access.");
             }
             console.log("The restricted runtime login passed SELECT 1 over verified TLS.");
         }

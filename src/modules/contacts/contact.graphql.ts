@@ -16,8 +16,8 @@ export const contactTypeDefs = /* GraphQL */ `
         createdAt: String!
         updatedAt: String!
     }
-    type ContactPageInfo { hasNextPage: Boolean!, endCursor: String }
-    type ContactPage { items: [Contact!]!, pageInfo: ContactPageInfo! }
+    type ContactPageInfo { hasNextPage: Boolean!, endCursor: String, page: Int }
+    type ContactPage { items: [Contact!]!, pageInfo: ContactPageInfo!, totalCount: Int }
     input CreateContactInput {
         firstName: String!
         lastName: String
@@ -37,7 +37,7 @@ export const contactTypeDefs = /* GraphQL */ `
         notes: String
     }
     extend type Query {
-        myContacts(first: Int = 20, after: String, search: String, sort: ContactSort = NAME): ContactPage!
+        myContacts(first: Int = 20, after: String, search: String, sort: ContactSort = NAME, page: Int): ContactPage!
         contact(id: ID!): Contact!
     }
     extend type Mutation {

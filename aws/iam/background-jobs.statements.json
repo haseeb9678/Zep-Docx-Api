@@ -1,0 +1,436 @@
+{
+  "ZepDocx-DevLambdaBoundary": [
+    {
+      "Sid": "ReadAndWriteApplicationUploadObjects",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject",
+        "s3:AbortMultipartUpload"
+      ],
+      "Resource": [
+        "arn:aws:s3:::zep-docx-prod-assets/temporary/*",
+        "arn:aws:s3:::zep-docx-prod-assets/profiles/*",
+        "arn:aws:s3:::zep-docx-prod-assets/assets/*"
+      ],
+      "Condition": {
+        "ArnEquals": {
+          "aws:PrincipalArn": "arn:aws:iam::718468742783:role/ZepDocxDevApiStack-ApiExecutionRole"
+        }
+      }
+    },
+    {
+      "Sid": "DeleteReplaceableApplicationObjects",
+      "Effect": "Allow",
+      "Action": "s3:DeleteObject",
+      "Resource": [
+        "arn:aws:s3:::zep-docx-prod-assets/temporary/*",
+        "arn:aws:s3:::zep-docx-prod-assets/profiles/*",
+        "arn:aws:s3:::zep-docx-prod-assets/assets/users/*",
+        "arn:aws:s3:::zep-docx-prod-assets/assets/signing-recipients/*"
+      ],
+      "Condition": {
+        "ArnEquals": {
+          "aws:PrincipalArn": "arn:aws:iam::718468742783:role/ZepDocxDevApiStack-ApiExecutionRole"
+        }
+      }
+    },
+    {
+      "Sid": "ReadPublishedEvidence",
+      "Effect": "Allow",
+      "Action": "s3:GetObject",
+      "Resource": "arn:aws:s3:::zep-docx-prod-assets/artifacts/*",
+      "Condition": {
+        "ArnEquals": {
+          "aws:PrincipalArn": "arn:aws:iam::718468742783:role/ZepDocxDevApiStack-ApiExecutionRole"
+        }
+      }
+    },
+    {
+      "Sid": "PublishApplicationJobs",
+      "Effect": "Allow",
+      "Action": "sqs:SendMessage",
+      "Resource": "arn:aws:sqs:us-east-1:718468742783:zep-docx-prod-jobs",
+      "Condition": {
+        "ArnEquals": {
+          "aws:PrincipalArn": [
+            "arn:aws:iam::718468742783:role/ZepDocxDevApiStack-ApiExecutionRole",
+            "arn:aws:iam::718468742783:role/ZepDocxDevApiStack-JobsExecutionRole"
+          ]
+        }
+      }
+    },
+    {
+      "Sid": "ConsumeApplicationJobs",
+      "Effect": "Allow",
+      "Action": [
+        "sqs:ReceiveMessage",
+        "sqs:DeleteMessage",
+        "sqs:GetQueueAttributes"
+      ],
+      "Resource": "arn:aws:sqs:us-east-1:718468742783:zep-docx-prod-jobs",
+      "Condition": {
+        "ArnEquals": {
+          "aws:PrincipalArn": "arn:aws:iam::718468742783:role/ZepDocxDevApiStack-JobsExecutionRole"
+        }
+      }
+    },
+    {
+      "Sid": "WriteWorkerLogs",
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogStream",
+        "logs:PutLogEvents"
+      ],
+      "Resource": "arn:aws:logs:us-east-1:718468742783:log-group:/aws/lambda/zep-docx-dev-worker:log-stream:*",
+      "Condition": {
+        "ArnEquals": {
+          "aws:PrincipalArn": "arn:aws:iam::718468742783:role/ZepDocxDevApiStack-JobsExecutionRole"
+        }
+      }
+    },
+    {
+      "Sid": "WriteFinalizationEvidence",
+      "Effect": "Allow",
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::zep-docx-prod-assets/artifacts/envelopes/*",
+      "Condition": {
+        "ArnEquals": {
+          "aws:PrincipalArn": "arn:aws:iam::718468742783:role/ZepDocxDevApiStack-JobsExecutionRole"
+        }
+      }
+    },
+    {
+      "Sid": "VerifyWorkerSesConnectivity",
+      "Effect": "Allow",
+      "Action": "ses:SendEmail",
+      "Resource": [
+        "arn:aws:ses:us-east-1:718468742783:identity/zepdoc@codeteck.co",
+        "arn:aws:ses:us-east-1:718468742783:configuration-set/my-first-configuration-set",
+        "arn:aws:ses:us-east-1:718468742783:template/zep-docx-signing-invitation",
+        "arn:aws:ses:us-east-1:718468742783:template/zep-docx-signing-reminder",
+        "arn:aws:ses:us-east-1:718468742783:template/zep-docx-envelope-completed",
+        "arn:aws:ses:us-east-1:718468742783:template/zep-docx-recipient-action"
+      ],
+      "Condition": {
+        "ArnEquals": {
+          "aws:PrincipalArn": "arn:aws:iam::718468742783:role/ZepDocxDevApiStack-JobsExecutionRole"
+        },
+        "StringEquals": {
+          "ses:FromAddress": "zepdoc@codeteck.co"
+        },
+        "ForAllValues:StringEquals": {
+          "ses:Recipients": [
+            "success@simulator.amazonses.com"
+          ]
+        },
+        "Null": {
+          "ses:Recipients": "false"
+        }
+      }
+    },
+    {
+      "Sid": "ReadWorkerEvidence",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:GetObjectVersion"
+      ],
+      "Resource": [
+        "arn:aws:s3:::zep-docx-prod-assets/assets/*",
+        "arn:aws:s3:::zep-docx-prod-assets/artifacts/envelopes/*",
+        "arn:aws:s3:::zep-docx-prod-assets/temporary/*",
+        "arn:aws:s3:::zep-docx-prod-assets/profiles/*"
+      ],
+      "Condition": {
+        "ArnEquals": {
+          "aws:PrincipalArn": "arn:aws:iam::718468742783:role/ZepDocxDevApiStack-JobsExecutionRole"
+        }
+      }
+    },
+    {
+      "Sid": "PromoteVerifiedUploads",
+      "Effect": "Allow",
+      "Action": "s3:PutObject",
+      "Resource": [
+        "arn:aws:s3:::zep-docx-prod-assets/assets/users/*",
+        "arn:aws:s3:::zep-docx-prod-assets/profiles/*"
+      ],
+      "Condition": {
+        "ArnEquals": {
+          "aws:PrincipalArn": "arn:aws:iam::718468742783:role/ZepDocxDevApiStack-JobsExecutionRole"
+        }
+      }
+    },
+    {
+      "Sid": "CleanFailedVerificationAttempts",
+      "Effect": "Allow",
+      "Action": "s3:DeleteObject",
+      "Resource": [
+        "arn:aws:s3:::zep-docx-prod-assets/assets/users/*",
+        "arn:aws:s3:::zep-docx-prod-assets/profiles/*"
+      ],
+      "Condition": {
+        "ArnEquals": {
+          "aws:PrincipalArn": "arn:aws:iam::718468742783:role/ZepDocxDevApiStack-JobsExecutionRole"
+        }
+      }
+    }
+  ],
+  "Stage02InspectDevelopmentLambdaVpc": [
+    {
+      "Sid": "ManageJobsWorker",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:CreateFunction",
+        "lambda:DeleteFunction",
+        "lambda:GetFunction",
+        "lambda:GetFunctionConfiguration",
+        "lambda:UpdateFunctionCode",
+        "lambda:UpdateFunctionConfiguration",
+        "lambda:AddPermission",
+        "lambda:RemovePermission",
+        "lambda:GetPolicy",
+        "lambda:PutFunctionConcurrency",
+        "lambda:DeleteFunctionConcurrency",
+        "lambda:GetFunctionConcurrency",
+        "lambda:TagResource",
+        "lambda:UntagResource",
+        "lambda:ListTags"
+      ],
+      "Resource": "arn:aws:lambda:us-east-1:718468742783:function:zep-docx-dev-worker"
+    },
+    {
+      "Sid": "ManageApplicationLogGroupsForJobsWorker",
+      "Effect": "Allow",
+      "Action": [
+        "logs:CreateLogGroup",
+        "logs:DeleteLogGroup",
+        "logs:PutRetentionPolicy",
+        "logs:DeleteRetentionPolicy",
+        "logs:TagResource",
+        "logs:UntagResource",
+        "logs:ListTagsForResource",
+        "logs:TagLogGroup",
+        "logs:UntagLogGroup",
+        "logs:ListTagsLogGroup"
+      ],
+      "Resource": [
+        "arn:aws:logs:us-east-1:718468742783:log-group:/aws/lambda/zep-docx-dev-worker",
+        "arn:aws:logs:us-east-1:718468742783:log-group:/aws/lambda/zep-docx-dev-worker:*"
+      ]
+    },
+    {
+      "Sid": "CreateBoundedLambdaRoleForJobsWorker",
+      "Effect": "Allow",
+      "Action": "iam:CreateRole",
+      "Resource": "arn:aws:iam::718468742783:role/ZepDocxDevApiStack-JobsExecutionRole",
+      "Condition": {
+        "StringEquals": {
+          "iam:PermissionsBoundary": "arn:aws:iam::718468742783:policy/ZepDocx-DevLambdaBoundary"
+        }
+      }
+    },
+    {
+      "Sid": "ManageApplicationRoleForJobsWorker",
+      "Effect": "Allow",
+      "Action": [
+        "iam:GetRole",
+        "iam:DeleteRole",
+        "iam:GetRolePolicy",
+        "iam:PutRolePolicy",
+        "iam:DeleteRolePolicy",
+        "iam:ListRolePolicies",
+        "iam:ListAttachedRolePolicies",
+        "iam:TagRole",
+        "iam:UntagRole"
+      ],
+      "Resource": "arn:aws:iam::718468742783:role/ZepDocxDevApiStack-JobsExecutionRole"
+    },
+    {
+      "Sid": "PassLambdaExecutionRoleForJobsWorker",
+      "Effect": "Allow",
+      "Action": "iam:PassRole",
+      "Resource": "arn:aws:iam::718468742783:role/ZepDocxDevApiStack-JobsExecutionRole",
+      "Condition": {
+        "StringEquals": {
+          "iam:PassedToService": "lambda.amazonaws.com"
+        }
+      }
+    },
+    {
+      "Effect": "Allow",
+      "Sid": "ReadJobsWorkerConfiguration",
+      "Resource": "arn:aws:lambda:us-east-1:718468742783:function:zep-docx-dev-worker",
+      "Action": [
+        "lambda:GetFunctionCodeSigningConfig",
+        "lambda:GetFunctionRecursionConfig",
+        "lambda:GetRuntimeManagementConfig",
+        "lambda:GetFunctionScalingConfig"
+      ]
+    },
+    {
+      "Effect": "Allow",
+      "Sid": "ReadDevelopmentLogDataProtectionPoliciesForJobsWorker",
+      "Resource": [
+        "arn:aws:logs:us-east-1:718468742783:log-group:/aws/lambda/zep-docx-dev-worker",
+        "arn:aws:logs:us-east-1:718468742783:log-group:/aws/lambda/zep-docx-dev-worker:*"
+      ],
+      "Action": "logs:GetDataProtectionPolicy"
+    },
+    {
+      "Sid": "ManageJobsQueues",
+      "Effect": "Allow",
+      "Action": [
+        "sqs:CreateQueue",
+        "sqs:DeleteQueue",
+        "sqs:GetQueueAttributes",
+        "sqs:GetQueueUrl",
+        "sqs:SetQueueAttributes",
+        "sqs:TagQueue",
+        "sqs:UntagQueue",
+        "sqs:ListQueueTags"
+      ],
+      "Resource": [
+        "arn:aws:sqs:us-east-1:718468742783:zep-docx-prod-jobs",
+        "arn:aws:sqs:us-east-1:718468742783:zep-docx-prod-jobs-dlq"
+      ]
+    },
+    {
+      "Sid": "ManageJobsReconciliationRule",
+      "Effect": "Allow",
+      "Action": [
+        "events:PutRule",
+        "events:DescribeRule",
+        "events:DeleteRule",
+        "events:PutTargets",
+        "events:RemoveTargets",
+        "events:ListTargetsByRule",
+        "events:TagResource",
+        "events:UntagResource",
+        "events:ListTagsForResource"
+      ],
+      "Resource": "arn:aws:events:us-east-1:718468742783:rule/zep-docx-prod-jobs-reconcile"
+    },
+    {
+      "Sid": "CreateJobsEventSourceMapping",
+      "Effect": "Allow",
+      "Action": "lambda:CreateEventSourceMapping",
+      "Resource": "*",
+      "Condition": {
+        "ArnEquals": {
+          "lambda:FunctionArn": "arn:aws:lambda:us-east-1:718468742783:function:zep-docx-dev-worker"
+        }
+      }
+    },
+    {
+      "Sid": "ManageJobsEventSourceMapping",
+      "Effect": "Allow",
+      "Action": [
+        "lambda:UpdateEventSourceMapping",
+        "lambda:DeleteEventSourceMapping",
+        "lambda:GetEventSourceMapping"
+      ],
+      "Resource": "arn:aws:lambda:us-east-1:718468742783:event-source-mapping:*",
+      "Condition": {
+        "ArnEquals": {
+          "lambda:FunctionArn": "arn:aws:lambda:us-east-1:718468742783:function:zep-docx-dev-worker"
+        }
+      }
+    },
+    {
+      "Sid": "CreatePrivateJobEndpoints",
+      "Effect": "Allow",
+      "Action": "ec2:CreateVpcEndpoint",
+      "Resource": "arn:aws:ec2:us-east-1:718468742783:vpc-endpoint/*",
+      "Condition": {
+        "StringEquals": {
+          "ec2:VpceServiceName": [
+            "com.amazonaws.us-east-1.sqs",
+            "com.amazonaws.us-east-1.email"
+          ],
+          "aws:RequestTag/ZepDocxStack": "ZepDocxDevApiStack"
+        }
+      }
+    },
+    {
+      "Sid": "UseApprovedJobEndpointNetwork",
+      "Effect": "Allow",
+      "Action": "ec2:CreateVpcEndpoint",
+      "Resource": [
+        "arn:aws:ec2:us-east-1:718468742783:vpc/vpc-0ca9a68e98952220e",
+        "arn:aws:ec2:us-east-1:718468742783:subnet/subnet-0f54f7f647d54bfc1",
+        "arn:aws:ec2:us-east-1:718468742783:security-group/sg-0a029d4cf90140654"
+      ]
+    },
+    {
+      "Sid": "UpdatePrivateJobEndpoints",
+      "Effect": "Allow",
+      "Action": "ec2:ModifyVpcEndpoint",
+      "Resource": "arn:aws:ec2:us-east-1:718468742783:vpc-endpoint/*",
+      "Condition": {
+        "StringEquals": {
+          "ec2:VpceServiceName": [
+            "com.amazonaws.us-east-1.sqs",
+            "com.amazonaws.us-east-1.email"
+          ],
+          "ec2:ResourceTag/ZepDocxStack": "ZepDocxDevApiStack"
+        }
+      }
+    },
+    {
+      "Sid": "UpdateApplicationStoragePolicy",
+      "Effect": "Allow",
+      "Action": "ec2:ModifyVpcEndpoint",
+      "Resource": "arn:aws:ec2:us-east-1:718468742783:vpc-endpoint/vpce-0133404900cc39104"
+    },
+    {
+      "Sid": "UpdateExistingSesEndpointPolicy",
+      "Effect": "Allow",
+      "Action": "ec2:ModifyVpcEndpoint",
+      "Resource": "arn:aws:ec2:us-east-1:718468742783:vpc-endpoint/vpce-04ecdb37d58d21165"
+    },
+    {
+      "Sid": "RetagExistingSesEndpoint",
+      "Effect": "Allow",
+      "Action": "ec2:CreateTags",
+      "Resource": "arn:aws:ec2:us-east-1:718468742783:vpc-endpoint/vpce-04ecdb37d58d21165",
+      "Condition": {
+        "ForAllValues:StringEquals": {
+          "aws:TagKeys": [
+            "ZepDocxStack"
+          ]
+        },
+        "StringEquals": {
+          "aws:RequestTag/ZepDocxStack": "ZepDocxDevApiStack"
+        }
+      }
+    },
+    {
+      "Sid": "UseApprovedJobEndpointNetworkOnUpdate",
+      "Effect": "Allow",
+      "Action": "ec2:ModifyVpcEndpoint",
+      "Resource": [
+        "arn:aws:ec2:us-east-1:718468742783:vpc/vpc-0ca9a68e98952220e",
+        "arn:aws:ec2:us-east-1:718468742783:subnet/subnet-0f54f7f647d54bfc1",
+        "arn:aws:ec2:us-east-1:718468742783:security-group/sg-0a029d4cf90140654"
+      ]
+    },
+    {
+      "Sid": "RetagExistingApplicationGateway",
+      "Effect": "Allow",
+      "Action": "ec2:CreateTags",
+      "Resource": "arn:aws:ec2:us-east-1:718468742783:vpc-endpoint/vpce-0133404900cc39104",
+      "Condition": {
+        "StringEquals": {
+          "aws:RequestTag/ZepDocxStack": "ZepDocxDevApiStack"
+        },
+        "ForAllValues:StringEquals": {
+          "aws:TagKeys": [
+            "ZepDocxStack"
+          ]
+        }
+      }
+    }
+  ]
+}

@@ -22,8 +22,8 @@ export const logger = pino({
             "accessToken",
             "refreshToken",
             "signingToken",
-            "RESEND_API_KEY",
-            "resendApiKey",
+
+
             "apiKey",
             "api_key",
         ],

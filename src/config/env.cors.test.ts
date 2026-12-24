@@ -6,7 +6,10 @@ const config = {
     NODE_ENV: "test",
     CLIENT_URL: "https://app.example.test",
     DATABASE_URL: "postgresql://test:test@127.0.0.1:5432/zep_test",
-    JWT_SECRET: "a".repeat(128),
+            COGNITO_USER_POOL_ID: "us-east-1_TestPool",
+            COGNITO_CLIENT_ID: "TestClient",
+            COGNITO_CLIENT_SECRET: "fixture-cognito-client-secret",
+            COGNITO_RATE_LIMIT_KEY: "fixture-cognito-rate-limit-key-for-tests",
 };
 
 describe("frontend origin configuration", () => {
@@ -15,20 +18,7 @@ describe("frontend origin configuration", () => {
         expect(envSchema.parse({ ...config, CLIENT_URL })).toMatchObject({
             CLIENT_URL,
             CORS_ALLOWED_ORIGINS: ["https://app.example.test"],
-            TRUSTED_FRONTEND_ORIGINS: [],
         });
-    });
-
-    it("keeps legacy trusted origins in the fallback and replaces that fallback when explicitly configured", () => {
-        const legacy = { ...config, TRUSTED_FRONTEND_ORIGINS: " https://login.example.test " };
-        expect(envSchema.parse(legacy).CORS_ALLOWED_ORIGINS).toEqual([
-            "https://app.example.test", "https://login.example.test",
-        ]);
-        expect(envSchema.parse({ ...legacy, CORS_ALLOWED_ORIGINS: "https://client.example.test" })).toMatchObject({
-            CORS_ALLOWED_ORIGINS: ["https://client.example.test"],
-            TRUSTED_FRONTEND_ORIGINS: ["https://login.example.test"],
-        });
-        expect(envSchema.parse({ ...config, TRUSTED_FRONTEND_ORIGINS: " " }).TRUSTED_FRONTEND_ORIGINS).toEqual([]);
     });
 
     it("trims and deduplicates entries after URL normalization", () => {
@@ -51,20 +41,19 @@ describe("frontend origin configuration", () => {
         expect(parsed.error?.issues).toContainEqual(expect.objectContaining({ path: ["CORS_ALLOWED_ORIGINS"] }));
     });
 
-    it("validates OAuth return origins independently and requires HTTPS for deployed production origins", () => {
-        const production = { ...config, NODE_ENV: "production", EMAIL_PROVIDER: "none", INVITATION_ENCRYPTION_KEY: "b".repeat(64), CRON_SECRET: "test" };
+    it("requires HTTPS for non-loopback production origins", () => {
+        const production = {
+            ...config, NODE_ENV: "production", EMAIL_PROVIDER: "none", INVITATION_ENCRYPTION_KEY: "b".repeat(64),
+            DATABASE_URL: "postgresql://zep_docx_runtime:fixture@zep-doc-prod.cwz6gyku4cwa.us-east-1.rds.amazonaws.com:5432/zep",
+        };
         expect(envSchema.safeParse({
             ...production, CORS_ALLOWED_ORIGINS: "https://app.example.test,http://localhost:4200,http://127.0.0.1:3000,http://[::1]:5173",
         }).success).toBe(true);
-        const invalid = envSchema.safeParse({
-            ...production, CORS_ALLOWED_ORIGINS: "http://localhost.example.test", TRUSTED_FRONTEND_ORIGINS: "https://login.example.test/path",
-        });
-        expect(invalid.error?.issues.map((issue) => issue.path)).toContainEqual(["TRUSTED_FRONTEND_ORIGINS"]);
         const insecure = envSchema.safeParse({
-            ...production, CORS_ALLOWED_ORIGINS: "http://localhost.example.test", TRUSTED_FRONTEND_ORIGINS: "http://login.example.test",
+            ...production, CORS_ALLOWED_ORIGINS: "http://localhost.example.test",
         });
         expect(insecure.error?.issues.map((issue) => issue.path)).toEqual([
-            ["CORS_ALLOWED_ORIGINS"], ["TRUSTED_FRONTEND_ORIGINS"],
+            ["CORS_ALLOWED_ORIGINS"],
         ]);
     });
 });

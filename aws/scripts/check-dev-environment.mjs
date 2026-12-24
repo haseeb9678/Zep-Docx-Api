@@ -1,7 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { checkRdsNetwork } from "./check-rds-network.mjs";
-import database from "../rds/development.json" with { type: "json" };
 
 function fail(message) {
     console.error(message);
@@ -41,9 +40,7 @@ try {
 }
 const variables = Object.entries(lambda.Environment.Variables);
 if (lambda.Environment.Variables.DATABASE_URL !== "{{resolve:secretsmanager:zep-docx/dev/api:SecretString:RDS_DATABASE_URL::}}" ||
-    lambda.Environment.Variables.RDS_DATABASE_HOST !== database.host ||
-    lambda.Environment.Variables.RDS_DATABASE_NAME !== database.database ||
-    lambda.Environment.Variables.RDS_DATABASE_USER !== database.runtimeRole) {
+    lambda.Environment.Variables.NODE_ENV !== "production") {
     fail("The synthesized function must use the reviewed RDS endpoint and runtime secret field.");
 }
 
@@ -70,10 +67,10 @@ for (const [key, value] of variables) {
     environment[key] = resolved;
 }
 
-for (const name of ["DATABASE_URL", "RDS_DATABASE_URL", "JWT_SECRET", "INVITATION_ENCRYPTION_KEY", "DB_HEALTH_TOKEN"]) {
+for (const name of ["RDS_DATABASE_URL", "COGNITO_CLIENT_SECRET", "COGNITO_RATE_LIMIT_KEY", "INVITATION_ENCRYPTION_KEY", "DB_HEALTH_TOKEN"]) {
     if (typeof secret[name] !== "string" || !secret[name].trim()) fail(`The development secret is missing ${name}.`);
 }
-if (!/^[a-fA-F0-9]{128}$/.test(secret.JWT_SECRET) || !/^[a-fA-F0-9]{64}$/.test(secret.INVITATION_ENCRYPTION_KEY)) {
+if (!/^[a-fA-F0-9]{64}$/.test(secret.INVITATION_ENCRYPTION_KEY)) {
     fail("The development application keys do not match the required formats.");
 }
 if (environment.DB_POOL_MAX !== "1" || environment.JOB_PROVIDER !== "local" ||

@@ -25,11 +25,13 @@ export const templateTypeDefs = /* GraphQL */ `
     type TemplatePageInfo {
         hasNextPage: Boolean!
         endCursor: String
+        page: Int
     }
 
     type TemplatePage {
         items: [Template!]!
         pageInfo: TemplatePageInfo!
+        totalCount: Int
     }
 
     type TemplateValidationIssue {
@@ -87,6 +89,7 @@ export const templateTypeDefs = /* GraphQL */ `
         subject: String
         message: String
         recipientAssignments: [TemplateRecipientAssignmentInput!] = []
+        signingOrder: [ID!]
     }
 
     input SaveEnvelopeAsTemplateInput {
@@ -172,12 +175,12 @@ export const templateTypeDefs = /* GraphQL */ `
 
     extend type Query {
         templatePreparation(id: ID!): TemplatePreparation!
-        myTemplates(first: Int = 20, after: String, status: TemplateStatus, search: String, sort: TemplateSort = NEWEST): TemplatePage!
+        myTemplates(first: Int = 20, after: String, status: TemplateStatus, search: String, sort: TemplateSort = NEWEST, page: Int): TemplatePage!
         template(id: ID!): Template!
     }
 
     extend type Mutation {
-        attachTemplateDocument(id: ID!, sourceAssetId: ID!): TemplateDocument!
+        attachTemplateDocument(id: ID!, sourceAssetId: ID!, clearFields: Boolean, expectedConfigurationVersion: Int): TemplateDocument!
         addTemplateRecipient(id: ID!, input: AddTemplateRecipientInput!): TemplateRecipient!
         updateTemplateRecipient(id: ID!, recipientId: ID!, input: UpdateTemplateRecipientInput!): TemplateRecipient!
         removeTemplateRecipient(id: ID!, recipientId: ID!, input: RemoveTemplateRecipientInput): Boolean!

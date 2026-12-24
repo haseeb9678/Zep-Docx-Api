@@ -59,6 +59,13 @@ const recipientMutationSchema = z.strictObject({
     recipient: recipientViewSchema.nullable(),
     configurationVersion: z.number().int().positive(),
 });
+
+function assertRecipientEmailAvailable(recipients: readonly { email: string }[], email: string) {
+    if (recipients.some(recipient => recipient.email.trim().toLowerCase() === email)) {
+        throw new AppError("This email is already a recipient on this envelope.", 409, "CONFLICT");
+    }
+}
+
 export const recipientService = {
     async addRecipient(
         ownerId: string,
@@ -100,9 +107,8 @@ export const recipientService = {
                 );
                 if (!envelope) throw notFound();
                 assertDraftEnvelope(envelope.status);
-                const active = await tx.recipient.findMany({
-                    where: { envelopeId, deletedAt: null }, select: { id: true, colorIndex: true },
-                });
+                const active = await recipientRepository.listActiveIdentities(tx, envelopeId);
+                assertRecipientEmailAvailable(active, request.email);
                 const activeCount = active.length;
                 if (activeCount >= env.MAX_RECIPIENTS_PER_ENVELOPE) {
                     throw new AppError(
@@ -236,6 +242,11 @@ export const recipientService = {
                 envelope.configurationVersion !== request.expectedConfigurationVersion
             ) {
                 throw configurationConflict();
+            }
+
+            if (request.email !== undefined && request.email !== current.email.trim().toLowerCase()) {
+                const active = await recipientRepository.listActiveIdentities(tx, envelopeId);
+                assertRecipientEmailAvailable(active, request.email);
             }
 
             const roleChanged =

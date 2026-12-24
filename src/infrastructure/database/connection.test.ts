@@ -1,33 +1,60 @@
 import { describe, expect, it } from "vitest";
-import { databaseConnectionOptions } from "./connection.js";
+import { databaseConnectionOptions, databasePoolOptions } from "./connection.js";
 
-const host = "fixture.us-east-1.rds.amazonaws.com";
-const rds = {
-    RDS_DATABASE_HOST: host,
-    RDS_DATABASE_NAME: "zep_docx",
-    RDS_DATABASE_USER: "zep_docx_runtime",
-};
-const url = `postgresql://zep_docx_runtime:fixture%40password@${host}:5432/zep_docx`;
+const host = "zep-doc-prod.cwz6gyku4cwa.us-east-1.rds.amazonaws.com";
+const local = `postgresql://zep_docx_development:fixture%40token@${host}:5432/zep`;
+const lambda = `postgresql://zep_docx_runtime:fixture@${host}:5432/zep`;
 
-describe("database connection options", () => {
-    it("preserves other hosts and provider-specific options outside RDS mode", () => {
-        const DATABASE_URL = "postgresql://fixture:fixture@postgres.example.test/zep_docx?sslmode=require";
-        expect(databaseConnectionOptions({ DATABASE_URL })).toEqual({ connectionString: DATABASE_URL });
+describe("RDS database connection", () => {
+    it("uses the loopback socket while validating the RDS hostname and certificate", () => {
+        expect(databaseConnectionOptions({ NODE_ENV: "development", DATABASE_URL: local })).toMatchObject({
+            host: "127.0.0.1", port: 15432, database: "zep", user: "zep_docx_development", password: "fixture@token",
+            ssl: { ca: expect.stringContaining("BEGIN CERTIFICATE"), servername: host, rejectUnauthorized: true },
+        });
     });
 
-    it("requires a trusted certificate and selects the exact RDS database and role", () => {
-        expect(databaseConnectionOptions({ ...rds, DATABASE_URL: url })).toMatchObject({
-            host, port: 5432, user: "zep_docx_runtime", database: "zep_docx", password: "fixture@password",
-            ssl: { ca: expect.stringContaining("BEGIN CERTIFICATE"), rejectUnauthorized: true },
+    it("opens a private RDS socket for the restricted production login", () => {
+        expect(databaseConnectionOptions({ NODE_ENV: "production", DATABASE_URL: lambda })).toMatchObject({
+            host, port: 5432, database: "zep", user: "zep_docx_runtime",
+            ssl: { ca: expect.stringContaining("BEGIN CERTIFICATE"), servername: host, rejectUnauthorized: true },
+        });
+    });
+
+    it("retains tunneled development connections longer while preserving Lambda pool limits and TLS", () => {
+        expect(databasePoolOptions({ NODE_ENV: "development", DATABASE_URL: local, DB_POOL_MAX: 2 })).toMatchObject({
+            max: 2, idleTimeoutMillis: 120_000, connectionTimeoutMillis: 10_000,
+            ssl: { servername: host, rejectUnauthorized: true },
+        });
+        expect(databasePoolOptions({ NODE_ENV: "production", DATABASE_URL: lambda, DB_POOL_MAX: 1 })).toMatchObject({
+            max: 1, idleTimeoutMillis: 30_000, connectionTimeoutMillis: 10_000,
+            ssl: { servername: host, rejectUnauthorized: true },
         });
     });
 
     it.each([
-        url.replace(host, "fixture.neon.tech"),
-        url.replace("zep_docx_runtime", "master"),
-        url + "?sslmode=disable",
-        url.replace(":5432", ":5433"),
-    ])("rejects a connection string that can bypass the RDS target", DATABASE_URL => {
-        expect(() => databaseConnectionOptions({ ...rds, DATABASE_URL })).toThrow("configured database");
+        local.replace(host, "other-db.example.test"),
+        local.replace(host, "127.0.0.1"),
+        local.replace("5432", "15432"),
+        local.replace("/zep", "/unknown"),
+        local.replace("zep_docx_development:", "postgres:"),
+        local.replace("zep_docx_development:", "zep_docx_migration:"),
+        local.replace("zep_docx_development:", "zep_docx_runtime:"),
+        local + "?sslmode=require",
+        local + "#option",
+    ])("rejects a target outside the approved local configuration", DATABASE_URL => {
+        expect(() => databaseConnectionOptions({ NODE_ENV: "development", DATABASE_URL })).toThrow(/DATABASE_URL/);
+    });
+
+    it("rejects the development role in Lambda", () => {
+        expect(() => databaseConnectionOptions({ NODE_ENV: "production", DATABASE_URL: local })).toThrow(/DATABASE_URL/);
+    });
+
+    it("permits explicitly named disposable loopback test databases only", () => {
+        const DATABASE_URL = "postgresql://fixture:fixture@127.0.0.1:5432/zep_test";
+        expect(databaseConnectionOptions({ NODE_ENV: "test", DATABASE_URL })).toEqual({ connectionString: DATABASE_URL });
+        expect(() => databaseConnectionOptions({ NODE_ENV: "test", DATABASE_URL: lambda })).toThrow(/Tests must use/);
+        expect(() => databaseConnectionOptions({
+            NODE_ENV: "test", DATABASE_URL: DATABASE_URL.replace("5432", "15432"),
+        })).toThrow(/Tests must use/);
     });
 });

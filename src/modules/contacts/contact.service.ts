@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { AppError } from "../../common/errors/app.error.js";
 import type { Prisma } from "../../generated/prisma/client.js";
+import { readNumberedPage } from "../../infrastructure/database/numbered-page.js";
 import { prisma } from "../../infrastructure/database/prisma.js";
 import { recordAudit } from "../activity/audit-events.js";
 
@@ -23,9 +24,10 @@ const updateInput = contactInput.partial().refine(
 const listInput = z.strictObject({
     first: z.coerce.number().int().min(1).max(50).default(20),
     after: z.string().max(1024).optional(),
+    page: z.coerce.number().int().min(1).max(2147483647).optional(),
     search: z.string().trim().max(100).optional(),
     sort: z.enum(["NAME", "RECENT"]).default("NAME"),
-});
+}).refine(({ page, after }) => page === undefined || !after, "Use either page or after");
 const cursorSchema = z.object({
     id: z.uuid(), key: z.string(), sort: z.enum(["NAME", "RECENT"]), search: z.string(),
 });
@@ -43,7 +45,7 @@ const handleWriteError = (error: unknown): never => {
 
 export const contactService = {
     async list(ownerId: string, input: unknown) {
-        const { first, after, search = "", sort } = listInput.parse(input);
+        const { first, after, page, search = "", sort } = listInput.parse(input);
         const column = sort === "NAME" ? "firstName" : "updatedAt";
         const direction = sort === "NAME" ? "asc" : "desc";
         const comparison = sort === "NAME" ? "gt" : "lt";
@@ -65,11 +67,16 @@ export const contactService = {
                 throw new AppError("Invalid contact cursor", 400, "BAD_USER_INPUT");
             }
         }
-        const records = await prisma.contact.findMany({
-            where: { ownerId, AND: filters },
-            orderBy: [{ [column]: direction }, { id: direction }],
-            take: first + 1,
-        });
+        const where = { ownerId, AND: filters };
+        const orderBy: Prisma.ContactOrderByWithRelationInput[] = [{ [column]: direction }, { id: direction }];
+        if (page !== undefined) {
+            const { records, ...pagination } = await readNumberedPage(first, page,
+                tx => tx.contact.count({ where }),
+                (tx, skip) => tx.contact.findMany({ where, orderBy, skip, take: first }),
+            );
+            return { items: records.map(view), ...pagination };
+        }
+        const records = await prisma.contact.findMany({ where, orderBy, take: first + 1 });
         const items = records.slice(0, first).map(view);
         const last = items.at(-1);
         const hasNextPage = records.length > first;

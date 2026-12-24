@@ -4,6 +4,7 @@ import { PDFDict, PDFDocument, PDFName } from "pdf-lib";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
+    logger: { warn: vi.fn() },
     prisma: {
         $transaction: vi.fn(),
         pdfGenerationJob: { findFirst: vi.fn(), updateMany: vi.fn() },
@@ -30,9 +31,9 @@ const mocks = vi.hoisted(() => ({
 vi.mock("../config/env.js", () => ({ env: {
     STORAGE_ENABLED: true, STORAGE_BUCKET: "private-bucket", STORAGE_PROVIDER: "S3",
     PDF_CLAIM_LEASE_SECONDS: 60, PDF_MAX_SOURCE_BYTES: 1024 * 1024,
-    PDF_MAX_OUTPUT_BYTES: 1024 * 1024, PDF_MAX_PAGES: 5,
+    PDF_MAX_OUTPUT_BYTES: 1024 * 1024, PDF_MAX_SOURCE_PAGES: 1000, PDF_MAX_AUDIT_CERTIFICATE_PAGES: 5,
 } }));
-vi.mock("../config/logger.js", () => ({ logger: { warn: vi.fn() } }));
+vi.mock("../config/logger.js", () => ({ logger: mocks.logger }));
 vi.mock("../infrastructure/database/prisma.js", () => ({ prisma: mocks.prisma, disconnectDatabase: vi.fn() }));
 vi.mock("../infrastructure/storage/storage.service.js", () => ({ getStorageProvider: () => mocks.storage }));
 
@@ -121,7 +122,7 @@ describe("PDF worker publication", () => {
         expect(checksum(bytes)).toBe(signedAsset.checksum);
         expect(mocks.tx.signedDocument.create).toHaveBeenCalledWith({ data: expect.objectContaining({
             envelopeId: job.envelopeId, jobId: job.id, documentId: "source-doc", assetId: "SIGNED_PDF",
-        }) });
+        }), select: { id: true } });
         expect(mocks.tx.outboxEvent.create).toHaveBeenCalledExactlyOnceWith({ data: expect.objectContaining({
             eventType: "ENVELOPE_FINALIZED", aggregateId: job.envelopeRevisionId,
         }) });
@@ -142,6 +143,56 @@ describe("PDF worker publication", () => {
         expect(mocks.storage.uploadStream).toHaveBeenCalledTimes(2);
         expect(mocks.tx.finalizationArtifact.createMany).toHaveBeenCalledTimes(1);
         expect(mocks.tx.outboxEvent.create).toHaveBeenCalledTimes(1);
+    }, 30_000);
+
+    it("finalizes a 297-page signed document without changing the submitted signing evidence", async () => {
+        const sourceDocument = await PDFDocument.create();
+        for (let page = 0; page < 297; page++) sourceDocument.addPage([600, 800]);
+        const source = Buffer.from(await sourceDocument.save());
+        const revision = await mocks.prisma.envelopeRevision.findFirst();
+        revision.snapshot.document.checksum = checksum(source);
+        mocks.prisma.fileAsset.findFirst.mockResolvedValueOnce({
+            objectKey: "issued-source.pdf", checksum: checksum(source), bucket: "private-bucket",
+        });
+        mocks.storage.getObjectStream.mockResolvedValueOnce({
+            stream: Readable.from(source), contentLength: source.length,
+        });
+
+        await processPdfJob(job);
+
+        const signedAsset = mocks.tx.fileAsset.create.mock.calls[0][0].data;
+        expect((await PDFDocument.load(objects.get(signedAsset.objectKey)!)).getPageCount()).toBe(297);
+        expect(mocks.tx.outboxEvent.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+            eventType: "ENVELOPE_FINALIZED",
+        }) });
+    }, 30_000);
+
+    it("records a classified and sanitized failure when the source exceeds 1,000 pages", async () => {
+        const sourceDocument = await PDFDocument.create();
+        for (let page = 0; page < 1001; page++) sourceDocument.addPage([600, 800]);
+        const source = Buffer.from(await sourceDocument.save());
+        const revision = await mocks.prisma.envelopeRevision.findFirst();
+        revision.snapshot.document.checksum = checksum(source);
+        mocks.prisma.fileAsset.findFirst.mockResolvedValueOnce({
+            objectKey: "issued-source.pdf", checksum: checksum(source), bucket: "private-bucket",
+        });
+        mocks.storage.getObjectStream.mockResolvedValueOnce({
+            stream: Readable.from(source), contentLength: source.length,
+        });
+
+        await processPdfJob(job);
+
+        expect(mocks.tx.pdfGenerationJob.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({
+                status: "FAILED",
+                lastErrorCode: "SOURCE_PAGE_LIMIT_EXCEEDED",
+                lastError: "Source PDF page count exceeds the configured limit",
+            }),
+        }));
+        expect(mocks.logger.warn).toHaveBeenCalledWith(expect.objectContaining({
+            errorCode: "SOURCE_PAGE_LIMIT_EXCEEDED",
+        }), "PDF generation attempt failed");
+        expect(JSON.stringify(mocks.logger.warn.mock.calls)).not.toContain(source.toString("utf8"));
     }, 30_000);
 
     it("publishes verified appearance images for typed, drawn, and uploaded marks", async () => {

@@ -9,7 +9,7 @@ import {
     type PDFFont,
 } from "pdf-lib";
 
-import { normalizedToPdfBounds } from "./pdf-coordinate.js";
+import { normalizedToPdfBounds, supportsPdfPageRotation } from "./pdf-coordinate.js";
 
 const SIGNATURE_FONT_FILES: Readonly<Record<string, URL>> = {
     SCRIPT_1: new URL("../../../assets/fonts/Allura-Regular.ttf", import.meta.url),
@@ -54,19 +54,36 @@ export interface RenderValue {
 export const sha256Buffer = (value: Uint8Array): string =>
     createHash("sha256").update(value).digest("hex");
 
+export class PdfRenderingError extends Error {
+    constructor(
+        public readonly code: "SOURCE_PDF_INVALID" | "SOURCE_PAGE_LIMIT_EXCEEDED" | "SOURCE_PAGE_ROTATION_UNSUPPORTED" | "FIELD_PAGE_OUT_OF_RANGE",
+        message: string
+    ) {
+        super(message);
+    }
+}
+
 export const renderSignedPdf = async (
     sourcePdf: Uint8Array,
     fields: readonly RenderField[],
     values: readonly RenderValue[],
     maxPages: number
 ): Promise<{ bytes: Uint8Array; pageCount: number; checksumSha256: string }> => {
-    const pdf = await PDFDocument.load(sourcePdf, {
-        updateMetadata: false,
-        ignoreEncryption: true,
-    });
+    let pdf: PDFDocument;
+    try {
+        pdf = await PDFDocument.load(sourcePdf, {
+            updateMetadata: false,
+            ignoreEncryption: true,
+        });
+    } catch {
+        throw new PdfRenderingError("SOURCE_PDF_INVALID", "Source PDF could not be parsed");
+    }
     const pages = pdf.getPages();
     if (pages.length < 1 || pages.length > maxPages) {
-        throw new Error("PDF page count is outside the configured limit");
+        throw new PdfRenderingError("SOURCE_PAGE_LIMIT_EXCEEDED", "Source PDF page count exceeds the configured limit");
+    }
+    if (pages.some((page) => !supportsPdfPageRotation(page))) {
+        throw new PdfRenderingError("SOURCE_PAGE_ROTATION_UNSUPPORTED", "Source PDF contains rotated pages which are not supported");
     }
     const font = await pdf.embedFont(StandardFonts.Helvetica);
     const valueByField = new Map(values.map((value) => [value.fieldId, value]));
@@ -76,7 +93,7 @@ export const renderSignedPdf = async (
 
     for (const field of fields) {
         if (field.pageNumber > pages.length) {
-            throw new Error("Field page exceeds source PDF page count");
+            throw new PdfRenderingError("FIELD_PAGE_OUT_OF_RANGE", "A revision field references a page outside the source PDF");
         }
         const page = pages[field.pageNumber - 1];
         const bounds = normalizedToPdfBounds(page, field);

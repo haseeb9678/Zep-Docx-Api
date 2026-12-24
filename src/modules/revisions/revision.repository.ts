@@ -8,6 +8,7 @@ export const revisionRepository = {
             select: {
                 id: true,
                 creatorId: true,
+                creator: { select: { firstName: true, lastName: true } },
                 title: true,
                 subject: true,
                 message: true,
@@ -116,14 +117,14 @@ export const revisionRepository = {
         tx: Prisma.TransactionClient,
         data: Prisma.RevisionRecipientUncheckedCreateInput[]
     ) {
-        return tx.revisionRecipient.createMany({ data, skipDuplicates: true });
+        return tx.revisionRecipient.createMany({ data });
     },
 
     createSigningSessions(
         tx: Prisma.TransactionClient,
         data: Prisma.SigningSessionUncheckedCreateInput[]
     ) {
-        return tx.signingSession.createMany({ data, skipDuplicates: true });
+        return tx.signingSession.createMany({ data });
     },
 
     updateRevisionRecipient(
@@ -222,7 +223,7 @@ export const revisionRepository = {
         tx: Prisma.TransactionClient,
         data: Prisma.AuditEventUncheckedCreateInput
     ) {
-        return tx.auditEvent.create({ data });
+        return tx.auditEvent.create({ data, select: { id: true } });
     },
 
     findRevision(tx: Prisma.TransactionClient, envelopeId: string, revisionId: string) {
@@ -285,6 +286,7 @@ export const revisionRepository = {
             availableAt: Date;
             retrying: boolean;
             providerAccepted: boolean;
+            suppressionReason: string | null;
             revoked: boolean;
         }>>`
             SELECT DISTINCT ON (recipient.id)
@@ -294,6 +296,12 @@ export const revisionRepository = {
                 event.available_at AS "availableAt",
                 (event.attempts > 0 AND event.last_error IS NOT NULL) AS retrying,
                 COALESCE(event.payload->'providerAccepted' = 'true'::jsonb, false) AS "providerAccepted",
+                CASE event.last_error
+                    WHEN 'FRONTEND_UNAVAILABLE' THEN 'A public HTTPS signing URL is not configured.'
+                    WHEN 'LOCAL_RECIPIENT_NOT_AUTHORIZED' THEN 'This local test recipient is not authorized.'
+                    WHEN 'SUPPRESSED' THEN 'The invitation is no longer eligible.'
+                    ELSE NULL
+                END AS "suppressionReason",
                 COALESCE(event.last_error = 'CANCELLED', false) OR
                     (session.revoked_at IS NOT NULL AND session.completed_at IS NULL) AS revoked
             FROM "outbox_events" event
@@ -322,7 +330,7 @@ export const revisionRepository = {
             where: {
                 expiresAt: { not: null, lte: now },
                 deletedAt: null,
-                status: { in: ["SENT", "IN_PROGRESS", "FINALIZING"] },
+                status: { in: ["SENT", "IN_PROGRESS"] },
             },
             select: { id: true, creatorId: true, currentRevisionId: true },
             take: limit,

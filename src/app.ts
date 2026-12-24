@@ -30,7 +30,7 @@ import { healthRouter } from
 
 import { homeRouter } from
     "./modules/home/home.routes.js";
-import { authRouter } from "./modules/auth/auth.routes.js";
+import { cognitoRuntime } from "./modules/auth/cognito-runtime.js";
 import { graphQLRequestHandler } from "./graphql/express.js";
 import { notFoundMiddleware } from "./common/middleware/not-found.middleware.js";
 import { errorMiddleware } from "./common/middleware/error.middleware.js";
@@ -41,9 +41,8 @@ import { contactRouter } from "./modules/contacts/contact.routes.js";
 import { adminRouter } from "./modules/admin/admin.routes.js";
 import { templateRouter } from "./modules/templates/template.routes.js";
 import { signingRouter } from "./modules/signing/signing.routes.js";
-import { newsletterRouter } from "./modules/newsletter/newsletter.routes.js";
-import { outboxCronRouter } from "./modules/outbox/outbox-cron.routes.js";
 import { initializeJobRuntime } from "./infrastructure/jobs/job-runtime.js";
+import { requestPerformance } from "./common/observability/request-performance.js";
 
 const app = express();
 
@@ -85,6 +84,8 @@ app.use(
     })
 );
 
+app.use(requestPerformance);
+
 // Security headers
 app.use(
     contentSecurityPolicy(),
@@ -103,10 +104,10 @@ app.use(
 );
 
 app.use(corsMiddleware);
+app.use("/api/auth", cognitoRuntime.router);
 
 // Signed callbacks have their own parser and authentication, before the public API limiter and parser.
-const jobs = initializeJobRuntime();
-if (jobs) app.use(jobs);
+initializeJobRuntime();
 
 // General API rate limiting
 app.use(apiRateLimiter);
@@ -127,15 +128,11 @@ app.use("/api/v1/envelopes", envelopeRouter);
 app.use("/api/v1/templates", templateRouter);
 app.use("/api/v1/contacts", contactRouter);
 app.use("/api/v1/admin", adminRouter);
-app.use("/api/v1/newsletter", newsletterRouter);
 app.use("/api/v1/signing", (_req, res, next) => {
     res.set("Cache-Control", "private, no-store");
     next();
 }, signingRouter);
-if (env.JOB_PROVIDER !== "qstash") app.use("/api/internal/outbox", outboxCronRouter);
 
-// Authentication redirects and OAuth callbacks
-app.use(authRouter);
 
 // HTML API landing page
 app.use("/", homeRouter);

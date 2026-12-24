@@ -1,15 +1,10 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createEmailPreviews } from "./email.previews.js";
 import { emailTheme } from "./email.theme.js";
 
 import {
-    renderNewLoginEmail,
-    renderAuthOtpEmail,
     renderCompletionEmail,
-    renderPasswordChangedEmail,
-    renderPasswordResetEmail,
     renderSigningInvitationEmail,
-    renderVerificationEmail,
     renderWelcomeEmail,
 } from "./email.templates.js";
 
@@ -19,65 +14,15 @@ const config = {
     supportEmail: "help@example.test",
 };
 
-describe("authentication email templates", () => {
-    it("renders verification and reset links with encoded opaque tokens", () => {
-        const verification = renderVerificationEmail(config, {
-            firstName: "Ada",
-            token: "abc/def?ghi",
-            expiresInMinutes: 60,
-        });
-        const reset = renderPasswordResetEmail(config, {
-            firstName: "Ada",
-            token: "reset/token",
-            expiresInMinutes: 30,
-        });
-
-        expect(verification.html).toContain(
-            "https://app.example.test/verify-email?token=abc%2Fdef%3Fghi"
-        );
-        expect(reset.html).toContain(
-            "https://app.example.test/reset-password?token=reset%2Ftoken"
-        );
-        expect(verification.text).toContain("expires in 60 minutes");
-        expect(reset.text).toContain("expires in 30 minutes");
-    });
-
-    it("renders a short-lived sign-in code in both HTML and plain text", () => {
-        const email = renderAuthOtpEmail(config, {
-            firstName: "Ada",
-            code: "042681",
-            expiresInMinutes: 10,
-        });
-
-        expect(email.subject).toContain("verification code");
-        expect(email.subject).not.toContain("042681");
-        expect(email.html.slice(0, email.html.indexOf("</span>"))).not.toContain("042681");
-        expect(email.html).toContain("042681");
-        expect(email.text).toContain("042681");
-        expect(email.text).toContain("expires in 10 minutes");
-    });
-
-    it("escapes user-controlled names and login details in HTML", () => {
+describe("email templates", () => {
+    it("escapes user-controlled names in the welcome email", () => {
         const welcome = renderWelcomeEmail(config, {
             firstName: `<img src=x onerror="alert(1)">`,
         });
-        const login = renderNewLoginEmail(config, {
-            firstName: "<script>alert(1)</script>",
-            loggedInAt: new Date("2026-01-15T12:00:00.000Z"),
-            userAgent: `<svg onload="alert(1)">`,
-        });
-        const changed = renderPasswordChangedEmail(config, {
-            firstName: "<b>user</b>",
-            changedAt: new Date("2026-01-15T12:00:00.000Z"),
-        });
-
         expect(welcome.html).not.toContain("<img");
-        expect(login.html).not.toContain("<script>");
-        expect(login.html).not.toContain("<svg");
-        expect(changed.html).not.toContain("<b>user</b>");
     });
 
-    it.each(Object.entries(createEmailPreviews()))("renders %s as branded email HTML and plain text", (_name, email) => {
+    it.each(Object.entries(createEmailPreviews()))("renders %s as branded email HTML and plain text", (name, email) => {
         expect(email.html).toContain("<!doctype html>");
         expect(email.html).toContain(">Zep docx</p>");
         expect(email.html).toContain(`bgcolor="${emailTheme.color.background}"`);
@@ -85,10 +30,10 @@ describe("authentication email templates", () => {
         expect(email.html).toContain(`max-width:${emailTheme.layout.width}px`);
         expect(email.html).toContain('role="presentation"');
         expect(email.html).toContain("prefers-color-scheme: dark");
-        expect(email.html).toContain("mailto:support@example.test");
+        if (name !== "cognito-code") expect(email.html).toContain("mailto:support@example.test");
         expect(email.html).not.toMatch(/<script|var\(--|localhost|<img/);
         expect(email.text).toMatch(/^Zep docx\n\n/);
-        expect(email.text).toContain("support@example.test");
+        if (name !== "cognito-code") expect(email.text).toContain("support@example.test");
         expect(email.text).not.toMatch(/<table|<p |&quot;/);
         expect(email.text.length).toBeGreaterThan(40);
     });
@@ -127,20 +72,6 @@ describe("authentication email templates", () => {
         expect(completion.text).toContain("Download signed document");
     });
 
-    it.each([
-        ["verify", "Verify your email address | Zep docx", "Verify your email address."],
-        ["reset", "Your password reset code | Zep docx", "Let's reset your password."],
-        ["change", "Your password change code | Zep docx", "Confirm your password change."],
-    ] as const)("renders the %s code and uses the supplied expiry", (purpose, subject, heading) => {
-        const email = renderAuthOtpEmail(config, { firstName: "Zoë", code: "093427", expiresInMinutes: 17, purpose });
-        expect(email.subject).toBe(subject);
-        expect(email.html).toContain("093427");
-        expect(email.html.slice(0, email.html.indexOf("</span>"))).not.toContain("093427");
-        expect(email.text).toContain(heading);
-        expect(email.text).toContain("expires in 17 minutes");
-        expect(email.text).toContain("093427");
-    });
-
     it("handles long multilingual signing details and omits missing sender message and deadline", () => {
         const title = "契約書".repeat(68) + " – Société & Associés";
         const email = renderSigningInvitationEmail({ ...config, supportEmail: "invalid@example.test\r\nBcc: injection" }, {
@@ -166,5 +97,31 @@ describe("authentication email templates", () => {
         expect(() => renderSigningInvitationEmail(config, {
             recipientName: "Fixture", envelopeTitle: "Agreement", envelopeSubject: "", signingLink,
         })).toThrow("Email action link is invalid");
+    });
+
+    it("renders local invitations and completion links only with explicit authorization in production", () => {
+        vi.stubEnv("NODE_ENV", "production");
+        try {
+            const clientUrl = "http://localhost:4200";
+            const invitation = {
+                recipientName: "Fixture", envelopeTitle: "Agreement", envelopeSubject: "",
+                signingLink: `${clientUrl}/sign/opaque-token`,
+            };
+            const completion = {
+                recipientName: "Fixture", envelopeTitle: "Agreement", revisionNumber: 1,
+                completedAt: "2026-12-07T12:00:00.000Z", linkExpiresAt: "2026-12-14T12:00:00.000Z",
+                completedDocumentLink: `${clientUrl}/completed?token=private`,
+            };
+            expect(() => renderSigningInvitationEmail({ clientUrl }, invitation)).toThrow("Email action link is invalid");
+            expect(() => renderCompletionEmail({ clientUrl }, completion)).toThrow("Email action link is invalid");
+            const local = { clientUrl, allowLocalSigningLinks: true };
+            expect(renderSigningInvitationEmail(local, invitation).html).toContain(invitation.signingLink);
+            expect(renderCompletionEmail(local, completion).html).toContain(completion.completedDocumentLink);
+            expect(() => renderSigningInvitationEmail({ ...local, clientUrl: "http://localhost:4201" }, {
+                ...invitation, signingLink: "http://localhost:4201/sign/opaque-token",
+            })).toThrow("Email action link is invalid");
+        } finally {
+            vi.unstubAllEnvs();
+        }
     });
 });

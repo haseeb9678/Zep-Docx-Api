@@ -1,14 +1,19 @@
 {
     "account": "718468742783",
     "region": "us-east-1",
-    "instance": "zep-docx-production",
-    "host": "zep-docx-production.cwz6gyku4cwa.us-east-1.rds.amazonaws.com",
-    "database": "zep_docx",
+    "instance": "zep-doc-prod",
+    "host": "zep-doc-prod.cwz6gyku4cwa.us-east-1.rds.amazonaws.com",
+    "database": "zep",
     "port": 5432,
     "caIdentifier": "rds-ca-rsa2048-g1",
     "runtimeRole": "zep_docx_runtime",
     "migrationRole": "zep_docx_migration",
-    "vpcId": "vpc-0390b3eb7baf1720d",
-    "subnetIds": ["subnet-082e7ead4d5212e29", "subnet-07370269483b4ebfe"],
-    "databaseSecurityGroupId": "sg-00de21411d8d51ceb"
+  "localRole": "zep_docx_development",
+  "localPort": 15432,
+    "vpcId": "vpc-0ca9a68e98952220e",
+    "subnetIds": ["subnet-010363a4bd47bbbbe", "subnet-0f54f7f647d54bfc1"],
+    "applicationSecurityGroupId": "sg-09bd8cb3e5ebb9fa6",
+    "databaseSecurityGroupId": "sg-0debc9e0b81b7006f",
+    "operatorSecurityGroupId": "sg-0b38c1c472b27bc8f",
+    "operatorDatabaseSecurityGroupId": "sg-0601caf22a0fbf641"
 }

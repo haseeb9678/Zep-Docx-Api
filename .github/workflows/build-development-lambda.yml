@@ -3,9 +3,6 @@ name: Build development Lambda ZIP
 on:
   workflow_dispatch:
   pull_request:
-    paths:
-      - '.github/workflows/build-development-lambda.yml'
-      - 'scripts/package-lambda.sh'
 
 permissions:
   contents: read
@@ -22,12 +19,23 @@ jobs:
           persist-credentials: false
       - name: Build verified Amazon Linux 2023 ZIP
         run: |
+          set -euo pipefail
           mkdir -p "$RUNNER_TEMP/zep-release"
+          build_image='public.ecr.aws/sam/build-nodejs24.x:1.174.1@sha256:4fc2a90b48a8646d324b535be0ea730833912a52c9700ca73f46fc5c5350f171'
+          {
+            printf 'Commit: %s\nBuild image: %s\n\nSHA-256 build inputs\n' "$GITHUB_SHA" "$build_image"
+            find src prisma assets -type f -print0 | sort -z | xargs -0 sha256sum
+            sha256sum package.json package-lock.json tsconfig.json prisma7.config.ts \
+              aws/rds/development.json aws/rds/us-east-1-bundle.pem aws/rds/initialize.mjs \
+              scripts/package-lambda.sh .github/workflows/build-development-lambda.yml
+          } > "$RUNNER_TEMP/zep-release/RELEASE-SOURCE.txt"
           docker run --rm --platform linux/amd64 --entrypoint /bin/bash \
+            --env ZEP_DOCX_PACKAGE_RUN_TESTS=1 \
             --volume "$GITHUB_WORKSPACE:/src:ro" \
             --volume "$RUNNER_TEMP/zep-release:/release" \
-            public.ecr.aws/sam/build-nodejs24.x:1.174.1@sha256:4fc2a90b48a8646d324b535be0ea730833912a52c9700ca73f46fc5c5350f171 \
-            /src/scripts/package-lambda.sh /release/zep-docx-lambda.zip /release/zep-docx-rds-migrations.tar.gz
+            "$build_image" \
+            /src/scripts/package-lambda.sh /release/zep-docx-lambda.zip /release/zep-docx-rds-migrations.tar.gz \
+            | tee "$RUNNER_TEMP/zep-release/RELEASE-VERIFICATION.txt"
           cd "$RUNNER_TEMP/zep-release"
           sha256sum zep-docx-lambda.zip > SHA256SUMS
           cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
@@ -39,6 +47,8 @@ jobs:
           path: |
             ${{ runner.temp }}/zep-release/zep-docx-lambda.zip
             ${{ runner.temp }}/zep-release/SHA256SUMS
+            ${{ runner.temp }}/zep-release/RELEASE-SOURCE.txt
+            ${{ runner.temp }}/zep-release/RELEASE-VERIFICATION.txt
           if-no-files-found: error
           compression-level: 0
           retention-days: 7

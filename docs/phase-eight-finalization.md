@@ -10,25 +10,12 @@ PDF and audit certificate, writes private storage objects, and verifies their
 size, MIME type, and SHA-256 metadata. In one fenced transaction it creates the
 artifact records, marks the envelope and job complete, and queues final delivery.
 
-The backend remains authoritative. The Next.js app is only a sample client.
+The backend remains authoritative. The Angular app is a replaceable client and
+does not own authorization, signing state, or artifact readiness.
 
 ## Worker
 
-Run a bounded PDF worker batch locally:
-
-```powershell
-npm run worker:pdf
-```
-
-For continuous PDF and notification processing, run the worker separately from the API:
-
-```powershell
-npm run worker:workflow:watch
-```
-
-The Vercel runtime uses signed QStash callbacks to invoke the same PDF
-processing logic by job ID. The reconciliation schedule can recover pending
-PostgreSQL jobs. See [Phase 8.16 deployment](phase-8.16-qstash.md).
+Local Express and Lambda publish jobs to the same SQS queue. The private Lambda worker processes them and periodically reconciles the durable PostgreSQL jobs. See the [AWS runbook](../aws/README.md#background-jobs).
 
 Run a read-only recovery report for envelopes left in
 `FINALIZING` with:
@@ -44,9 +31,31 @@ by the PDF worker. A published artifact with invalid or missing storage bytes is
 reported for storage recovery under its original key. The dry run made no
 database changes. This implementation uses the existing schema and migrations.
 
-The worker uses `PDF_WORKER_CONCURRENT`, `PDF_CLAIM_LEASE_SECONDS`,
-`PDF_WORKER_POLL_INTERVAL_MS`, `PDF_MAX_SOURCE_BYTES`, `PDF_MAX_OUTPUT_BYTES`,
-and `PDF_MAX_PAGES`.
+The source PDF limits are `PDF_MAX_SOURCE_BYTES` (100 MiB maximum) and
+`PDF_MAX_SOURCE_PAGES` (1,000 pages maximum). Upload request validation,
+asynchronous file verification, and finalization use these same limits. The
+worker's separate `PDF_MAX_AUDIT_CERTIFICATE_PAGES` limit defaults to 100;
+source-document page limits do not constrain the audit certificate.
+
+The worker also uses `PDF_WORKER_CONCURRENT`, `PDF_CLAIM_LEASE_SECONDS`,
+`JOB_EXECUTION_BUDGET_SECONDS`, and `PDF_MAX_OUTPUT_BYTES`. Its CDK Lambda
+configuration explicitly sets these values and retains a 1,536 MiB memory
+allocation and 270-second timeout. PDF parsing remains bounded by the source
+byte limit, page limit, and the existing 100,000-object structural check.
+
+A local Node 24 file-verification benchmark used generated one-page PDFs with
+uncompressed whitespace streams. Verification time and cumulative process peak
+RSS were: 1 MiB, 20 ms/94 MiB; 10 MiB, 42 ms/104 MiB; 25 MiB, 104 ms/129 MiB;
+45 MiB, 384 ms/175 MiB; 75 MiB, 663 ms/250 MiB; and 100 MiB,
+876 ms/350 MiB. A separate 100 MiB, 1,000-page low-content PDF validated in
+about 0.8 seconds and rendered in 3.4 seconds, with 293 MiB peak process RSS
+and a 12,742-byte signed output. These synthetic fixtures do not represent
+complex or image-heavy PDFs, Lambda memory, S3/network transfer, or production
+latency; no upload duration was measured.
+
+Page rotation is rejected during upload verification and again in the renderer
+for legacy assets, before any signatures are rendered. Crop-box coordinates
+are honored by the renderer.
 
 The worker never starts from the mutable working document. It resolves the
 immutable revision snapshot and the snapshot source asset.
@@ -222,10 +231,131 @@ sequenceDiagram
 | Recovery | `src/scripts/reconcile-pdf-jobs.ts` reports available time, attempts, lease expiry, failure code, and artifact state. |
 | Sample client | The signing portal, completed-document page, and envelope details use backend readiness. Shared components provide status badges, toast styling, skeletons, and circular loaders. The creator field editor supports keyboard deletion. |
 
-The full server test suite passed 114 tests. Worker fixtures generated real PDF
-bytes and covered checksum verification, stale claims, retries, artifact reuse,
-authorized concurrent downloads, and partial notification failures. The client
-signing suite passed three tests. A browser with fixture API responses verified
-signature submission, automatic PDF readiness, download, and the creator's
-keyboard deletion flow. The database check was read-only. Live storage writes
-and email delivery require running the updated workflow with provider credentials.
+## PDF limit incident and local changes
+
+The original mismatch was that upload verification accepted up to 1,000 pages
+while the renderer defaulted to 100. A 297-page source could therefore become
+verified and signed, then fail only during finalization. Source size/page limits
+are now centralized and applied by upload validation, file verification, and
+the PDF worker. The final output remains capped at 128 MiB, and the audit
+certificate has its own hard 100-page cap. Existing PDF active-content and
+100,000-object checks remain in place.
+
+Finalization errors are classified and logged without source contents or
+credentials. Retry uses the existing revision job and verified artifact
+checkpoints; it does not ask recipients to sign again or overwrite submitted
+evidence. The Angular uploader distinguishes transfer progress from pending
+verification and preserves resume behavior.
+
+PDF-workflow files changed in the current worktree:
+
+- Limits/configuration: `server/src/config/pdf-limits.ts`,
+  `server/src/config/env.ts`, `server/.env.example`,
+  `server/docs/phase-two-apis.md`.
+- Upload/verification/rendering/retry: `server/src/modules/files/`,
+  `server/src/modules/pdf/pdf-renderer.service.ts`,
+  `server/src/workers/file-verification.worker.ts`,
+  `server/src/workers/pdf.worker.ts`,
+  `server/src/modules/finalization/pdf-job-policy.ts`.
+- Regression coverage: the corresponding file-validation, renderer, worker,
+  environment, and finalization tests under `server/src/`.
+- Infrastructure: `server/aws/lib/dev-api-stack.ts` and
+  `server/aws/test/dev-api.test.ts`.
+- Angular upload/finalization UI and tests: `zepdoc/src/app/features/files/`,
+  `zepdoc/src/app/features/documents/pdf-uploader.ts`,
+  `zepdoc/src/app/features/finalization/`,
+  `zepdoc/tests/file-upload.test.mjs`,
+  `zepdoc/tests/document-upload.spec.ts`, and
+  `zepdoc/tests/api.test.mjs`.
+- Runbook: `server/docs/phase-eight-finalization.md`.
+
+## Local verification results
+
+- Backend regression suite: 58 files, 408 tests passed. It was run with
+  `DATABASE_URL` explicitly set to a loopback-only test URL; no local
+  PostgreSQL server was listening, so this verifies the suite without touching
+  RDS but does not substitute for a DB-backed integration run. The initial
+  parallel run had two 5-second timeouts; the uncontended rerun passed.
+- Backend `npm run typecheck` and production `npm run build`: passed. The build
+  regenerated the Prisma client.
+- After adding upload-time and legacy-renderer rotation rejection, the focused
+  file-validation, PDF-renderer, and PDF-worker suites passed (31 tests);
+  backend typecheck and production build passed again. A fresh `npm ci` was
+  blocked by Windows refusing to unlink a locked `esbuild.exe`; dependencies
+  were restored with `npm install`, with `package.json` and `package-lock.json`
+  preserved. A clean-install run remains unverified.
+- Angular `npm test`: 42 tests passed. Two auth-refresh tests initially failed
+  because their mocks still modeled a GraphQL refresh; the mocks now exercise
+  the implemented `/api/auth/refresh` REST response.
+- Playwright upload/wizard browser tests: 11 passed, covering mocked S3 upload,
+  verification retry/cancel behavior, duplicate requests, and 320/390-pixel
+  layouts. These tests do not exercise the live backend or S3.
+- Angular typecheck, production build, and targeted uploader lint: passed. The
+  build reports existing Sass `@import` deprecation warnings.
+- CDK build/assertions: five tests passed, including API/worker PDF limits,
+  memory, timeout, and SQS concurrency. No deployment or infrastructure
+  changes were made.
+- PDF boundary tests cover 100, 101, 297, 1,000, and 1,001 pages, plus
+  corrupted/encrypted/oversized inputs, rotated-page rejection, and
+  retry/checkpoint preservation.
+- Existing local performance measurement: a low-content synthetic 100 MiB,
+  1,000-page PDF took about 0.8 seconds to validate and 3.4 seconds to render,
+  with 293 MiB peak process RSS and a 12,742-byte output. This does not measure
+  upload duration or represent image-heavy/complex PDFs.
+
+No representative real PDF fixtures were found in the checked workspace
+artifact directories. Real-world small, 297-page, image-heavy 50 MiB, and
+near-limit 100 MiB/1,000-page timings and memory therefore remain unverified.
+No live upload, signing, S3 write, completion email, or production document
+retry was performed. The full workflow requires an isolated database, private
+test bucket, and controlled email recipients; production resources must not be
+used for this verification.
+
+## Consolidated pre-deployment checklist
+
+Local PDF finalization work is complete; production verification is pending.
+The owner authorized the reviewed backend-only GitHub release. No Angular
+repository changes are included. Production infrastructure deployment and
+database migrations still require the owner's consolidated approval.
+
+Read-only AWS inspection on 2026-12-24 verified the `zep-docx-dev` profile in
+`us-east-1`. The API is 1,024 MiB/29 seconds; the worker is 1,536 MiB/270
+seconds with SQS batch size 1 and maximum concurrency 2. Neither Lambda has
+explicit PDF-limit environment overrides. The currently deployed package was
+previously found to use 25,000,000 source bytes, 100 pages, and 50,000,000
+output bytes, so production does not yet have the local fix. Both functions
+report the same `CodeSha256`. A read-only download of the worker package
+matched that value when hashed in AWS's Base64 format; the earlier reported
+mismatch was not reproduced. A local reviewed release ZIP was not available
+for provenance comparison.
+
+Read-only migration-ledger verification on 2026-12-24 used the existing SSM
+tunnel and protected `zep_docx_migration` credential. All 27 local migrations
+matched successful ledger entries with no checksum mismatches, missing files,
+pending migrations, or incomplete entries. The guarded
+`20261223120000_cognito_only_accounts` migration is already recorded as applied;
+no database changes were made during this check.
+
+- [x] Run the full backend unit/regression suite with a loopback-only database
+  target: 58 files/408 tests passed. No PostgreSQL listener was available, so
+  a DB-backed integration run remains open; never target RDS from tests.
+- [x] Verify local backend and Angular typechecks/builds, Angular unit tests,
+  and CDK synthesis assertions; see results above.
+- [x] Investigate deployed `CodeSha256` using read-only AWS operations. Compare
+  the eventual reviewed release ZIP and CloudFormation asset before release.
+- [ ] Run DB-backed backend integration and the complete upload/sign/finalize/
+  preview/download/email workflow in an isolated authorized test environment.
+- [ ] Obtain representative non-customer PDFs and measure upload,
+  verification, rendering, peak memory, output size, and failures across small,
+  >100-page, 297-page, image-heavy ~50 MiB, and near-limit cases. Include
+  corrupted, encrypted, and oversized inputs. Do not use production documents.
+- [ ] Before deployment, verify the release artifact and CDK configure API,
+  file verification, and PDF worker for 100 MiB/1,000 source pages, 128 MiB
+  output, and the separate 100-page certificate cap; preserve 1,536 MiB,
+  270-second timeout, and concurrency 2.
+- [ ] After explicit deployment approval, retry the existing failed 297-page
+  envelope. Verify recipients do not sign again and that submitted signatures,
+  revision snapshots, audit history, idempotency, and valid S3 checkpoints are
+  preserved; do not regenerate already-published artifacts.
+- [ ] After that retry, monitor CloudWatch duration, maximum memory, timeouts,
+  sanitized failure classifications, and remaining failures.

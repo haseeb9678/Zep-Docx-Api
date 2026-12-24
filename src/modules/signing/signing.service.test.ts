@@ -6,11 +6,13 @@ const mocks = vi.hoisted(() => ({
     existing: vi.fn(),
     own: vi.fn(),
     submitted: vi.fn(),
+    consent: vi.fn(),
     create: vi.fn(),
     update: vi.fn(),
     signatureUpsert: vi.fn(),
     findAsset: vi.fn(),
     audit: vi.fn(),
+    sharing: vi.fn(),
     storage: vi.fn(),
     transaction: vi.fn(),
     invite: vi.fn(),
@@ -25,6 +27,7 @@ const tx = {
     signingSession: { updateMany: vi.fn() },
     pdfGenerationJob: { upsert: vi.fn() },
     outboxEvent: { create: vi.fn() },
+    auditEvent: { findMany: mocks.sharing },
 };
 vi.mock("../../infrastructure/database/prisma.js", () => ({
     prisma: {
@@ -42,11 +45,11 @@ vi.mock("../finalization/completion-link.js", () => ({ createCompletionAccessTok
 vi.mock("./signing.repository.js", () => ({
     signingRepository: {
         findSessionByCredential: mocks.session,
-        findConsent: vi.fn().mockResolvedValue({ id: "consent" }),
+        findConsent: mocks.consent,
         findAsset: mocks.findAsset,
         findFieldValueIdentities: mocks.existing,
         findFieldValues: mocks.own,
-        findSubmittedOrdinaryValues: mocks.submitted,
+        findSharedSubmittedValues: mocks.submitted,
         findRevisionRecipients: mocks.recipients,
         createAudit: mocks.audit,
     },
@@ -64,7 +67,7 @@ const session = {
     id: "session", envelopeId: "envelope", envelopeRevisionId: revision,
     revisionRecipientId: "rr", recipientId: "mine", revisionRecipient,
     revision: {
-        envelope: { currentRevisionId: revision, status: "SENT", expiresAt: null, signingMode: "SEQUENTIAL" },
+        envelope: { currentRevisionId: revision, status: "SENT", expiresAt: null, signingMode: "SEQUENTIAL", shareSubmittedFields: false },
         snapshot: { fields: [
             { id: ownField, recipientId: "mine", type: "EMAIL", required: true, valueSource: "MANUAL" },
             { id: otherField, recipientId: "theirs", type: "TEXT", configuration: { prefilledValue: "private-config" } },
@@ -81,7 +84,22 @@ describe("recipient field authorization", () => {
         mocks.existing.mockResolvedValue([]);
         mocks.own.mockResolvedValue([]);
         mocks.submitted.mockResolvedValue([]);
+        mocks.consent.mockResolvedValue({ id: "consent" });
+        mocks.sharing.mockResolvedValue([]);
         mocks.transaction.mockImplementation((execute: (client: typeof tx) => unknown) => execute(tx));
+    });
+
+    it("records only this recipient's draft sharing choice for the current revision", async () => {
+        await expect(signingService.setDraftSharing(credential, true)).resolves.toEqual({ shareSavedDrafts: true });
+        expect(mocks.audit).toHaveBeenCalledWith(tx, expect.objectContaining({
+            envelopeRevisionId: revision, actorRecipientId: "mine", entityId: "rr",
+            eventType: "SIGNING_DRAFT_SHARING_GRANTED",
+        }));
+        mocks.sharing.mockResolvedValue([{ actorRecipientId: "mine", eventType: "SIGNING_DRAFT_SHARING_GRANTED", createdAt: new Date() }]);
+        await expect(signingService.setDraftSharing(credential, false)).resolves.toEqual({ shareSavedDrafts: false });
+        expect(mocks.audit).toHaveBeenLastCalledWith(tx, expect.objectContaining({
+            eventType: "SIGNING_DRAFT_SHARING_WITHDRAWN",
+        }));
     });
 
     describe("signature artifact adoption", () => {
@@ -173,15 +191,47 @@ describe("recipient field authorization", () => {
         });
     });
 
-    it("projects only submitted ordinary values for other recipients and omits their configuration and signatures", async () => {
+    it("keeps other fields private until sharing is enabled and the viewer consents", async () => {
+        const allowed = { ...session, revision: { ...session.revision, envelope: { ...session.revision.envelope, shareSubmittedFields: true } } };
+        expect(await signingService.getFields(credential)).toHaveLength(1);
+        mocks.session.mockResolvedValue(allowed);
+        mocks.consent.mockResolvedValueOnce(null);
+        expect(await signingService.getFields(credential)).toHaveLength(1);
+        expect(mocks.submitted).not.toHaveBeenCalled();
+    });
+
+    it("shares submitted ordinary values and verified signature appearances without exposing artifact IDs", async () => {
+        mocks.session.mockResolvedValue({ ...session, revision: { ...session.revision, envelope: { ...session.revision.envelope, shareSubmittedFields: true } } });
+        const owner = { recipientId: "theirs", revisionRecipientId: "other-rr", revisionRecipient: { recipientId: "theirs" } };
+        const artifact = {
+            id: "other-artifact", type: "DRAWN", envelopeRevisionId: revision, revisionRecipientId: "other-rr",
+            asset: { id: "asset", ownerId: null, status: "READY", deletedAt: null, verifiedAt: new Date(),
+                checksum: "verified", mimeType: "image/png", purpose: "SIGNATURE", bucket: "private",
+                objectKey: "assets/signing-recipients/other-rr/sessions/session/verified.png" },
+        };
+        const grant = vi.fn().mockResolvedValue("https://example.com/preview");
+        mocks.storage.mockReturnValue({ createPresignedDownloadUrl: grant });
         mocks.submitted.mockResolvedValue([
-            { fieldId: otherField, recipientId: "theirs", revisionRecipient: { recipientId: "theirs" }, value: "Released value" },
-            { fieldId: otherSignature, recipientId: "theirs", revisionRecipient: { recipientId: "theirs" }, value: "private signature" },
+            { ...owner, fieldId: otherField, value: "Released value" },
+            { ...owner, fieldId: otherSignature, signatureArtifact: artifact },
         ]);
         const result = await signingService.getFields(credential);
         expect(result[1]).toMatchObject({ readOnly: true, assignedToViewer: false, value: "Released value", configuration: null });
-        expect(result[2]).toMatchObject({ value: null, signatureText: null, signaturePreviewUrl: null });
-        expect(mocks.storage).not.toHaveBeenCalled();
+        expect(result[2]).toMatchObject({ readOnly: true, assignedToViewer: false, signatureArtifactId: null, signaturePreviewUrl: "https://example.com/preview" });
+        expect(grant).toHaveBeenCalledOnce();
+        mocks.submitted.mockResolvedValue([{ ...owner, fieldId: otherSignature, signatureArtifact: { ...artifact, revisionRecipientId: "wrong-actor" } }]);
+        expect(await signingService.getFields(credential)).toHaveLength(1);
+        expect(grant).toHaveBeenCalledOnce();
+    });
+
+    it("offers an approver approval and decline without signer permissions", async () => {
+        mocks.session.mockResolvedValue({
+            ...session, revisionRecipient: { ...revisionRecipient, role: "APPROVER" },
+            revision: { ...session.revision, snapshot: { title: "Agreement", document: { name: "agreement.pdf", pageCount: 1 }, fields: [] } },
+        });
+        expect((await signingService.getContext(credential)).permissions).toMatchObject({
+            canView: true, canApprove: true, canDecline: true, canSubmit: false, canEditDraftFields: false,
+        });
     });
 
     it("blocks writing another recipient's field and submitted fields", async () => {

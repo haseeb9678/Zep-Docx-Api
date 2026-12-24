@@ -72,6 +72,7 @@ export const revisionTypeDefs = /* GraphQL */ `
         status: RevisionRecipientStatus!
         invitationEmailStatus: InvitationEmailStatus!
         invitationEmailAcceptedAt: String
+        invitationEmailSuppressionReason: String
         invitationEmailRetryAt: String
         invitedAt: String
         viewedAt: String
@@ -119,11 +120,13 @@ export const revisionTypeDefs = /* GraphQL */ `
         recipientId: ID!
         name: String!
         role: RecipientRole!
+        signingOrder: Int!
         status: RevisionRecipientStatus!
         completedAt: String
     }
 
     type CreatorSigningPreviewField {
+        savedDraft: Boolean!
         fieldId: ID!
         recipientId: ID!
         type: DocumentFieldType!
@@ -145,10 +148,15 @@ export const revisionTypeDefs = /* GraphQL */ `
     }
 
     type CreatorSigningPreview {
+        previewVersion: String!
+        unchanged: Boolean!
+        live: Boolean!
         revisionId: ID!
         revisionNumber: Int!
         sourceAssetId: ID
+        sourceDownloadUrl: String
         envelopeStatus: EnvelopeStatus!
+        signingMode: EnvelopeSigningMode
         recipients: [CreatorSigningPreviewRecipient!]!
         fields: [CreatorSigningPreviewField!]!
     }
@@ -172,7 +180,7 @@ export const revisionTypeDefs = /* GraphQL */ `
     extend type Query {
         envelopeRevisions(envelopeId: ID!, first: Int = 20, after: String): EnvelopeRevisionPage!
         envelopeRevision(envelopeId: ID!, revisionId: ID!): EnvelopeRevisionDetail!
-        creatorSigningPreview(envelopeId: ID!, revisionId: ID!): CreatorSigningPreview!
+        creatorSigningPreview(envelopeId: ID!, revisionId: ID!, knownVersion: String): CreatorSigningPreview!
     }
 
     extend type Mutation {

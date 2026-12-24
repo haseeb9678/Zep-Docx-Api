@@ -5,9 +5,25 @@ const mocks = vi.hoisted(() => ({
         envelopeRevision: { findFirst: vi.fn() },
         finalizationArtifact: { findFirst: vi.fn() },
     },
+    envelopeLock: { lockOwnedEnvelope: vi.fn() },
+    tx: {
+        envelopeRevision: { findFirst: vi.fn() },
+        finalizationArtifact: { findMany: vi.fn() },
+        pdfGenerationJob: { upsert: vi.fn() },
+        auditEvent: { create: vi.fn() },
+    },
     storage: { headObject: vi.fn(), createPresignedDownloadUrl: vi.fn() },
 }));
 
+vi.mock("../../common/envelopes/envelope-lock.js", () => ({
+    lockOwnedEnvelope: mocks.envelopeLock.lockOwnedEnvelope,
+}));
+vi.mock("../../common/idempotency/idempotency.service.js", () => ({
+    executeIdempotentOperation: vi.fn(async ({ execute }: { execute: (tx: typeof mocks.tx) => Promise<unknown> }) => {
+        const result = await execute(mocks.tx) as { responseBody: unknown };
+        return result.responseBody;
+    }),
+}));
 vi.mock("../../config/env.js", () => ({
     env: { STORAGE_DOWNLOAD_URL_TTL_SECONDS: 600, INVITATION_ENCRYPTION_KEY: "a".repeat(64) },
 }));
@@ -59,6 +75,7 @@ const tokenFor = (targetId = signerId) => createCompletionAccessToken({
 describe("issued revision PDF access", () => {
     beforeEach(() => {
         vi.resetAllMocks();
+        mocks.envelopeLock.lockOwnedEnvelope.mockResolvedValue(true);
         mocks.prisma.envelopeRevision.findFirst.mockResolvedValue({
             ...issuedRevision,
             pdfGenerationJob: {
@@ -69,6 +86,10 @@ describe("issued revision PDF access", () => {
             finalizationArtifacts: [artifact, certificateArtifact],
         });
         mocks.prisma.finalizationArtifact.findFirst.mockResolvedValue(artifact);
+        mocks.tx.envelopeRevision.findFirst.mockResolvedValue(null);
+        mocks.tx.finalizationArtifact.findMany.mockResolvedValue([]);
+        mocks.tx.pdfGenerationJob.upsert.mockResolvedValue({ id: "pdf-job" });
+        mocks.tx.auditEvent.create.mockResolvedValue({});
         mocks.storage.headObject.mockResolvedValue({
             contentLength: 413, contentType: "application/pdf", metadata: { checksumsha256: checksum },
         });
@@ -117,5 +138,33 @@ describe("issued revision PDF access", () => {
         await expect(finalizationService.getCompletionArtifactDownloadUrl(tokenFor(), "SIGNED_PDF"))
             .rejects.toMatchObject({ statusCode: 503 });
         expect(mocks.storage.createPresignedDownloadUrl).not.toHaveBeenCalled();
+    });
+
+    it("retries failed finalization for already-completed recipients without changing signing evidence or checkpoints", async () => {
+        const signedCheckpoint = { objectKey: "artifacts/envelopes/checkpoint/signed.pdf" };
+        mocks.tx.envelopeRevision.findFirst.mockResolvedValue({
+            ...issuedRevision,
+            envelope: { creatorId },
+            recipients: [{ id: signerId, role: "SIGNER", status: "COMPLETED" }],
+            pdfGenerationJob: { status: "FAILED", attempts: 3, signedCheckpoint },
+        });
+
+        await expect(finalizationService.retry(creatorId, envelopeId, revisionId, "retry-key"))
+            .resolves.toMatchObject({ status: "PENDING", revisionId });
+
+        expect(mocks.tx.pdfGenerationJob.upsert).toHaveBeenCalledWith(expect.objectContaining({
+            where: { envelopeRevisionId: revisionId },
+            update: expect.objectContaining({ status: "PENDING", attempts: 0 }),
+        }));
+        const update = mocks.tx.pdfGenerationJob.upsert.mock.calls[0][0].update;
+        expect(update).not.toHaveProperty("signedCheckpoint");
+        expect(mocks.tx.envelopeRevision.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+            include: expect.objectContaining({
+                recipients: { select: { role: true, status: true } },
+            }),
+        }));
+        expect(mocks.tx.auditEvent.create).toHaveBeenCalledWith(expect.objectContaining({
+            data: expect.objectContaining({ eventType: "PDF_GENERATION_RETRIED" }),
+        }));
     });
 });

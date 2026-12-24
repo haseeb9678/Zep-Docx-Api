@@ -3,6 +3,10 @@ import { AppError } from
     "../../common/errors/app.error.js";
 
 import { userRepository } from "./user.repository.js";
+import { prisma } from "../../infrastructure/database/prisma.js";
+import { getStorageProvider } from "../../infrastructure/storage/storage.service.js";
+import { logger } from "../../config/logger.js";
+import { userSelect } from "./user.types.js";
 
 import {
     userIdSchema,
@@ -92,9 +96,56 @@ export const userService = {
         const validatedData =
             updateUserProfileSchema.parse(input);
 
-        return userRepository.updateProfile(
-            validatedId,
-            validatedData
-        );
+        if (validatedData.avatarUrl === undefined) {
+            return userRepository.updateProfile(validatedId, validatedData);
+        }
+        const storage = validatedData.avatarUrl ? getStorageProvider() : null;
+        const { avatarUrl, ...names } = validatedData;
+        const { saved, retired } = await prisma.$transaction(async (tx) => {
+            const current = await tx.user.findUnique({
+                where: { id: validatedId, status: "ACTIVE" },
+                select: { avatarUrl: true },
+            });
+            if (!current) throw new AppError("User not found", 404, "NOT_FOUND");
+
+            const assetScope = { ownerId: validatedId, provider: "AWS_S3", purpose: "PROFILE_PHOTO", status: "READY", deletedAt: null } as const;
+            if (avatarUrl) {
+                const asset = await tx.fileAsset.findFirst({
+                    where: { ...assetScope, id: avatarUrl.slice("asset:".length), verifiedAt: { not: null }, checksum: { not: null } },
+                    select: { id: true },
+                });
+                if (!asset) throw new AppError("Profile photo not found", 404, "NOT_FOUND");
+            }
+
+            const saved = await tx.user.update({
+                where: { id: validatedId, status: "ACTIVE", avatarUrl: current.avatarUrl },
+                data: { ...names, avatarUrl },
+                select: userSelect,
+            });
+            const retired = current.avatarUrl?.startsWith("asset:") && current.avatarUrl !== avatarUrl
+                ? await tx.fileAsset.findFirst({
+                    where: { ...assetScope, id: current.avatarUrl.slice("asset:".length) },
+                    select: { id: true, bucket: true, objectKey: true },
+                })
+                : null;
+            if (retired) {
+                await tx.fileAsset.update({
+                    where: { id: retired.id },
+                    data: { status: "DELETED", deletedAt: new Date() },
+                });
+            }
+            return { saved, retired };
+        }, { isolationLevel: "Serializable" });
+
+        if (retired) {
+            try {
+                await (storage ?? getStorageProvider()).deleteObject({
+                    bucket: retired.bucket, key: retired.objectKey, signal: AbortSignal.timeout(3_000),
+                });
+            } catch {
+                logger.warn({ assetId: retired.id }, "Could not remove retired profile photo");
+            }
+        }
+        return saved;
     },
 };

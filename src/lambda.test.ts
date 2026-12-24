@@ -1,17 +1,11 @@
-import { createHash } from "node:crypto";
-import type { APIGatewayProxyEventV2, Context } from "aws-lambda";
-import { SignJWT } from "jose";
+import type { APIGatewayProxyEvent, Context } from "aws-lambda";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
-import { hashRefreshToken } from "./common/security/token.js";
 import { env } from "./config/env.js";
 import { initializeGraphQL } from "./graphql/express.js";
 import { prisma } from "./infrastructure/database/prisma.js";
-import { handleJob } from "./infrastructure/jobs/job-handlers.js";
 import { createLambdaHandler } from "./lambda.js";
 import fullApplication from "./app.js";
-import { authRepository } from "./modules/auth/auth.repository.js";
-import { authService } from "./modules/auth/auth.service.js";
 
 vi.mock("./config/env.js", async (importOriginal) => {
     const original = await importOriginal<typeof import("./config/env.js")>();
@@ -20,21 +14,14 @@ vi.mock("./config/env.js", async (importOriginal) => {
         env: original.envSchema.parse({
             NODE_ENV: "test",
             DATABASE_URL: "postgresql://fixture:fixture@127.0.0.1:1/zep_lambda_test",
-            JWT_SECRET: "a".repeat(128),
+            COGNITO_USER_POOL_ID: "us-east-1_TestPool",
+            COGNITO_CLIENT_ID: "TestClient",
+            COGNITO_CLIENT_SECRET: "fixture-cognito-client-secret",
+            COGNITO_RATE_LIMIT_KEY: "fixture-cognito-rate-limit-key-for-tests",
             CLIENT_URL: "https://frontend.example.test",
             CORS_ALLOWED_ORIGINS: "https://frontend.example.test",
-            COOKIE_SAMESITE: "none",
-            COOKIE_SECURE: "true",
             TRUST_PROXY_HOPS: 0,
             EMAIL_PROVIDER: "none",
-            JOB_PROVIDER: "qstash",
-            PUBLIC_BACKEND_URL: "https://api.example.test",
-            QSTASH_TOKEN: "fixture-transport",
-            QSTASH_CURRENT_SIGNING_KEY: "fixture-current-key",
-            QSTASH_NEXT_SIGNING_KEY: "fixture-next-key",
-            GITHUB_CLIENT_ID: "fixture-id",
-            GITHUB_CLIENT_SECRET: "fixture-oauth-secret",
-            GITHUB_REDIRECT_URI: "https://api.example.test/auth/github/callback",
         }),
     };
 });
@@ -42,8 +29,6 @@ vi.mock("./config/env.js", async (importOriginal) => {
 vi.mock("./infrastructure/database/prisma.js", () => ({
     prisma: { user: { findUnique: vi.fn() }, authSession: { findUnique: vi.fn() } },
 }));
-
-vi.mock("./infrastructure/jobs/job-handlers.js", () => ({ handleJob: vi.fn() }));
 
 const binary = Buffer.from([0x25, 0x50, 0x44, 0x46, 0x0a, 0x00, 0xff]);
 const handler = createLambdaHandler(fullApplication);
@@ -54,6 +39,7 @@ vi.mock("./modules/health/health.routes.js", async (importOriginal) => {
     const { healthRouter } = await importOriginal<typeof import("./modules/health/health.routes.js")>();
     healthRouter.get("/adapter-fixture", (req, res) => {
         res.set("X-Fixture-Client-IP", req.ip ?? "");
+        res.set("X-Fixture-Query", JSON.stringify(req.query));
         res.appendHeader("Set-Cookie", "one=1; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/");
         res.appendHeader("Set-Cookie", "two=2; HttpOnly; Path=/");
         res.type("application/pdf").send(binary);
@@ -80,35 +66,51 @@ const lambdaContext: Context = {
 async function invoke(
     method: string,
     path: string,
-    options: Pick<APIGatewayProxyEventV2, "body" | "cookies" | "headers"> & {
+    options: {
+        body?: string;
+        cookies?: string[];
+        headers?: APIGatewayProxyEvent["headers"];
         rawQueryString?: string;
+        multiValueQueryStringParameters?: APIGatewayProxyEvent["multiValueQueryStringParameters"];
         isBase64Encoded?: boolean;
-    } = { headers: {} },
+        stagePrefixed?: boolean;
+    } = {},
 ) {
-    const event: APIGatewayProxyEventV2 = {
-        version: "2.0",
-        routeKey: "$default",
-        rawPath: path,
-        rawQueryString: options.rawQueryString ?? "",
+    const resource = path === "/" ? "/" : "/{proxy+}";
+    const event: APIGatewayProxyEvent = {
+        resource,
+        path: options.stagePrefixed ? `/production${path}` : path,
+        httpMethod: method,
+        pathParameters: path === "/" ? null : { proxy: path.slice(1) },
+        stageVariables: null,
+        queryStringParameters: options.rawQueryString ? Object.fromEntries(new URLSearchParams(options.rawQueryString)) : null,
+        multiValueQueryStringParameters: options.multiValueQueryStringParameters ?? null,
         headers: { host: "api.example.test", "x-forwarded-proto": "https", ...options.headers },
-        cookies: options.cookies,
-        body: options.body,
+        multiValueHeaders: options.cookies ? { Cookie: options.cookies } : {},
+        body: options.body ?? null,
         isBase64Encoded: options.isBase64Encoded ?? false,
         requestContext: {
+            authorizer: undefined,
             accountId: "123456789012",
             apiId: "api-fixture",
-            domainName: "api.example.test",
-            domainPrefix: "api",
-            http: { method, path, protocol: "HTTP/1.1", sourceIp, userAgent: "lambda-fixture" },
+            stage: "production",
+            protocol: "HTTP/1.1",
             requestId: "gateway-request-fixture",
-            routeKey: "$default",
-            stage: "$default",
-            time: "17/Dec/2026:12:00:00 +0000",
-            timeEpoch: 1797508800000,
+            requestTimeEpoch: 1797508800000,
+            httpMethod: method,
+            path: options.stagePrefixed ? `/production${path}` : "/production" + path,
+            resourceId: "route-fixture",
+            resourcePath: resource,
+            identity: {
+                sourceIp: sourceIp, userAgent: "lambda-fixture", accountId: null, apiKey: null, apiKeyId: null,
+                caller: null, cognitoAuthenticationProvider: null, cognitoAuthenticationType: null,
+                cognitoIdentityId: null, cognitoIdentityPoolId: null, principalOrgId: null, user: null,
+                userArn: null, accessKey: null, clientCert: null,
+            },
         },
     };
-    const response = await handler(event, lambdaContext, vi.fn());
-    if (!response) throw new Error("Expected an HTTP API v2 response");
+    const response = await handler(event, lambdaContext);
+    if (!response) throw new Error("Expected an REST API v1 response");
     return response;
 }
 
@@ -121,7 +123,33 @@ const graphql = (query: string, headers = {}, cookies?: string[]) => invoke("POS
 afterEach(() => vi.restoreAllMocks());
 afterAll(async () => (await initializeGraphQL()).stop());
 
-describe("Lambda HTTP API v2 handler", () => {
+describe("Lambda REST API v1 handler", () => {
+    it("uses the Promise-based two-argument Lambda runtime contract and strips the production stage prefix", async () => {
+        expect(handler.length).toBe(2);
+        const event = {
+            resource: "/{proxy+}",
+            path: "/production/health",
+            httpMethod: "GET",
+            pathParameters: null,
+            stageVariables: null,
+            queryStringParameters: null,
+            multiValueQueryStringParameters: null,
+            headers: { host: "api.example.test" },
+            multiValueHeaders: {},
+            body: null,
+            isBase64Encoded: false,
+            requestContext: {
+                stage: "production",
+                path: "/production/health",
+                identity: { sourceIp },
+            },
+        } as unknown as APIGatewayProxyEvent;
+        const pending = handler(event, lambdaContext);
+        expect(pending).toBeInstanceOf(Promise);
+        expect((await pending).statusCode).toBe(200);
+        expect((await invoke("GET", "/health", { stagePrefixed: true })).statusCode).toBe(200);
+    });
+
     it("keeps the REST health and error contracts with per-request correlation IDs", async () => {
         const health = await invoke("GET", "/health");
         expect(health.statusCode).toBe(200);
@@ -131,8 +159,8 @@ describe("Lambda HTTP API v2 handler", () => {
             message: "Zep Docx server is running successfully",
             data: { uptime: expect.any(Number), timestamp: expect.any(String) },
         });
-        expect(health.headers?.["x-content-type-options"]).toBe("nosniff");
-        expect(health.headers?.["x-request-id"]).toEqual(expect.any(String));
+        expect(health.multiValueHeaders?.["x-content-type-options"]?.[0]).toBe("nosniff");
+        expect(health.multiValueHeaders?.["x-request-id"]?.[0]).toEqual(expect.any(String));
 
         const missing = await invoke("GET", "/missing");
         expect(missing.statusCode).toBe(404);
@@ -141,54 +169,8 @@ describe("Lambda HTTP API v2 handler", () => {
             message: "Requested route not found",
             error: { code: "NOT_FOUND" },
         });
-        expect(missing.headers?.["x-request-id"]).toEqual(expect.any(String));
-        expect(missing.headers?.["x-request-id"]).not.toBe(health.headers?.["x-request-id"]);
-    });
-
-    it("serves GraphQL and validates bearer tokens and refresh cookies on warm invocations", async () => {
-        const health = await graphql("{ health { success } }");
-        expect(health.statusCode, health.body).toBe(200);
-        expect(JSON.parse(health.body!)).toEqual({ data: { health: { success: true } } });
-
-        const now = new Date();
-        const user = {
-            id: "384b37c5-0526-4807-8196-2858557247fa",
-            email: "user@example.test", firstName: "Test", lastName: null, avatarUrl: null,
-            role: "USER" as const, status: "ACTIVE" as const, emailVerifiedAt: now,
-            lastLoginAt: null, createdAt: now, updatedAt: now,
-        };
-        const sessionId = "48035490-7808-4fba-8168-3423be950af1";
-        const rotate = vi.spyOn(authRepository, "rotateRefreshToken").mockResolvedValue({
-            replayed: false, invalid: false, sessionId, user,
-        });
-        vi.mocked(prisma.user.findUnique).mockResolvedValue(user);
-        vi.mocked(prisma.authSession.findUnique).mockResolvedValue({
-            id: sessionId, userId: user.id, refresh_token_hash: "fixture-hash", revoked_at: null,
-            expires_at: new Date(now.getTime() + 60_000), absolute_expires_at: new Date(now.getTime() + 120_000),
-            ip_address: null, user_agent: null, created_at: now, updated_at: now,
-        });
-
-        const refresh = await graphql("mutation { refreshToken { accessToken } }", { origin: env.CLIENT_URL }, [
-            "preferences=fixture",
-            `${env.COOKIE_NAME}=fixture-refresh`,
-        ]);
-        const result = JSON.parse(refresh.body!);
-        expect(result).toMatchObject({ data: { refreshToken: { accessToken: expect.any(String) } } });
-        expect(rotate).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-            oldTokenHash: hashRefreshToken("fixture-refresh"),
-        }));
-        expect(refresh.cookies).toEqual([expect.stringMatching(/HttpOnly; Expires=.+; Path=\/; SameSite=None; Secure/)]);
-        expect(refresh.headers?.["access-control-allow-credentials"]).toBe("true");
-
-        const authorized = await graphql("{ workspaceRole }", {
-            authorization: `Bearer ${result.data.refreshToken.accessToken}`,
-        });
-        expect(JSON.parse(authorized.body!)).toEqual({ data: { workspaceRole: "USER" } });
-
-        const denied = await graphql("{ workspaceRole }");
-        expect(JSON.parse(denied.body!)).toMatchObject({
-            errors: [{ extensions: { code: "UNAUTHENTICATED" } }],
-        });
+        expect(missing.multiValueHeaders?.["x-request-id"]?.[0]).toEqual(expect.any(String));
+        expect(missing.multiValueHeaders?.["x-request-id"]?.[0]).not.toBe(health.multiValueHeaders?.["x-request-id"]?.[0]);
     });
 
     it("keeps credentialed CORS and denies unapproved origins", async () => {
@@ -200,13 +182,13 @@ describe("Lambda HTTP API v2 handler", () => {
         });
         const allowed = await preflight(env.CLIENT_URL);
         expect(allowed.statusCode).toBe(204);
-        expect(allowed.headers?.["access-control-allow-origin"]).toBe(env.CLIENT_URL);
-        expect(allowed.headers?.["access-control-allow-credentials"]).toBe("true");
-        expect(allowed.headers?.vary).toContain("Origin");
+        expect(allowed.multiValueHeaders?.["access-control-allow-origin"]?.[0]).toBe(env.CLIENT_URL);
+        expect(allowed.multiValueHeaders?.["access-control-allow-credentials"]?.[0]).toBe("true");
+        expect(allowed.multiValueHeaders?.vary?.[0]).toContain("Origin");
 
         const denied = await preflight("https://unapproved.example.test");
         expect(denied.statusCode).toBe(403);
-        expect(denied.headers?.["access-control-allow-origin"]).toBeUndefined();
+        expect(denied.multiValueHeaders?.["access-control-allow-origin"]?.[0]).toBeUndefined();
     });
 
     it("keeps the existing JSON parser errors and size limit", async () => {
@@ -220,49 +202,19 @@ describe("Lambda HTTP API v2 handler", () => {
         expect(JSON.parse(oversized.body!)).toMatchObject({ error: { code: "PAYLOAD_TOO_LARGE" } });
     });
 
-    it("passes through an OAuth redirect with the registered callback and signed state", async () => {
-        const response = await invoke("GET", "/auth/github");
-        expect(response.statusCode).toBe(302);
-        const location = new URL(String(response.headers?.location));
-        expect(location.origin + location.pathname).toBe("https://github.com/login/oauth/authorize");
-        expect(location.searchParams.get("redirect_uri")).toBe(env.GITHUB_REDIRECT_URI);
-        const state = location.searchParams.get("state");
-        expect(state).toMatch(/^.+\..+\..+$/);
-
-        vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
-            switch (String(input)) {
-                case "https://github.com/login/oauth/access_token":
-                    return Response.json({ access_token: "fixture-access" });
-                case "https://api.github.com/user":
-                    return Response.json({ id: 1, email: "oauth@example.test", login: "fixture" });
-                default:
-                    throw new Error("Unexpected OAuth provider request");
-            }
-        });
-        vi.spyOn(authService, "authenticateOAuth").mockResolvedValue({
-            accessToken: "fixture-access", emailDeliveryStatus: "NOT_SENT",
-            user: {
-                id: "fixture-user", email: "oauth@example.test", firstName: "Test", lastName: null,
-                avatarUrl: null, role: "USER", status: "ACTIVE", emailVerified: true,
-            },
-        });
-        const callback = await invoke("GET", "/auth/github/callback", {
-            headers: {},
-            rawQueryString: new URLSearchParams({ code: "fixture-code", state: state! }).toString(),
-        });
-        expect(callback.statusCode).toBe(302);
-        expect(callback.headers?.location).toBe(`${env.CLIENT_URL}/oauth/callback?status=success`);
-    });
-
     it("maps the gateway client IP, multiple cookies and binary bytes", async () => {
         const response = await invoke("GET", "/health/adapter-fixture", {
             headers: { "x-forwarded-for": "198.51.100.7" },
+            rawQueryString: "tag=single&keep=yes",
+            multiValueQueryStringParameters: { tag: ["one", "x&y"] },
         });
         expect(response.statusCode).toBe(200);
-        expect(response.headers?.["x-fixture-client-ip"]).toBe(sourceIp);
-        expect(response.headers?.["content-type"]).toBe("application/pdf");
-        expect(response.headers?.["set-cookie"]).toBeUndefined();
-        expect(response.cookies).toEqual([
+        expect(response.multiValueHeaders?.["x-fixture-client-ip"]?.[0]).toBe(sourceIp);
+        expect(JSON.parse(String(response.multiValueHeaders?.["x-fixture-query"]?.[0] ?? "{}"))).toEqual({
+            tag: ["one", "x&y"], keep: "yes",
+        });
+        expect(response.multiValueHeaders?.["content-type"]?.[0]).toBe("application/pdf");
+        expect(response.multiValueHeaders?.["set-cookie"]).toEqual([
             "one=1; Expires=Thu, 01 Jan 1970 00:00:00 GMT; Path=/",
             "two=2; HttpOnly; Path=/",
         ]);
@@ -270,23 +222,8 @@ describe("Lambda HTTP API v2 handler", () => {
         expect(Buffer.from(response.body!, "base64")).toEqual(binary);
     });
 
-    it("preserves signed QStash request bytes in both v2 encodings", async () => {
-        const path = "/api/internal/jobs/pdf";
-        const job = { version: 1, type: "PDF", jobId: "384b37c5-0526-4807-8196-2858557247fa" };
-        const body = JSON.stringify(job, null, 2) + "\n";
-        const signature = await new SignJWT({
-            body: createHash("sha256").update(body).digest("base64url"),
-        }).setProtectedHeader({ alg: "HS256" })
-            .setIssuer("Upstash").setSubject(env.PUBLIC_BACKEND_URL! + path).setExpirationTime("2m")
-            .sign(new TextEncoder().encode(env.QSTASH_CURRENT_SIGNING_KEY!));
-        const headers = { "content-type": "application/json", "upstash-signature": signature };
-
-        expect((await invoke("POST", path, { headers, body })).statusCode).toBe(204);
-        expect((await invoke("POST", path, {
-            headers, body: Buffer.from(body).toString("base64"), isBase64Encoded: true,
-        })).statusCode).toBe(204);
-        expect((await invoke("POST", path, { headers, body: JSON.stringify(job) })).statusCode).toBe(401);
-        expect(handleJob).toHaveBeenCalledTimes(2);
-        expect(handleJob).toHaveBeenCalledWith(expect.anything(), job);
+    it("keeps worker callbacks off the public API", async () => {
+        const target = "/api/internal/jobs/pdf";
+        expect((await invoke("POST", target, { body: "{}" })).statusCode).toBe(404);
     });
 });

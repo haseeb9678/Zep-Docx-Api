@@ -64,6 +64,7 @@ export const toEnvelopeView = (envelope: EnvelopeSummary): EnvelopeView => ({
     message: envelope.message,
     status: envelope.status,
     signingMode: envelope.signingMode,
+    shareSubmittedFields: envelope.shareSubmittedFields,
     configurationVersion: envelope.configurationVersion,
     structuralVersion: envelope.structuralVersion,
     issuedConfigurationVersion: envelope.issuedConfigurationVersion,

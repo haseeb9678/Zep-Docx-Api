@@ -1,3 +1,4 @@
+import { dispatchFileVerifications } from "../../workers/file-verification.worker.js";
 import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
 import type { JobDispatchScope } from "../../common/jobs/job-dispatch.js";
@@ -5,14 +6,16 @@ import { prisma } from "../database/prisma.js";
 import type { QueueProvider } from "./job-message.js";
 
 export const EMAIL_EVENT_TYPES = [
-    "SIGNING_INVITATION_REQUESTED", "ENVELOPE_FINALIZED", "RECIPIENT_ACTION_COMPLETED", "ACCOUNT_EMAIL_REQUESTED",
+    "SIGNING_INVITATION_REQUESTED", "ENVELOPE_FINALIZED", "RECIPIENT_ACTION_COMPLETED",
 ];
 
 const DISPATCH_BATCH = 12;
-const DISPATCH_VISIBILITY_MS = 10 * 60_000;
+const DISPATCH_VISIBILITY_MS = 30 * 60_000;
 const ordering = [{ availableAt: "asc" }, { createdAt: "asc" }, { id: "asc" }] as const;
 
 export const dispatchDueJobs = async (queue: QueueProvider, scope?: JobDispatchScope) => {
+    if (scope && "fileJobId" in scope) return dispatchFileVerifications(queue, scope.fileJobId);
+    const files = scope ? { published: 0, failed: 0 } : await dispatchFileVerifications(queue);
     const now = new Date();
     const cutoff = new Date(now.getTime() - DISPATCH_VISIBILITY_MS);
     // In PENDING, lockedAt records the last dispatch reservation. Execution ownership still requires a lock token.
@@ -27,7 +30,7 @@ export const dispatchDueJobs = async (queue: QueueProvider, scope?: JobDispatchS
     };
     const envelope = scope && "envelopeId" in scope ? { envelopeId: scope.envelopeId } : {};
     const email = {
-        ...due, ...envelope, eventType: { in: EMAIL_EVENT_TYPES }, attempts: { lt: env.OUTBOX_MAX_ATTEMPTS },
+        ...due, ...envelope, eventType: { in: EMAIL_EVENT_TYPES }, aggregateType: "EnvelopeRevision", attempts: { lt: env.OUTBOX_MAX_ATTEMPTS },
         ...(scope && "emailId" in scope ? { id: scope.emailId } : {}),
     };
     const pdf = { ...due, ...envelope, attempts: { lt: prisma.pdfGenerationJob.fields.maxAttempts } };
@@ -52,8 +55,8 @@ export const dispatchDueJobs = async (queue: QueueProvider, scope?: JobDispatchS
             release: () => prisma.outboxEvent.updateMany({ where: { id: row.id, lockedAt: now }, data: { lockedAt: row.lockedAt } }),
         })),
     ];
-    let published = 0;
-    let failed = 0;
+    let published = files.published;
+    let failed = files.failed;
     const deadline = Date.now() + (scope ? 5_000 : 25_000);
     for (let offset = 0; offset < candidates.length; offset += 4) {
         if (Date.now() >= deadline) break;

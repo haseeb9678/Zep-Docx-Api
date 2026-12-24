@@ -9,15 +9,15 @@ const mocks = vi.hoisted(() => {
         recipient: { createMany: vi.fn() },
         documentField: { createMany: vi.fn() },
         template: { update: vi.fn() },
-        templateDocument: { create: vi.fn(), findUnique: vi.fn() },
+        templateDocument: { create: vi.fn(), findUnique: vi.fn(), upsert: vi.fn() },
         templateRecipient: { create: vi.fn(), findFirst: vi.fn(), update: vi.fn() },
         templateField: { create: vi.fn(), count: vi.fn(), updateMany: vi.fn() },
     };
     return {
         tx,
-        prisma: { $transaction: vi.fn() },
+        prisma: { $transaction: vi.fn(), fileAsset: { findFirst: vi.fn() } },
         repository: {
-            findOwnedInTransaction: vi.fn(), findDocument: vi.fn(), findRecipients: vi.fn(),
+            findOwned: vi.fn(), findOwnedInTransaction: vi.fn(), findDocument: vi.fn(), findRecipients: vi.fn(),
             findFields: vi.fn(), createAudit: vi.fn(), update: vi.fn(), create: vi.fn(),
         },
     };
@@ -59,7 +59,7 @@ const input = {
     templateId, title: "Alice's agreement", expectedConfigurationVersion: 4,
     recipientAssignments: [
         { templateRecipientId: signer, name: "Alice", email: "ALICE@example.test" },
-        { templateRecipientId: approver, name: "Bob", email: "alice@example.test" },
+        { templateRecipientId: approver, name: "Bob", email: "bob@example.test" },
     ],
 };
 const key = "template-conversion-test-key";
@@ -91,6 +91,34 @@ beforeEach(() => {
 });
 
 describe("template preparation", () => {
+    it("only clears template fields when replacement is confirmed against the current version", async () => {
+        const replacementId = "10000000-0000-4000-8000-000000000014";
+        mocks.repository.findOwned.mockResolvedValue(template);
+        mocks.prisma.fileAsset.findFirst.mockResolvedValue({ ...document.sourceAsset, originalFilename: "Replacement.pdf" });
+        mocks.tx.templateDocument.findUnique.mockResolvedValue(document);
+        mocks.tx.templateField.count.mockResolvedValue(1);
+        mocks.tx.templateDocument.upsert.mockResolvedValue({ ...document, sourceAssetId: replacementId });
+
+        await expect(templateService.attachDocument(owner, templateId, { sourceAssetId: replacementId }))
+            .rejects.toMatchObject({ statusCode: 409 });
+        await expect(templateService.attachDocument(owner, templateId, {
+            sourceAssetId: replacementId, clearFields: true, expectedConfigurationVersion: 3,
+        })).rejects.toMatchObject({ statusCode: 409 });
+        expect(mocks.tx.templateField.updateMany).not.toHaveBeenCalled();
+        expect(mocks.tx.templateDocument.upsert).not.toHaveBeenCalled();
+
+        await expect(templateService.attachDocument(owner, templateId, {
+            sourceAssetId: replacementId, clearFields: true, expectedConfigurationVersion: 4,
+        })).resolves.toMatchObject({ sourceAssetId: replacementId });
+        expect(mocks.tx.templateField.updateMany).toHaveBeenCalledExactlyOnceWith({
+            where: { templateId, deletedAt: null }, data: { deletedAt: expect.any(Date) },
+        });
+        expect(mocks.tx.templateDocument.upsert).toHaveBeenCalledOnce();
+        expect(mocks.tx.template.update).toHaveBeenCalledWith(expect.objectContaining({
+            data: { configurationVersion: { increment: 1 }, structuralVersion: { increment: 1 } },
+        }));
+    });
+
     it("creates a template as a draft and audits its creation", async () => {
         mocks.repository.create.mockResolvedValue({ ...template, description: null, status: "DRAFT" });
         await expect(templateService.createTemplate(owner, { name: "Employment Agreement", subject: template.subject }, key))
@@ -193,7 +221,7 @@ describe("template conversion", () => {
         expect(mocks.tx.document.create).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ sourceAssetId: assetId }) }));
         const [alice, bob] = mocks.tx.recipient.createMany.mock.calls[0][0].data;
         expect(alice).toMatchObject({ name: "Alice", email: "alice@example.test", status: "PENDING", signingOrder: 1, colorIndex: 0 });
-        expect(bob).toMatchObject({ name: "Bob", email: "alice@example.test", status: "PENDING", signingOrder: 2, colorIndex: 1 });
+        expect(bob).toMatchObject({ name: "Bob", email: "bob@example.test", status: "PENDING", signingOrder: 2, colorIndex: 1 });
         expect(alice.id).not.toBe(signer);
         expect(mocks.tx.documentField.createMany).toHaveBeenCalledWith({ data: [
             expect.objectContaining({ recipientId: alice.id, x: 0.2, y: 0.25 }),
@@ -205,6 +233,23 @@ describe("template conversion", () => {
         expect(mocks.repository.createAudit).toHaveBeenCalledExactlyOnceWith(mocks.tx, expect.objectContaining({
             eventType: "ENVELOPE_CREATED_FROM_TEMPLATE", metadata: { templateId, configurationVersion: 4 },
         }));
+    });
+
+    it("applies the requested signing order only to the independent envelope", async () => {
+        await templateService.createEnvelopeFromTemplate(owner, { ...input, signingOrder: [approver, signer] }, key);
+        expect(mocks.tx.recipient.createMany.mock.calls[0][0].data).toMatchObject([
+            { name: "Alice", signingOrder: 2 }, { name: "Bob", signingOrder: 1 },
+        ]);
+        expect(mocks.tx.templateRecipient.update).not.toHaveBeenCalled();
+    });
+
+    it("rejects incomplete signing orders and overrides on parallel templates", async () => {
+        await expect(templateService.createEnvelopeFromTemplate(owner, { ...input, signingOrder: [signer] }, key))
+            .rejects.toMatchObject({ code: "BAD_USER_INPUT" });
+        mocks.repository.findOwnedInTransaction.mockResolvedValue({ ...template, signingMode: "PARALLEL" });
+        await expect(templateService.createEnvelopeFromTemplate(owner, { ...input, signingOrder: [approver, signer] }, key))
+            .rejects.toMatchObject({ code: "BAD_USER_INPUT" });
+        expect(mocks.tx.envelope.create).not.toHaveBeenCalled();
     });
 
     it("creates independent drafts for deliberate reuse with different recipients", async () => {
@@ -242,6 +287,10 @@ describe("template conversion", () => {
         await expect(templateService.createEnvelopeFromTemplate(owner, { ...input, recipientAssignments: [first, { ...second, templateRecipientId: contactId }] }, key))
             .rejects.toMatchObject({ statusCode: 400 });
         await expect(templateService.createEnvelopeFromTemplate(owner, { ...input, recipientAssignments: [first, first] }, key)).rejects.toThrow();
+        await expect(templateService.createEnvelopeFromTemplate(owner, {
+            ...input,
+            recipientAssignments: [first, { ...second, email: ` ${first.email.toUpperCase()} ` }],
+        }, key)).rejects.toThrow("Assign a different email to each placeholder");
         expect(mocks.tx.envelope.create).not.toHaveBeenCalled();
     });
 
