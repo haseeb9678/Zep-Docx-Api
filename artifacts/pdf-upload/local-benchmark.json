@@ -1,0 +1,49 @@
+{
+  "measuredAt": "2026-12-24T08:35:09.455Z",
+  "node": "v24.19.0",
+  "scope": "Local generated one-page PDFs with uncompressed whitespace content. Real hashing, bounded stream read and PDF parsing; mocked AWS and database. RSS is cumulative process high-water, not Lambda peak. No live latency or throughput measured.",
+  "results": [
+    {
+      "mib": 1,
+      "localVerificationMs": 20,
+      "sourceGetCount": 1,
+      "networkBytesSimulated": 1048576,
+      "processPeakRssMiB": 94
+    },
+    {
+      "mib": 10,
+      "localVerificationMs": 42,
+      "sourceGetCount": 1,
+      "networkBytesSimulated": 10485760,
+      "processPeakRssMiB": 104
+    },
+    {
+      "mib": 25,
+      "localVerificationMs": 104,
+      "sourceGetCount": 1,
+      "networkBytesSimulated": 26214400,
+      "processPeakRssMiB": 129
+    },
+    {
+      "mib": 45,
+      "localVerificationMs": 384,
+      "sourceGetCount": 1,
+      "networkBytesSimulated": 47185920,
+      "processPeakRssMiB": 175
+    },
+    {
+      "mib": 75,
+      "localVerificationMs": 663,
+      "sourceGetCount": 1,
+      "networkBytesSimulated": 78643200,
+      "processPeakRssMiB": 250
+    },
+    {
+      "mib": 100,
+      "localVerificationMs": 876,
+      "sourceGetCount": 1,
+      "networkBytesSimulated": 104857600,
+      "processPeakRssMiB": 350
+    }
+  ]
+}
