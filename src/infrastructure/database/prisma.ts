@@ -46,6 +46,7 @@ const adapter = new PrismaPg(pool);
 // Shared Prisma Client instance
 export const prisma = new PrismaClient({
     adapter,
+    ...(env.NODE_ENV === "development" && { transactionOptions: { maxWait: 10_000 } }),
     log: env.PERFORMANCE_LOG_SAMPLE_RATE > 0 ? [{ emit: "event", level: "query" }] : [],
 });
 

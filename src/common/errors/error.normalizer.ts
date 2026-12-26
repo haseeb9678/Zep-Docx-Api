@@ -69,6 +69,16 @@ export const normalizeError = (error: unknown): AppError => {
                     409,
                     "CONFLICT"
                 );
+
+            case "P2028":
+                if (/unable to start a transaction in the given time|expired transaction/i.test(error.message)) {
+                    return new AppError(
+                        "Database transaction timed out. Please retry.",
+                        503,
+                        "SERVICE_UNAVAILABLE"
+                    );
+                }
+                break;
         }
     }
 

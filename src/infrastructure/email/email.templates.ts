@@ -113,9 +113,8 @@ const intro = (name: string, message: string) => displayName(name) ? "Hi " + dis
 function privateActionUrl(config: EmailTemplateConfig, value: string, purpose: "sign" | "completed"): string {
     const href = documentEmailUrl(config, value, purpose);
     const url = new URL(href);
-    const authorizedLocalLink = config.allowLocalSigningLinks === true && url.origin === "http://localhost:4200";
-    if (process.env.NODE_ENV === "production" && !authorizedLocalLink &&
-        (url.protocol !== "https:" || /^(?:localhost|.+\.localhost|127(?:\.\d+){3}|\[::1\])$/i.test(url.hostname))) {
+    if (process.env.NODE_ENV === "production" &&
+        /^(?:localhost|.+\.localhost|127(?:\.\d+){3}|\[::1\])$/i.test(url.hostname)) {
         throw new InvalidEmailLinkError();
     }
     return href;

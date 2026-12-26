@@ -81,7 +81,7 @@ export const createEmailService = (
             const message: EmailMessage = {
                 to,
                 ...rendered,
-                ...(storedTemplate && !config.allowLocalSigningLinks && { storedTemplate }),
+                ...(storedTemplate && !config.preferRenderedEmail && { storedTemplate }),
                 idempotencyKey: idempotencyKey ?? randomUUID(),
             };
             const started = performance.now();
@@ -134,6 +134,13 @@ export const createEmailService = (
 
     return {
         ensureAvailable,
+        verifySesDelivery() {
+            return send("success@simulator.amazonses.com", () => ({
+                subject: "Zep docx worker verification",
+                text: "Synthetic delivery check.",
+                html: "<p>Synthetic delivery check.</p>",
+            }));
+        },
         sendWelcomeEmail(to: string, firstName: string, key?: string) {
             return send(to, () => renderWelcomeEmail(config, { firstName }), key);
         },

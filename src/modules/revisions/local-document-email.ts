@@ -1,12 +1,14 @@
 import { env } from "../../config/env.js";
 import { AppError } from "../../common/errors/app.error.js";
+import { isLoopbackFrontend } from "../../config/frontend-url.js";
 import type { Prisma } from "../../generated/prisma/client.js";
 
-export const localSigningOrigin = "http://localhost:4200";
 export const localDocumentEmailEvent = "LOCAL_DOCUMENT_EMAIL_AUTHORIZED";
 
+export const signingFrontendUrl = () => new URL(env.SIGNING_FRONTEND_URL ?? env.CLIENT_URL);
+
 export const isLocalSigningServer = () => env.NODE_ENV === "development" &&
-    new URL("/", env.SIGNING_FRONTEND_URL ?? env.CLIENT_URL).href === `${localSigningOrigin}/`;
+    isLoopbackFrontend(signingFrontendUrl().hostname);
 
 export function requireDocumentEmailReady() {
     if (env.DOCUMENT_EMAIL_READY === false) {

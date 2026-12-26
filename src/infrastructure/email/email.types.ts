@@ -34,7 +34,7 @@ export interface EmailTemplateConfig {
     clientUrl: string;
     signingUrl?: string;
     supportEmail?: string;
-    allowLocalSigningLinks?: boolean;
+    preferRenderedEmail?: boolean;
 }
 
 export type SigningInvitationVariant = "initial" | "sequential" | "reminder";

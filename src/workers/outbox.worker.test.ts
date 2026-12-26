@@ -262,8 +262,25 @@ describe("SES worker safeguards", () => {
         }
     });
 
-    it("allows only the configured recipient on the exact local signing origin", async () => {
+    it("does not deliver a development-authorized job from a production worker", async () => {
         mocks.env.NODE_ENV = "production";
+        mocks.env.CLIENT_URL = "https://sign.example.com";
+        mocks.prisma.auditEvent.findFirst.mockResolvedValue({ id: "local-authorization" });
+        try {
+            await processOutboxEvent(invitationJob());
+            expect(mocks.email.sendSigningInvitationEmail).not.toHaveBeenCalled();
+            expect(mocks.prisma.outboxEvent.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+                data: expect.objectContaining({ status: "PROCESSED", lastError: "FRONTEND_UNAVAILABLE" }),
+            }));
+        } finally {
+            mocks.env.NODE_ENV = "test";
+            mocks.env.CLIENT_URL = "https://app.example.test";
+        }
+    });
+
+    it("allows the configured recipient on the development signing origin", async () => {
+        mocks.env.NODE_ENV = "development";
+        mocks.env.CLIENT_URL = "http://127.0.0.1:4310";
         mocks.env.LOCAL_DOCUMENT_EMAIL_RECIPIENTS = "authorized@example.test";
         try {
             mocks.prisma.auditEvent.findFirst.mockResolvedValue({ id: "local-authorization" });
@@ -275,19 +292,21 @@ describe("SES worker safeguards", () => {
                 payload: { encrypted: encryptInvitationPayload({
                     revisionId, recipientId: signerId, sessionId: ccId, recipientName: "Fixture Signer",
                     recipientEmail: "authorized@example.test", envelopeTitle: "Fixture agreement",
-                    envelopeSubject: "Fixture invitation", signingLink: "http://localhost:4200/sign/local-token",
+                    envelopeSubject: "Fixture invitation", signingLink: "http://127.0.0.1:4310/sign/local-token",
                 }) },
             };
             await processOutboxEvent(job);
             expect(mocks.email.sendSigningInvitationEmail).toHaveBeenCalledOnce();
         } finally {
             mocks.env.NODE_ENV = "test";
+            mocks.env.CLIENT_URL = "https://app.example.test";
             mocks.env.LOCAL_DOCUMENT_EMAIL_RECIPIENTS = "";
         }
     });
 
     it("rejects local signing links for recipients outside the explicit allowlist", async () => {
-        mocks.env.NODE_ENV = "production";
+        mocks.env.NODE_ENV = "development";
+        mocks.env.CLIENT_URL = "http://127.0.0.1:4310";
         mocks.env.LOCAL_DOCUMENT_EMAIL_RECIPIENTS = "authorized@example.test";
         try {
             mocks.prisma.auditEvent.findFirst.mockResolvedValue({ id: "local-authorization" });
@@ -296,12 +315,13 @@ describe("SES worker safeguards", () => {
                 payload: { encrypted: encryptInvitationPayload({
                     revisionId, recipientId: signerId, sessionId: ccId, recipientName: "Fixture Signer",
                     recipientEmail: "other@example.test", envelopeTitle: "Fixture agreement",
-                    envelopeSubject: "Fixture invitation", signingLink: "http://localhost:4200/sign/local-token",
+                    envelopeSubject: "Fixture invitation", signingLink: "http://127.0.0.1:4310/sign/local-token",
                 }) },
             });
             expect(mocks.email.sendSigningInvitationEmail).not.toHaveBeenCalled();
         } finally {
             mocks.env.NODE_ENV = "test";
+            mocks.env.CLIENT_URL = "https://app.example.test";
             mocks.env.LOCAL_DOCUMENT_EMAIL_RECIPIENTS = "";
         }
     });

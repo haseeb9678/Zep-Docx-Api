@@ -10,6 +10,16 @@ const config = {
 };
 
 describe("email service", () => {
+    it("uses a link-free SES simulator message", async () => {
+        const send = vi.fn<EmailProvider["send"]>().mockResolvedValue({ id: "ses-fixture" });
+        const service = createEmailService({ name: "ses", send }, config);
+        await expect(service.verifySesDelivery()).resolves.toMatchObject({ status: "ACCEPTED" });
+        expect(send).toHaveBeenCalledWith(expect.objectContaining({
+            to: "success@simulator.amazonses.com",
+            html: "<p>Synthetic delivery check.</p>",
+        }));
+    });
+
     it("reports provider acceptance and generates a stable idempotency key for token emails", async () => {
         const send = vi.fn<EmailProvider["send"]>()
             .mockResolvedValue({ id: "email_123" } satisfies EmailProviderReceipt);
@@ -40,7 +50,7 @@ describe("email service", () => {
     it("submits authorized localhost invitations as rendered HTML and text", async () => {
         const send = vi.fn<EmailProvider["send"]>().mockResolvedValue({ id: "ses-fixture" });
         const clientUrl = "http://localhost:4200";
-        const service = createEmailService({ name: "ses", send }, { clientUrl, allowLocalSigningLinks: true });
+        const service = createEmailService({ name: "ses", send }, { clientUrl, preferRenderedEmail: true });
         const signingLink = `${clientUrl}/sign/fixture-token`;
         await expect(service.sendSigningInvitationEmail("ada@example.test", {
             recipientName: "Ada", envelopeTitle: "Agreement", envelopeSubject: "Please sign", signingLink,
@@ -62,7 +72,7 @@ describe("email service", () => {
             revisionNumber: 2,
             completedAt: "2026-12-07T12:00:00.000Z",
             linkExpiresAt: "2026-12-14T12:00:00.000Z",
-            completedDocumentLink: "https://app.example.test/completed?token=opaque",
+            completedDocumentLink: "https://sign.example.test/completed?token=opaque",
         };
 
         await service.sendCompletionEmail("ada@example.test", input, "revision:recipient");

@@ -1,6 +1,5 @@
 import { logger } from "./config/logger.js";
-import { createEmailService, emailProvider } from "./infrastructure/email/email.service.js";
-import { randomUUID } from "node:crypto";
+import { emailProvider, emailService } from "./infrastructure/email/email.service.js";
 import { initializeJobRuntime } from "./infrastructure/jobs/job-runtime.js";
 import { handleJob, reconciliationHandler } from "./infrastructure/jobs/job-handlers.js";
 import { jobMessageSchema } from "./infrastructure/jobs/job-message.js";
@@ -36,14 +35,7 @@ export async function handler(event: WorkerEvent) {
 
     if (event.action === "reconcile") return reconciliationHandler(queue);
     if (event.action === "verify-ses" && emailProvider?.name === "ses") {
-        const clientUrl = "http://localhost:4200";
-        const result = await createEmailService(emailProvider, { clientUrl, allowLocalSigningLinks: true })
-            .sendSigningInvitationEmail("success@simulator.amazonses.com", {
-                recipientName: "SES mailbox simulator",
-                envelopeTitle: "Zep docx worker verification",
-                envelopeSubject: "Synthetic invitation",
-                signingLink: `${clientUrl}/sign/simulator-check`,
-            }, randomUUID());
+        const result = await emailService.verifySesDelivery();
         return { status: result.status, messageId: result.providerId, category: result.failureCategory };
     }
     throw new Error("Unsupported worker invocation");

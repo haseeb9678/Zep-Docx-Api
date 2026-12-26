@@ -1,6 +1,7 @@
 import { hasHeaderControls, isEmailMailbox } from "./email.address.js";
 import { emailTheme } from "./email.theme.js";
 import type { EmailTemplateConfig, RenderedEmail } from "./email.types.js";
+import { allowsFrontendProtocol } from "../../config/frontend-url.js";
 
 export const emailBrand = "Zep docx";
 const { color, fontFamily, type, space, layout, dark } = emailTheme;
@@ -22,7 +23,7 @@ export class InvalidEmailLinkError extends Error {
 
 function webUrl(value: string): URL {
     const url = !hasHeaderControls(value) && URL.parse(value);
-    if (!url || !["https:", "http:"].includes(url.protocol) || url.username || url.password) {
+    if (!url || !allowsFrontendProtocol(url, process.env.NODE_ENV) || url.username || url.password || url.hostname.includes("*")) {
         throw new InvalidEmailLinkError();
     }
     return url;
@@ -36,9 +37,9 @@ export const accountEmailUrl = (config: EmailTemplateConfig, path: "/" | "/verif
 
 export const documentEmailUrl = (config: EmailTemplateConfig, value: string, purpose: "sign" | "completed"): string => {
     const url = webUrl(value);
-    const allowed = [webUrl(config.clientUrl).origin, ...(config.signingUrl ? [webUrl(config.signingUrl).origin] : [])];
+    const signingOrigin = webUrl(config.signingUrl ?? config.clientUrl).origin;
     const validPath = purpose === "sign" ? /^\/sign\/[^/]+$/.test(url.pathname) : url.pathname === "/completed";
-    if (!allowed.includes(url.origin) || !validPath) throw new InvalidEmailLinkError();
+    if (url.origin !== signingOrigin || !validPath) throw new InvalidEmailLinkError();
     return url.href;
 };
 
