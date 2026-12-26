@@ -26,6 +26,8 @@ The worker uses both private Lambda subnets. The SQS and SES PrivateLink interfa
 
 The API release stages its own ZIP. The worker uses the existing CloudFormation S3 code reference pinned in `lib/background-jobs.ts`. Keep the pinned ZIP in the CDK bootstrap bucket. Review the diff for worker code, configuration, IAM, and event-source changes before proceeding.
 
+The deployed worker still uses `https://localhost` and its SES simulator recipient policy. Its outbox checks will suppress real document email with that configuration. Production invitations and completion notices require a separately approved worker release before enabling end-to-end production signing.
+
 For local signing tests, use `CLIENT_URL=http://localhost:4200` (or the existing `SIGNING_FRONTEND_URL` override) and the existing SQS queue. Local Express and the worker must use the same `INVITATION_ENCRYPTION_KEY` from the existing AWS secret. Set the CDK context `localDocumentEmailRecipients` to the approved mailboxes and apply the same recipients and stored template ARNs to the existing runtime boundary. Local Express records the revision authorization when the owner issues, reissues, or resends. The worker checks that authorization and its mailbox allowlist before sending. Use **Resend invitation** on an eligible recipient to recover an invitation suppressed before this change.
 
 ## Database and recovery

@@ -129,7 +129,12 @@ export function createBackgroundJobs(stack: Stack, apiRole: Role, boundary: IMan
         role: workerRole,
         logGroup: logs,
     });
-    (worker.node.defaultChild as CfnFunction).vpcConfig = {
+    const workerResource = worker.node.defaultChild as CfnFunction;
+    // Carry forward the deployed artifact's CloudFormation provenance.
+    workerResource.addMetadata("aws:asset:path", `asset.${workerAssetKey}`);
+    workerResource.addMetadata("aws:asset:is-bundled", false);
+    workerResource.addMetadata("aws:asset:property", "Code");
+    workerResource.vpcConfig = {
         securityGroupIds: [database.applicationSecurityGroupId],
         subnetIds: database.subnetIds,
         ipv6AllowedForDualStack: false,
