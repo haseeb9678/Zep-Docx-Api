@@ -17,12 +17,14 @@ const linkConflict = () => new AppError("This sign-in method cannot be linked to
 
 type SocialProof = {
     subject: string;
+    sessionFamily: string;
     email: string;
     provider: "Google" | "Facebook";
     link?: { userId: string; sessionId: string };
 };
 
-async function linkIdentity(database: Database, social: SocialProof & { link: NonNullable<SocialProof["link"]> }, providerSubject: string) {
+async function linkIdentity(database: Database, social: SocialProof & { link: NonNullable<SocialProof["link"]> }, providerSubject: string,
+    refreshTokenHash: string, expires: Date) {
     const { link: proof, email, provider } = social;
     const key = { provider: "COGNITO" as const, provider_subject: providerSubject };
     try {
@@ -45,6 +47,11 @@ async function linkIdentity(database: Database, social: SocialProof & { link: No
             if (identity && identity.userId !== user.id) throw linkConflict();
             if (!identity) await tx.authIdentity.create({
                 data: { ...key, userId: user.id, signInMethod: provider }, select: { id: true },
+            });
+            await tx.authSession.create({
+                data: { id: social.sessionFamily, userId: user.id, refresh_token_hash: refreshTokenHash,
+                    expires_at: expires, absolute_expires_at: expires },
+                select: { id: true },
             });
             return user;
         });
@@ -85,12 +92,17 @@ export function createCognitoSessionService(database: Database, cognito: Cognito
 
         async open(accessToken: string, refreshToken: string, social?: SocialProof) {
             const identity = await measureRequestPhase("jwt", () => verify(accessToken));
-            if (social && social.subject !== identity.subject) throw unauthorized();
+            if (social && (social.subject !== identity.subject || social.sessionFamily !== identity.sessionFamily)) throw unauthorized();
             const profile = await cognito.getVerifiedProfile(accessToken);
             if (social && (profile.sub !== social.subject || profile.email_verified !== "true" ||
                 profile.email?.toLowerCase() !== social.email)) throw unauthorized();
+            const refreshTokenHash = digest(refreshToken);
+            const expires = new Date(Date.now() + sevenDays);
             const user = await measureRequestPhase("identity", async () => {
-                if (social?.link) return linkIdentity(database, { ...social, link: social.link }, `${identity.issuer}#${identity.subject}`);
+                if (social?.link) {
+                    return linkIdentity(database, { ...social, link: social.link }, `${identity.issuer}#${identity.subject}`,
+                        refreshTokenHash, expires);
+                }
                 try {
                     return await provisionCognitoAccount(database, identity, profile, social?.provider);
                 } catch (error) {
@@ -100,12 +112,12 @@ export function createCognitoSessionService(database: Database, cognito: Cognito
                     throw error;
                 }
             });
-            const expires = new Date(Date.now() + sevenDays);
+            if (social?.link) return { accessToken, user, expires };
             await database.authSession.create({
                 data: {
                     id: identity.sessionFamily,
                     userId: user.id,
-                    refresh_token_hash: digest(refreshToken),
+                    refresh_token_hash: refreshTokenHash,
                     expires_at: expires,
                     absolute_expires_at: expires,
                 },

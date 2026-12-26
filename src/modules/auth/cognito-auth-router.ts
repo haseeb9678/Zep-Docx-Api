@@ -106,9 +106,10 @@ export function createCognitoAuthRouter(options: {
             state: z.string().regex(/^[A-Za-z0-9_-]{43}$/), code: z.string().min(1).max(2048).optional(),
         }).strict(), req);
         const pending = cookie(req, socialCookie);
-        res.clearCookie(socialCookie, browserCookies);
-        await limitFor(req, "social_finish", input.state);
-        const result = await social.finish(pending, input.state, input.code);
+        await limitFor(req, "social_finish", options.sourceIp(req));
+        const result = await social.finish(pending, input.state, input.code, () => {
+            res.clearCookie(socialCookie, browserCookies);
+        });
         await finish(res, result.accessToken, result.refreshToken, result);
     });
 

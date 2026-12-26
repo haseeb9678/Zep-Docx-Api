@@ -14,6 +14,7 @@ const config = {
     development: true,
 };
 const subject = "22222222-2222-4222-8222-222222222222";
+const sessionFamily = "33333333-3333-4333-8333-333333333333";
 const keys = await generateKeyPair("RS256");
 async function fixture(provider: "Google" | "Facebook" = "Google") {
     const fetch = vi.fn<typeof globalThis.fetch>();
@@ -22,7 +23,7 @@ async function fixture(provider: "Google" | "Facebook" = "Google") {
     const params = new URL(start.authorizationUrl).searchParams;
     const state = params.get("state")!;
     const token = async (changes = {}, expiration: number | string = "5m") => new SignJWT({
-        token_use: "id", nonce: params.get("nonce"), email: "FiXture@example.test", email_verified: true,
+        token_use: "id", origin_jti: sessionFamily, nonce: params.get("nonce"), email: "FiXture@example.test", email_verified: true,
         identities: [{ providerName: provider, userId: "provider-user-id" }], ...changes,
     }).setProtectedHeader({ alg: "RS256" }).setIssuer(config.issuer).setAudience(config.clientId)
         .setSubject(subject).setIssuedAt().setExpirationTime(expiration).sign(keys.privateKey);
@@ -50,7 +51,7 @@ describe("Cognito OAuth boundary", () => {
         expect(params.get("code_challenge_method")).toBe("S256");
         expect(params.has("client_secret")).toBe(false);
         await expect(oauth.finish(cookie, state, "fixture-code")).resolves.toMatchObject({
-            subject, provider, email: "fixture@example.test", link: { userId: subject, sessionId: subject },
+            subject, sessionFamily, provider, email: "fixture@example.test", link: { userId: subject, sessionId: subject },
         });
         const [url, request] = fetch.mock.calls[0];
         expect(String(url)).toBe(config.domain + "/oauth2/token");
@@ -61,9 +62,12 @@ describe("Cognito OAuth boundary", () => {
 
     it("rejects a wrong state, a modified cookie or a provider cancellation before exchanging code", async () => {
         const { oauth, fetch, cookie, state } = await fixture();
-        await expect(oauth.finish(cookie, "other-state", "fixture-code")).rejects.toMatchObject({ statusCode: 401 });
-        await expect(oauth.finish(cookie + ".invalid", state, "fixture-code")).rejects.toMatchObject({ statusCode: 401 });
-        await expect(oauth.finish(cookie, state)).rejects.toMatchObject({ statusCode: 401 });
+        const consume = vi.fn();
+        await expect(oauth.finish(cookie, "other-state", "fixture-code", consume)).rejects.toMatchObject({ statusCode: 401 });
+        await expect(oauth.finish(cookie + ".invalid", state, "fixture-code", consume)).rejects.toMatchObject({ statusCode: 401 });
+        expect(consume).not.toHaveBeenCalled();
+        await expect(oauth.finish(cookie, state, undefined, consume)).rejects.toMatchObject({ statusCode: 401 });
+        expect(consume).toHaveBeenCalledOnce();
         expect(fetch).not.toHaveBeenCalled();
     });
 
@@ -71,6 +75,8 @@ describe("Cognito OAuth boundary", () => {
         { email_verified: false }, { email: undefined }, { email_verified: undefined },
         { nonce: "wrong-nonce" }, { identities: [{ providerName: "Google", userId: "different-provider" }] },
         { token_use: "access" },
+        { origin_jti: undefined },
+        { identities: [{ providerName: "Google", userId: "one" }, { providerName: "Facebook", userId: "two" }] },
     ])("rejects unexpected signed provider claims %j", async changes => {
         const { oauth, reply, cookie, state } = await fixture("Facebook");
         await reply(changes);

@@ -20,11 +20,12 @@ const tokens = z.object({
 });
 const claims = z.object({
     sub: z.string().regex(cognitoSubject),
+    origin_jti: z.string().regex(cognitoSubject),
     token_use: z.literal("id"),
     nonce: opaque,
     email,
     email_verified: z.literal(true),
-    identities: z.array(z.object({ providerName: socialProvider, userId: z.string().min(1) })),
+    identities: z.tuple([z.object({ providerName: socialProvider, userId: z.string().min(1) })]),
 });
 export const socialCookieMaxAge = 5 * 60_000;
 const invalid = () => new AppError("This social sign-in expired or could not be verified. Start again.", 401, "UNAUTHENTICATED");
@@ -79,7 +80,7 @@ export function createCognitoSocialAuth(options: {
             }).toString();
             return { cookie, authorizationUrl: authorize.href };
         },
-        async finish(cookie: string | undefined, state: string, code?: string) {
+        async finish(cookie: string | undefined, state: string, code?: string, consume?: () => void) {
             let pending: z.infer<typeof transaction>;
             try {
                 const { payload } = await jwtVerify(cookie ?? "", secret, {
@@ -87,7 +88,9 @@ export function createCognitoSocialAuth(options: {
                 });
                 pending = transaction.parse(payload);
             } catch { throw invalid(); }
-            if (!code || state !== pending.state || !providers.has(pending.provider)) throw invalid();
+            if (state !== pending.state) throw invalid();
+            consume?.();
+            if (!code || !providers.has(pending.provider)) throw invalid();
 
             let exchanged: z.infer<typeof tokens>;
             try {
@@ -112,11 +115,12 @@ export function createCognitoSocialAuth(options: {
                 }));
                 profile = claims.parse(payload);
             } catch { throw invalid(); }
-            if (profile.nonce !== pending.nonce || !profile.identities.some(identity => identity.providerName === pending.provider)) {
+            if (profile.nonce !== pending.nonce || profile.identities[0].providerName !== pending.provider) {
                 throw invalid();
             }
             return { accessToken: exchanged.access_token, refreshToken: exchanged.refresh_token,
-                subject: profile.sub, email: profile.email, provider: pending.provider, link: pending.link };
+                subject: profile.sub, sessionFamily: profile.origin_jti, email: profile.email,
+                provider: pending.provider, link: pending.link };
         },
     };
 }

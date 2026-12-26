@@ -15,7 +15,7 @@ const controls: Record<CognitoAuthAction, readonly [number, number, number]> = {
     refresh: [80, 15, 60],
     change: [15, 5, 900],
     social_start: [30, 30, 900],
-    social_finish: [40, 5, 900],
+    social_finish: [40, 40, 900],
 };
 
 export function createCognitoRateLimiter(database: Pick<typeof prisma, "$queryRaw">, key: string) {
@@ -32,21 +32,21 @@ export function createCognitoRateLimiter(database: Pick<typeof prisma, "$queryRa
                 INSERT INTO public.cognito_auth_limits (action, subject_hash, bucket, attempts)
                 VALUES (${action}, ${subject("ip", ip)}, floor(extract(epoch FROM statement_timestamp()) / ${span})::bigint, 1)
                 ON CONFLICT (action, subject_hash) DO UPDATE SET
-                    attempts = CASE WHEN cognito_auth_limits.bucket = EXCLUDED.bucket
+                    attempts = CASE WHEN cognito_auth_limits.bucket >= EXCLUDED.bucket
                         THEN LEAST(cognito_auth_limits.attempts + 1, ${byIp + 1}) ELSE 1 END,
-                    bucket = EXCLUDED.bucket, updated_at = statement_timestamp()
+                    bucket = GREATEST(cognito_auth_limits.bucket, EXCLUDED.bucket), updated_at = clock_timestamp()
                 RETURNING attempts, bucket
             ), account AS (
                 INSERT INTO public.cognito_auth_limits (action, subject_hash, bucket, attempts)
                 SELECT ${action}, ${subject("account", account)}, bucket, 1 FROM ip WHERE attempts <= ${byIp}
                 ON CONFLICT (action, subject_hash) DO UPDATE SET
-                    attempts = CASE WHEN cognito_auth_limits.bucket = EXCLUDED.bucket
+                    attempts = CASE WHEN cognito_auth_limits.bucket >= EXCLUDED.bucket
                         THEN LEAST(cognito_auth_limits.attempts + 1, ${byAccount + 1}) ELSE 1 END,
-                    bucket = EXCLUDED.bucket, updated_at = statement_timestamp()
+                    bucket = GREATEST(cognito_auth_limits.bucket, EXCLUDED.bucket), updated_at = clock_timestamp()
                 RETURNING attempts
             )
             SELECT EXISTS (SELECT 1 FROM account WHERE attempts <= ${byAccount}) AS allowed,
-                ceil((ip.bucket + 1) * ${span} - extract(epoch FROM statement_timestamp()))::int AS "retryAfterSeconds"
+                ceil((ip.bucket + 1) * ${span} - extract(epoch FROM clock_timestamp()))::int AS "retryAfterSeconds"
             FROM ip
         `);
         if (!result?.allowed) {

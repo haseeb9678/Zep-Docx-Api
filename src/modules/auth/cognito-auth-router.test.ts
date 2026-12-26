@@ -48,6 +48,29 @@ async function fixture(social?: ReturnType<typeof createCognitoSocialAuth>) {
 }
 
 describe("Cognito account HTTP boundary", () => {
+    it("returns the linked account session contract without sending provider credentials in JSON", async () => {
+        const proof = { accessToken: "fixture-access", refreshToken: "fixture-refresh", provider: "Google" as const,
+            email: user.email, subject: "22222222-2222-4222-8222-222222222222",
+            sessionFamily: "33333333-3333-4333-8333-333333333333",
+            link: { userId: user.id, sessionId: "44444444-4444-4444-8444-444444444444" } };
+        const finish = vi.fn(async (_cookie: string, _state: string, _code: string, consume: () => void) => {
+            consume();
+            return proof;
+        });
+        const social = { requireOrigin: vi.fn(), finish } as unknown as NonNullable<ReturnType<typeof createCognitoSocialAuth>>;
+        const { post, sessions } = await fixture(social);
+        const response = await post("/social/finish", { state: "a".repeat(43), code: "provider-code" },
+            { Cookie: "__Host-zep-oauth=fixture-pending" });
+        expect(response.status).toBe(200);
+        expect(finish).toHaveBeenCalledExactlyOnceWith("fixture-pending", "a".repeat(43), "provider-code", expect.any(Function));
+        expect(sessions.open).toHaveBeenCalledExactlyOnceWith(proof.accessToken, proof.refreshToken, proof);
+        expect(response.headers.getSetCookie()).toEqual(expect.arrayContaining([
+            expect.stringContaining("__Host-zep-refresh=fixture-refresh"),
+            expect.stringMatching(/^__Host-zep-oauth=;/),
+        ]));
+        expect(await response.json()).toEqual({ accessToken: proof.accessToken, user, linked: true });
+    });
+
     it("keeps the OAuth browser transaction private and requires existing-session proof for linking", async () => {
         const social = createCognitoSocialAuth({
             domain: "https://login.example.test", redirectUri: origin + "/auth/callback", providerList: "Google",
@@ -65,6 +88,10 @@ describe("Cognito account HTTP boundary", () => {
         const transaction = started.headers.getSetCookie()[0];
         expect(transaction).toMatch(/__Host-zep-oauth=.*Max-Age=300;.*Path=\/;.*HttpOnly; Secure; SameSite=None/);
         const state = new URL((await started.json()).authorizationUrl).searchParams.get("state");
+        const mismatch = await post("/social/finish", { state: "z".repeat(43), code: "fixture-code" },
+            { Cookie: transaction.split(";")[0] });
+        expect(mismatch.status).toBe(401);
+        expect(mismatch.headers.getSetCookie()).toEqual([]);
         const denied = await post("/social/finish", { state }, { Cookie: transaction.split(";")[0] });
         expect(denied.status).toBe(401);
         expect(denied.headers.getSetCookie()[0]).toMatch(/^__Host-zep-oauth=;/);

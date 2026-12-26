@@ -60,13 +60,14 @@ describe("authenticated session lookup", () => {
 describe("social account linking", () => {
     const user = { id: "owner", email: "Fixture@example.test", status: "ACTIVE", emailVerifiedAt: new Date() };
     const profile = { sub: identity.subject, email: "fixture@example.test", email_verified: "true", given_name: "Fixture" };
-    const proof = { subject: profile.sub, email: profile.email, provider: "Google" as const,
-        link: { userId: user.id, sessionId: identity.sessionFamily } };
+    const proof = { subject: profile.sub, sessionFamily: identity.sessionFamily, email: profile.email, provider: "Google" as const,
+        link: { userId: user.id, sessionId: "33333333-3333-4333-8333-333333333333" } };
     function fixture() {
         const tx = {
             $queryRaw: vi.fn().mockResolvedValue([{ id: identity.sessionFamily }]),
             user: { findUnique: vi.fn().mockResolvedValue(user), findFirst: vi.fn().mockResolvedValue({ id: user.id }) },
             authIdentity: { findUnique: vi.fn().mockResolvedValue(null), create: vi.fn() },
+            authSession: { create: vi.fn() },
         };
         const create = vi.fn();
         const data = { $transaction: vi.fn(callback => callback(tx)), authSession: { create } };
@@ -88,7 +89,20 @@ describe("social account linking", () => {
         tx.authIdentity.findUnique.mockResolvedValue({ user });
         await expect(sessions.open("next-access", "next-refresh", { ...proof, link: undefined })).resolves.toMatchObject({ user });
         expect(tx.authIdentity.create).toHaveBeenCalledTimes(1);
-        expect(create).toHaveBeenCalledTimes(2);
+        expect(tx.authSession.create).toHaveBeenCalledExactlyOnceWith({
+            data: { id: identity.sessionFamily, userId: user.id, refresh_token_hash: expect.stringMatching(/^[0-9a-f]{64}$/),
+                expires_at: expect.any(Date), absolute_expires_at: expect.any(Date) },
+            select: { id: true },
+        });
+        expect(create).toHaveBeenCalledOnce();
+    });
+
+    it("rejects an access token from another session family before loading the provider profile", async () => {
+        const { sessions, getVerifiedProfile, data } = fixture();
+        await expect(sessions.open("access", "refresh", { ...proof, sessionFamily: proof.link.sessionId }))
+            .rejects.toMatchObject({ statusCode: 401 });
+        expect(getVerifiedProfile).not.toHaveBeenCalled();
+        expect(data.$transaction).not.toHaveBeenCalled();
     });
 
     it.each(["Google", "Facebook"] as const)("prevents %s email collisions without explicit linking", async provider => {
