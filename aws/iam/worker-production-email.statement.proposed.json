@@ -1,0 +1,24 @@
+{
+  "Sid": "AllowWorkerProductionDocumentEmail",
+  "Effect": "Allow",
+  "Action": "ses:SendEmail",
+  "Resource": [
+    "arn:aws:ses:us-east-1:718468742783:identity/zepdoc@codeteck.co",
+    "arn:aws:ses:us-east-1:718468742783:configuration-set/my-first-configuration-set",
+    "arn:aws:ses:us-east-1:718468742783:template/zep-docx-signing-invitation",
+    "arn:aws:ses:us-east-1:718468742783:template/zep-docx-signing-reminder",
+    "arn:aws:ses:us-east-1:718468742783:template/zep-docx-envelope-completed",
+    "arn:aws:ses:us-east-1:718468742783:template/zep-docx-recipient-action"
+  ],
+  "Condition": {
+    "ArnEquals": {
+      "aws:PrincipalArn": "arn:aws:iam::718468742783:role/ZepDocxDevApiStack-JobsExecutionRole"
+    },
+    "StringEquals": {
+      "ses:FromAddress": "zepdoc@codeteck.co"
+    },
+    "Null": {
+      "ses:Recipients": "false"
+    }
+  }
+}

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { draftSharingByRecipient } from "../signing/draft-sharing.js";
 import { z } from "zod";
 import type { Prisma } from "../../generated/prisma/client.js";
-import { hasLocalDocumentEmailAuthorization, isLocalSigningServer, localDocumentEmailEvent, localSigningOrigin } from "./local-document-email.js";
+import { hasLocalDocumentEmailAuthorization, isLocalSigningServer, localDocumentEmailEvent, localSigningOrigin, requireDocumentEmailReady } from "./local-document-email.js";
 
 import { assertDraftEnvelope } from "../../common/envelopes/envelope-editability.js";
 import { AppError } from "../../common/errors/app.error.js";
@@ -343,6 +343,7 @@ export const revisionService = {
             request,
             parseResponse: parseIssuanceResult,
             execute: async (tx) => {
+                requireDocumentEmailReady();
                 if (!await lockOwnedEnvelope(tx, ownerId, request.envelopeId)) {
                     throw envelopeNotFound();
                 }
@@ -473,6 +474,7 @@ export const revisionService = {
             request,
             parseResponse: parseIssuanceResult,
             execute: async (tx) => {
+                requireDocumentEmailReady();
                 if (!await lockOwnedEnvelope(tx, ownerId, request.envelopeId)) {
                     throw envelopeNotFound();
                 }
@@ -642,6 +644,7 @@ export const revisionService = {
             request: { envelopeId, recipientId },
             parseResponse: parseIssuanceResult,
             execute: async (tx) => {
+                requireDocumentEmailReady();
                 if (!await lockOwnedEnvelope(tx, ownerId, envelopeId)) throw envelopeNotFound();
                 const envelope = await revisionRepository.findOwnedEnvelope(tx, ownerId, envelopeId);
                 if (!envelope?.currentRevisionId) throw lifecycleConflict("Envelope has no active issued revision");

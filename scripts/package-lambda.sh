@@ -24,6 +24,14 @@ migration_output=${2:-}
 if [[ -n $migration_output && $migration_output != /* ]]; then
     migration_output="$PWD/$migration_output"
 fi
+worker_output=${3:-}
+if [[ -n $worker_output && $worker_output != /* ]]; then
+    worker_output="$PWD/$worker_output"
+fi
+if [[ -n $worker_output && $worker_output == "$output" ]]; then
+    echo "The API and worker ZIPs require separate paths." >&2
+    exit 1
+fi
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 
@@ -89,7 +97,7 @@ cp -- "$root"/{package.json,package-lock.json} "$work/runtime/"
         'Inter[opsz,wght].ttf' KaushanScript-Regular.ttf 'NotoSansSC[wght].ttf' Pacifico-Regular.ttf; do
         test -s "assets/fonts/$font" || { echo "Missing PDF font: $font" >&2; exit 1; }
     done
-    node --input-type=module <<'JS'
+    ZEP_DOCX_VERIFY_WORKER="$worker_output" node --input-type=module <<'JS'
 Object.assign(process.env, {
     NODE_ENV: "test",
     DATABASE_URL: "postgresql://fixture:fixture@127.0.0.1:1/zep_lambda_build",
@@ -101,6 +109,7 @@ Object.assign(process.env, {
     EMAIL_PROVIDER: "none",
     DB_HEALTH_TOKEN: "local-package-probe-fixture",
     STORAGE_ENABLED: "false",
+    SQS_JOB_QUEUE_URL: "https://sqs.us-east-1.amazonaws.com/123456789012/zep-package-fixture",
     DOTENV_CONFIG_PATH: "unused-lambda-build.env",
 });
 const { handler } = await import("./dist/lambda.js");
@@ -156,11 +165,25 @@ try {
     await disconnectDatabase();
 }
 console.log("Verified the packaged handler, REST and GraphQL health, and Prisma probe authorization and failure handling.");
+if (process.env.ZEP_DOCX_VERIFY_WORKER) {
+    const { handler: worker } = await import("./dist/job-worker.js");
+    const failure = await worker({ Records: [{ messageId: "invalid-fixture", body: "{}" }] });
+    if (failure.batchItemFailures?.[0]?.itemIdentifier !== "invalid-fixture") {
+        throw new Error("Packaged worker did not report the failed SQS batch item");
+    }
+    console.log("Verified the packaged worker handler and SQS partial batch failure response.");
+}
 JS
 
     export TZ=UTC LC_ALL=C
     find dist assets aws node_modules package.json -exec touch -h -t 198001010000 {} +
-    find dist assets aws node_modules package.json -print | sort | zip -q -X -y "$work/lambda.zip" -@
+    find dist assets aws node_modules package.json -print | sort \
+        | awk '$0 != "dist/job-worker.js"' | zip -q -X -y "$work/lambda.zip" -@
+    if [[ -n $worker_output ]]; then
+        find dist assets aws node_modules package.json -print | sort \
+            | awk '$0 != "dist/lambda.js" && $0 != "dist/lambda-app.js" && $0 != "dist/server.js"' \
+            | zip -q -X -y "$work/worker.zip" -@
+    fi
 )
 
 unzip -tq "$work/lambda.zip"
@@ -176,4 +199,15 @@ compressed_bytes=$(wc -c < "$output")
 printf 'Lambda archive %s\nCompressed: %s bytes. Uncompressed: %s bytes.\n' "$output" "$compressed_bytes" "$uncompressed_bytes"
 if (( compressed_bytes > 50 * 1024 * 1024 )); then
     echo "Archive exceeds the 50 MiB direct upload limit. Publish it through CDK asset staging."
+fi
+if [[ -n $worker_output ]]; then
+    unzip -tq "$work/worker.zip"
+    worker_bytes=$(unzip -l "$work/worker.zip" | awk 'END { print $1 }')
+    if (( worker_bytes > 250 * 1024 * 1024 )); then
+        echo "Worker archive exceeds Lambda's 250 MiB uncompressed ZIP limit." >&2
+        exit 1
+    fi
+    mkdir -p -- "$(dirname -- "$worker_output")"
+    mv -- "$work/worker.zip" "$worker_output"
+    printf 'Worker archive %s\nUncompressed: %s bytes.\n' "$worker_output" "$worker_bytes"
 fi

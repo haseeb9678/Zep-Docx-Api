@@ -91,10 +91,29 @@ jobs:
           role-to-assume: ${{ env.ROLE_ARN }}
           role-session-name: zep-docx-${{ github.run_id }}
       - name: Diff development stack
-        run: npx --no-install cdk diff ZepDocxDevApiStack --app cdk.out --method=change-set --fail-on=destructive
+        run: |
+          set -euo pipefail
+          aws cloudformation get-template --stack-name ZepDocxDevApiStack --query TemplateBody --output json \
+            > "$RUNNER_TEMP/zep-live-template.json"
+          node --input-type=module - "$RUNNER_TEMP/zep-live-template.json" "cdk.out/ZepDocxDevApiStack.template.json" <<'JS'
+          import { readFileSync } from "node:fs";
+          import { isDeepStrictEqual } from "node:util";
+          function readTemplate(path) {
+              const value = JSON.parse(readFileSync(path, "utf8"));
+              return typeof value === "string" ? JSON.parse(value) : value;
+          }
+          const [live, candidate] = process.argv.slice(2).map(readTemplate);
+          const apiResources = new Set(["ApiFunctionCE271BD4", "ApplicationAssetsD9B13EF1"]);
+          for (const name of new Set([...Object.keys(live.Resources), ...Object.keys(candidate.Resources)])) {
+              if (!apiResources.has(name) && !isDeepStrictEqual(live.Resources[name], candidate.Resources[name])) {
+                  throw new Error(`API release changes an independently managed resource: ${name}`);
+              }
+          }
+          JS
+          npx --no-install cdk diff ZepDocxDevApiStack --app cdk.out --method=change-set --fail-on=destructive
       - name: Deploy reviewed assembly
         run: |
           npx --no-install cdk deploy ZepDocxDevApiStack --app cdk.out \
-            --require-approval never --outputs-file "$RUNNER_TEMP/zep-outputs.json"
+            --require-approval broadening --outputs-file "$RUNNER_TEMP/zep-outputs.json"
       - name: Check REST and GraphQL health
         run: bash scripts/check-dev-api.sh "$RUNNER_TEMP/zep-outputs.json"

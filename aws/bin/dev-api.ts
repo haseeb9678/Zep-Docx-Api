@@ -38,6 +38,17 @@ if (localDocumentEmailRecipients !== undefined && (typeof localDocumentEmailReci
     throw new Error("localDocumentEmailRecipients must be a comma-separated list of explicit email addresses.");
 }
 
+const productionWorkerZip: unknown = app.node.tryGetContext("productionWorkerZip");
+if (productionWorkerZip !== undefined &&
+    (typeof productionWorkerZip !== "string" || extname(productionWorkerZip).toLowerCase() !== ".zip" ||
+        resolve(productionWorkerZip) === resolve(zipPath) || localDocumentEmailRecipients !== undefined)) {
+    throw new Error("Set productionWorkerZip to the separately packaged worker ZIP. Local recipients are only supported for the existing worker.");
+}
+const documentEmailReady: unknown = app.node.tryGetContext("documentEmailReady");
+if (documentEmailReady !== undefined && (documentEmailReady !== "true" || !productionWorkerZip)) {
+    throw new Error("Set documentEmailReady=true only with the verified production worker artifact.");
+}
+
 new DevApiStack(app, "ZepDocxDevApiStack", {
     env: { account, region: "us-east-1" },
     // The stack has no context lookups. CDK diff reads stack state with the deploy role.
@@ -45,6 +56,8 @@ new DevApiStack(app, "ZepDocxDevApiStack", {
         lookupRoleArn: `arn:aws:iam::${account}:role/cdk-hnb659fds-deploy-role-${account}-us-east-1`,
     }),
     lambdaZip: resolve(zipPath),
+    productionWorkerZip: typeof productionWorkerZip === "string" ? resolve(productionWorkerZip) : undefined,
+    documentEmailReady: documentEmailReady === "true",
     storageOrigins: frontendOrigins.split(",").map(value => value.trim()),
     localDocumentEmailRecipients: typeof localDocumentEmailRecipients === "string"
         ? [...new Set(localDocumentEmailRecipients.split(",").map(value => value.trim().toLowerCase()))]

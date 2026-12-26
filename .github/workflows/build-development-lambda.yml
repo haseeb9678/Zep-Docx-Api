@@ -34,13 +34,50 @@ jobs:
             --volume "$GITHUB_WORKSPACE:/src:ro" \
             --volume "$RUNNER_TEMP/zep-release:/release" \
             "$build_image" \
-            /src/scripts/package-lambda.sh /release/zep-docx-lambda.zip /release/zep-docx-rds-migrations.tar.gz \
+            /src/scripts/package-lambda.sh /release/zep-docx-lambda.zip /release/zep-docx-rds-migrations.tar.gz /release/zep-docx-worker.zip \
             | tee "$RUNNER_TEMP/zep-release/RELEASE-VERIFICATION.txt"
           cd "$RUNNER_TEMP/zep-release"
           sha256sum zep-docx-lambda.zip > SHA256SUMS
           cat SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
           sha256sum zep-docx-rds-migrations.tar.gz > RDS-SHA256SUMS
           cat RDS-SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+          sha256sum zep-docx-worker.zip > WORKER-SHA256SUMS
+          cat WORKER-SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: aws/package-lock.json
+      - name: Synthesize API and production worker review templates
+        working-directory: aws
+        run: |
+          set -euo pipefail
+          npm ci --include=dev --no-audit --no-fund
+          release="$RUNNER_TEMP/zep-release"
+          npm run synth -- ZepDocxDevApiStack --no-lookups --quiet -o "$RUNNER_TEMP/cdk-api" \
+            -c "lambdaZip=$release/zep-docx-lambda.zip"
+          npx --no-install cdk synth ZepDocxDevApiStack --no-lookups --quiet -o "$RUNNER_TEMP/cdk-worker" \
+            -c "lambdaZip=$release/zep-docx-lambda.zip" \
+            -c "productionWorkerZip=$release/zep-docx-worker.zip"
+          cp "$RUNNER_TEMP/cdk-api/ZepDocxDevApiStack.template.json" "$release/API-REVIEW.template.json"
+          cp "$RUNNER_TEMP/cdk-worker/ZepDocxDevApiStack.template.json" "$release/WORKER-REVIEW.template.json"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: zep-docx-cdk-review-${{ github.sha }}
+          path: ${{ runner.temp }}/zep-release/*-REVIEW.template.json
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: zep-docx-worker-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/zep-release/zep-docx-worker.zip
+            ${{ runner.temp }}/zep-release/WORKER-SHA256SUMS
+            ${{ runner.temp }}/zep-release/RELEASE-SOURCE.txt
+            ${{ runner.temp }}/zep-release/RELEASE-VERIFICATION.txt
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: zep-docx-lambda-${{ github.sha }}

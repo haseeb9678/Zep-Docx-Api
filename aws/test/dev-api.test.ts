@@ -9,11 +9,14 @@ import { DevApiStack } from "../lib/dev-api-stack.js";
 
 const directory = mkdtempSync(join(tmpdir(), "zep-docx-cdk-fixture-"));
 const fixtureZip = join(directory, "synthesis-fixture.zip");
+const fixtureWorkerZip = join(directory, "synthesis-worker-fixture.zip");
 const storageOrigins = ["https://zepdoc.amplify.app", "http://localhost:4200", "http://localhost:3000"];
 // A valid empty ZIP exercises asset staging without including release code.
 writeFileSync(fixtureZip, Buffer.from("504b0506000000000000000000000000000000000000", "hex"));
+writeFileSync(fixtureWorkerZip, Buffer.from("504b050600000000000000000000000000000000010077", "hex"));
 after(() => {
     unlinkSync(fixtureZip);
+    unlinkSync(fixtureWorkerZip);
     rmdirSync(directory);
 });
 
@@ -50,6 +53,7 @@ test("retains owned resources and stages the Node.js 24 API and worker in the pr
             Variables: {
                 DB_POOL_MAX: "1",
                 TRUST_PROXY_HOPS: "0",
+                DOCUMENT_EMAIL_READY: "false",
                 DATABASE_URL: "{{resolve:secretsmanager:zep-docx/dev/api:SecretString:RDS_DATABASE_URL::}}",
                 SQS_JOB_QUEUE_URL: Match.anyValue(),
                 EMAIL_PROVIDER: "none",
@@ -59,6 +63,27 @@ test("retains owned resources and stages the Node.js 24 API and worker in the pr
             },
         },
     });
+});
+
+test("stages a distinct production worker and keeps API issuance gated until delivery is verified", () => {
+    const release = Template.fromStack(new DevApiStack(new App(), "ZepDocxDevApiStack", {
+        env: { region: "us-east-1", account: "718468742783" },
+        lambdaZip: fixtureZip,
+        productionWorkerZip: fixtureWorkerZip,
+        storageOrigins,
+    }));
+    const resources = release.toJSON().Resources;
+    const api = resources.ApiFunctionCE271BD4.Properties;
+    const worker = resources.JobsWorker33E1A0D3.Properties;
+    assert.notEqual(api.Code.S3Key, worker.Code.S3Key);
+    assert.equal(api.Environment.Variables.DOCUMENT_EMAIL_READY, "false");
+    assert.equal(worker.Environment.Variables.CLIENT_URL, storageOrigins[0]);
+    assert.equal(worker.Environment.Variables.SIGNING_FRONTEND_URL, storageOrigins[0]);
+    const workerPolicy = resources.JobsExecutionRoleAF8EFA43.Properties.Policies[0].PolicyDocument.Statement;
+    const send = workerPolicy.find((statement: { Action: unknown }) => statement.Action === "ses:SendEmail");
+    assert.equal(send.Condition.StringEquals["ses:FromAddress"], "zepdoc@codeteck.co");
+    assert.equal(send.Condition.Null["ses:Recipients"], "false");
+    assert.equal(send.Condition["ForAllValues:StringEquals"], undefined);
 });
 
 test("uses Regional REST API Lambda proxy methods on root and greedy paths", () => {

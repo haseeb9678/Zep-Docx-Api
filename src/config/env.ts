@@ -135,6 +135,7 @@ export const envSchema = z.object({
         (value) => typeof value === "string" && value.trim() === "" ? undefined : value,
         z.url({ protocol: /^https?$/ }).optional()
     ),
+    DOCUMENT_EMAIL_READY: z.enum(["true", "false"]).transform(value => value === "true").optional(),
     INVITATION_ENCRYPTION_KEY: optionalSecretSchema
         .refine(
             (value) => value === undefined || /^[a-fA-F0-9]{64}$/.test(value),

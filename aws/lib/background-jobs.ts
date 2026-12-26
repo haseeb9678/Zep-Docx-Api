@@ -17,7 +17,8 @@ const sender = "zepdoc@codeteck.co";
 const workerAssetKey = "1374f4e3e68ea638814051786fe20f966e2082c62feb99ab05e0bf8b9ee0ea7a.zip";
 
 export function createBackgroundJobs(stack: Stack, apiRole: Role, boundary: IManagedPolicy, bucket: Bucket,
-    environment: Record<string, string>, localDocumentEmailRecipients: readonly string[] = []) {
+    environment: Record<string, string>, localDocumentEmailRecipients: readonly string[] = [],
+    productionWorkerZip?: string) {
     const dlq = new Queue(stack, "JobsDeadLetterQueue", {
         queueName: "zep-docx-prod-jobs-dlq",
         encryption: QueueEncryption.SQS_MANAGED,
@@ -61,7 +62,9 @@ export function createBackgroundJobs(stack: Stack, apiRole: Role, boundary: IMan
         ],
         conditions: {
             StringEquals: { "ses:FromAddress": sender },
-            "ForAllValues:StringEquals": { "ses:Recipients": ["success@simulator.amazonses.com", ...localDocumentEmailRecipients] },
+            ...(!productionWorkerZip && {
+                "ForAllValues:StringEquals": { "ses:Recipients": ["success@simulator.amazonses.com", ...localDocumentEmailRecipients] },
+            }),
             Null: { "ses:Recipients": "false" },
         },
     });
@@ -112,8 +115,10 @@ export function createBackgroundJobs(stack: Stack, apiRole: Role, boundary: IMan
         runtime: Runtime.NODEJS_24_X,
         architecture: Architecture.X86_64,
         handler: "dist/job-worker.handler",
-        code: Code.fromBucket(Bucket.fromBucketName(stack, "DeployedWorkerAssets",
-            "cdk-hnb659fds-assets-718468742783-us-east-1"), workerAssetKey),
+        code: productionWorkerZip
+            ? Code.fromAsset(productionWorkerZip)
+            : Code.fromBucket(Bucket.fromBucketName(stack, "DeployedWorkerAssets",
+                "cdk-hnb659fds-assets-718468742783-us-east-1"), workerAssetKey),
         memorySize: 1536,
         timeout,
         ephemeralStorageSize: Size.mebibytes(512),
@@ -131,9 +136,11 @@ export function createBackgroundJobs(stack: Stack, apiRole: Role, boundary: IMan
     });
     const workerResource = worker.node.defaultChild as CfnFunction;
     // Carry forward the deployed artifact's CloudFormation provenance.
-    workerResource.addMetadata("aws:asset:path", `asset.${workerAssetKey}`);
-    workerResource.addMetadata("aws:asset:is-bundled", false);
-    workerResource.addMetadata("aws:asset:property", "Code");
+    if (!productionWorkerZip) {
+        workerResource.addMetadata("aws:asset:path", `asset.${workerAssetKey}`);
+        workerResource.addMetadata("aws:asset:is-bundled", false);
+        workerResource.addMetadata("aws:asset:property", "Code");
+    }
     workerResource.vpcConfig = {
         securityGroupIds: [database.applicationSecurityGroupId],
         subnetIds: database.subnetIds,

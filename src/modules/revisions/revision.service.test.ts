@@ -25,6 +25,7 @@ vi.mock("../signing/signing-asset.service.js", () => ({
 }));
 
 import { revisionService } from "./revision.service.js";
+import { env } from "../../config/env.js";
 
 const ownerId = "15bd59b8-e132-4636-9558-1fa893b14044";
 const envelopeId = "82c3d20e-f51f-4565-8529-6da4c145bc47";
@@ -35,6 +36,27 @@ const issuedSourceId = "06e9a494-c53b-43cc-a452-ecc20b41bccb";
 
 describe("envelope issuance", () => {
     const input = { envelopeId, expectedConfigurationVersion: 2 };
+
+    it("blocks new invitation writes while document email is unavailable", async () => {
+        const prior = env.DOCUMENT_EMAIL_READY;
+        const lock = vi.fn();
+        env.DOCUMENT_EMAIL_READY = false;
+        try {
+            for (const invoke of [
+                () => revisionService.sendEnvelope(ownerId, input, "send-envelope-test"),
+                () => revisionService.reissueEnvelope(ownerId, {
+                    ...input, expectedCurrentRevisionId: revisionId, reason: "Change requested", confirmReissue: true,
+                }, "reissue-envelope-test"),
+                () => revisionService.resendInvitation(ownerId, envelopeId, recipientId, "resend-invitation-test"),
+            ]) {
+                mocks.executeIdempotentOperation.mockImplementationOnce(({ execute }) => execute({ $queryRaw: lock }));
+                await expect(invoke()).rejects.toMatchObject({ statusCode: 503, code: "SERVICE_UNAVAILABLE" });
+            }
+            expect(lock).not.toHaveBeenCalled();
+        } finally {
+            env.DOCUMENT_EMAIL_READY = prior;
+        }
+    });
 
     it("rejects sending an envelope already marked sent", async () => {
         mocks.executeIdempotentOperation.mockImplementationOnce(({ execute }) => execute({

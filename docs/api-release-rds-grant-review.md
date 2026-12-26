@@ -1,58 +1,32 @@
-# API release database grant review
+﻿# API release database grant review
 
-Target database `zep` on the existing private RDS instance `zep-doc-prod`, schema `public`. Connect through the existing SSM tunnel as `zep_docx_migration`. The recipient is the existing `zep_docx_runtime` role.
+The target is database `zep`, schema `public`, on the existing private RDS instance `zep-doc-prod`. RDS reported PostgreSQL 18.3 and status `available`. The SQL proposal has no migration entry point. Execution requires separate approval and an authorized `zep_docx_migration` login through the existing private SSM tunnel. [Complete SQL proposal](api-release-rds-grants.proposed.sql)
 
-The previous live read-only check established effective access at the table/action level. The checked-in [worker grants](../aws/rds/background-jobs.sql) show the intended column lists for the worker. Those lists are the source for the column-level baseline below. Live column ACLs, role memberships, and migration-role grant authority were not re-queried for this review.
+## Evidence and scope
 
-| Table | Previous live result | Why the API needs the proposed grant |
-| --- | --- | --- |
-| `public.contacts` | No SELECT, INSERT, or UPDATE access | Directory list and lookup read all current Contact fields. Count, search, sort, and ownership use the same columns. |
-| `public.templates` | No SELECT, INSERT, or UPDATE access | List, ownership lookup, filtering, and cursor pagination read the template summary and use `deleted_at` as a predicate. |
-| `public.envelopes` | Column SELECT/UPDATE present. No INSERT access. | Draft creation and creation from a template supply the listed columns. Prisma supplies the UUID and `updated_at`. Create and list also need the additional summary fields in the SELECT grant. |
-| `public.signing_sessions` | Column SELECT/UPDATE present. No INSERT access. | Issuance and resend write invitation identifiers, digest, purpose, and timestamps. Invitation exchange reads the session and updates only the credential digest, its expiry, and the last access timestamp. Signing completion updates `completed_at`. |
-| `public.electronic_consents` | SELECT present. No INSERT or UPDATE access. | Consent acceptance creates an actor- and revision-bound record. Prisma supplies its UUID and PostgreSQL supplies `accepted_at`. Existing SELECT supports the replay check and INSERT RETURNING. |
+The prior effective-access check found no SELECT, INSERT, or UPDATE on `contacts` or `templates`. It found no INSERT on `envelopes`, `recipients`, `envelope_revisions`, `signing_sessions`, `electronic_consents`, `field_values`, and `signature_artifacts`. Existing SELECT was present at the table or column level on the latter seven tables. The prior check also found read and write access on `file_assets` and `outbox_events`. The checked-in [storage grants](../aws/rds/application-storage.sql) and [job grants](../aws/rds/background-jobs.sql) document prior intended access. They are not a substitute for live column ACLs.
 
-## Proposed SQL for review
+This review used the Prisma schema, migration source, 366 direct Prisma call sites, nested relational operations, and raw SQL. A live read-only catalog transaction inspected effective grants on every proposed column. It found missing privileges on 18 tables, verified the migration role's grant authority for every missing privilege, and generated the exact additive delta. No grants or customer records changed. Existing grants are additive under PostgreSQL. [Live delta awaiting approval](api-release-rds-live-delta.proposed.sql), [PostgreSQL 18 GRANT reference](https://www.postgresql.org/docs/18/sql-grant.html)
 
-This proposal covers the five audited tables and includes the column reads needed by their inspected create, list, and exchange queries. Apply only after approval and confirmation of the live column grants and grant authority.
+The live runtime role can CONNECT and use `public`. It has no memberships, superuser, or CREATE on `public`. The catalog showed zero public sequences, 51 validated foreign keys, and enabled immutability triggers on revisions, audit events, signed documents, field values, and file assets. The latest applied migration was `20261223140000_profile_photo_asset_purpose`.
 
-```sql
-BEGIN;
+The API and worker use the same database URL secret field and PostgreSQL role. An added privilege for this role is available to both functions even when CloudFormation changes only the API. Approve that shared-role impact before applying the delta. A separate worker login would require its own approved configuration and grants. Prisma’s implicit scalar projections and INSERT/UPDATE RETURNING require the listed reads, including some columns omitted from API responses. The explicit column lists do not grant reads on future columns.
 
-GRANT SELECT (id, owner_id, first_name, last_name, email, phone, company,
-              job_title, notes, created_at, updated_at)
-ON TABLE public.contacts TO zep_docx_runtime;
+| Operations | Tables and dependencies |
+| --- | --- |
+| Cognito confirmation, first login, session rotation, account profile, protected requests | `users`, `auth_identities`, `auth_sessions`, `cognito_auth_limits`. Provisioning performs a nested user and identity insert. It currently supplies role and status explicitly. The proposal permits those columns on INSERT only. Refresh locks the session row, reads the linked identity, rotates the digest and updates the Prisma timestamp. |
+| Contact CRUD and contact assignment | `contacts` and `audit_events`. Contact removal is the only hard DELETE in the reviewed application paths. Template use reads owner-scoped contacts before materializing assignments. |
+| Dashboard, envelope and document editing | `envelopes`, `documents`, `recipients`, `document_fields`, `file_assets`, `audit_events`, and `idempotency_keys`. The dashboard also counts templates. Draft controls lock envelopes, update versions, and soft-delete working rows. Recipient reorder updates `signing_order` and `updated_at` in raw SQL. |
+| Template management and creation from a template | `templates`, `template_documents`, `template_recipients`, `template_fields`, `contacts`, `file_assets`, `audit_events`, `idempotency_keys`, and the envelope working tables. Listing counts active `template_recipients`. Template use, duplication, and document replacement run in transactions. |
+| Send, reissue, resend, expiry, and void | `envelope_revisions`, `revision_recipients`, `signing_sessions`, `envelopes`, `outbox_events`, `audit_events`, and `idempotency_keys`. Issue and reissue snapshot the working document and recipients before setting the current revision. Revocation and expiry update session, recipient, and envelope state. |
+| Signing access, electronic consent, draft sharing, signature adoption, submission, and recipient actions | `signing_sessions`, `revision_recipients`, `envelope_revisions`, `electronic_consents`, `signature_artifacts`, `field_values`, `file_assets`, `audit_events`, `idempotency_keys`, `outbox_events`, and `pdf_generation_jobs`. Draft-sharing preferences currently use audit events. The submitted-value trigger, revision checks, and credential binding remain in force. |
+| Uploads, PDF finalization, history, and background dispatch | `file_assets`, `outbox_events`, `pdf_generation_jobs`, `signed_documents`, `finalization_artifacts`, `audit_events`, and the related owner, issued revision, envelope, and recipient rows. The worker claims leased jobs, publishes evidence, records durable artifact rows, and queues completion mail. The API reads finalization records and may reset an eligible failed job. |
+| Admin and activity views | Existing admin queries read `users`, `auth_identities`, `auth_sessions`, `file_assets`, `envelopes`, and `audit_events`. They update profile fields and append audit events. Authorization stays in the service and resolver layers. |
 
-GRANT SELECT (id, creator_id, name, description, subject, message, signing_mode,
-              status, configuration_version, structural_version, created_at,
-              updated_at, deleted_at)
-ON TABLE public.templates TO zep_docx_runtime;
+## Dependencies and approval checks
 
-GRANT INSERT (id, creator_id, template_id, title, subject, message, status,
-              signing_mode, current_revision_id, updated_at),
-      SELECT (subject, message, signing_mode, share_submitted_fields,
-              configuration_version, structural_version, issued_configuration_version,
-              expires_at, voided_at)
-ON TABLE public.envelopes TO zep_docx_runtime;
-
-GRANT INSERT (id, envelope_id, envelope_revision_id, revision_recipient_id,
-              recipient_id, purpose, token_hash, expires_at, created_at),
-      SELECT (recipient_id, revision_recipient_id, purpose, token_hash,
-              last_accessed_at, credential_hash, credential_expires_at, created_at),
-      UPDATE (credential_hash, credential_expires_at, last_accessed_at, completed_at)
-ON TABLE public.signing_sessions TO zep_docx_runtime;
-
-GRANT INSERT (id, envelope_id, envelope_revision_id, revision_recipient_id,
-              signing_session_id, policy_version, consent_text_hash, ip_address, user_agent)
-ON TABLE public.electronic_consents TO zep_docx_runtime;
-
-COMMIT;
-```
-
-## Related privileges to verify before release
-
-- The five tables use UUIDs supplied by Prisma or the application. Their inspected inserts need no sequence privilege. Existing schema access and referenced enum usage must remain available.
-- Template listing joins `public.template_recipients` to count active recipients. It requires SELECT on `template_id` and `deleted_at`. Template changes use `templates`, `template_recipients`, `template_documents`, and `template_fields`. The template row lock also needs UPDATE privilege on at least one column. Contact writes call create, update, and hard delete on `public.contacts`. Those management privileges are outside this five-table grant proposal.
-- Envelope creation reads and writes `public.idempotency_keys` and inserts `public.audit_events` in the same transaction. Verify the audit INSERT columns and Prisma RETURNING projection. Document and template application also access `documents`, `document_fields`, `recipients`, and `file_assets`.
-- Issuance inserts into `envelope_revisions`, `revision_recipients`, and `outbox_events` and updates version and state on `envelopes`. Invitation exchange loads the corresponding `recipients`, `revision_recipients`, `envelope_revisions`, and `envelopes` rows and updates `revision_recipients.viewed_at`. Consent writes audit evidence. Field entry and signing completion additionally write `field_values` and `signature_artifacts`.
-- Confirm effective privileges for these related operations and compare exact application projections before proposing a further grant. The previous live check already found missing INSERT on `envelope_revisions`, `recipients`, `field_values`, and `signature_artifacts`. The SQL above alone is insufficient for end-to-end workspace and signing writes.
+- Prisma or the application supplies UUIDs. Composite keys and database defaults use no sequence in this schema and migration source. Existing FK triggers enforce referential integrity for the DML, including envelope/revision, recipient/field, template-configuration, session/consent, artifact/job, audit, and identity relations. No `REFERENCES` grant is proposed because the runtime does not create constraints.
+- Confirm the live schema and migration ledger match the reviewed Prisma client. Confirm the runtime remains a non-owner without schema CREATE and has the expected type access and search path. Confirm the migration role has grant authority. Verify defaults, constraints, and trigger definitions against the applied schema before making a change.
+- Preserve the immutable-revision, audit, signed-document, submitted-field, and asset-identity triggers from the existing migration history. The proposal does not add UPDATE or DELETE on issued revisions, electronic consent, signature artifacts, audit events, signed documents, or finalized artifacts. It does not add UPDATE on `file_assets.object_key`. Compare any existing grant on that column during the ACL review.
+- Check PostgreSQL plans for the template row lock, envelope row lock, recipient row lock, session row lock, raw job claims, and `ON CONFLICT` under the exact role. An empty Prisma upsert update path reuses an existing record. Verify generated statements on a disposable database under equivalent grants, including a repeated signature adoption and an idempotency replay, before applying anything to RDS.
+- Validate independent workspace users, signer and approver flows, sequential and parallel ordering, upload verification, and authorization boundaries in a disposable environment. Production email readiness is a separate approval gate. [Worker readiness plan](worker-production-email-plan.md)

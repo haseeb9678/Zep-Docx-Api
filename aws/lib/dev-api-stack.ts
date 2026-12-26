@@ -45,6 +45,8 @@ import vpcIam from "../rds/vpc-iam.json";
 
 interface DevApiStackProps extends StackProps {
     readonly lambdaZip: string;
+    readonly productionWorkerZip?: string;
+    readonly documentEmailReady?: boolean;
     readonly storageOrigins: readonly string[];
     readonly rdsApplicationSecurityGroupId?: string;
     readonly localDocumentEmailRecipients?: readonly string[];
@@ -200,7 +202,8 @@ export class DevApiStack extends Stack {
             NODE_ENV: "production",
             LOG_LEVEL: "info",
             DB_POOL_MAX: "1",
-            CLIENT_URL: "https://localhost",
+            CLIENT_URL: props.productionWorkerZip ? clientUrl : "https://localhost",
+            ...(props.productionWorkerZip && { SIGNING_FRONTEND_URL: clientUrl }),
             STORAGE_ENABLED: "true",
             STORAGE_MAX_FILE_SIZE_MB: "100",
             PDF_MAX_SOURCE_BYTES: "104857600",
@@ -215,7 +218,7 @@ export class DevApiStack extends Stack {
             INVITATION_ENCRYPTION_KEY: SecretValue.secretsManager(developmentSecret, { jsonField: "INVITATION_ENCRYPTION_KEY" }).unsafeUnwrap(),
         };
         const jobs = createBackgroundJobs(this, role, lambdaPermissionsBoundary, bucket, workerEnvironment,
-            props.localDocumentEmailRecipients ?? []);
+            props.localDocumentEmailRecipients ?? [], props.productionWorkerZip);
         const storagePolicy = new CfnPolicy(this, "ReadConfirmedCognitoUser", {
             policyName: "ReadConfirmedCognitoUser",
             policyDocument: new PolicyDocument({
@@ -310,6 +313,7 @@ export class DevApiStack extends Stack {
                 TRUST_PROXY_HOPS: "0",
 
                 CLIENT_URL: clientUrl,
+                DOCUMENT_EMAIL_READY: String(props.documentEmailReady ?? false),
 
 
                 EMAIL_PROVIDER: "none",
