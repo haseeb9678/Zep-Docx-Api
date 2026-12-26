@@ -95,6 +95,7 @@ export function createCognitoAuthRouter(options: {
         const input = readBody(z.object({ provider: socialProvider, link: z.boolean().optional() }).strict(), req);
         await limitFor(req, "social_start", options.sourceIp(req));
         const proof = input.link ? await sessions.authorizeLink(bearer(req)) : undefined;
+        await sessions.requireSocialSchema();
         const result = await social.start(input.provider, proof);
         res.cookie(socialCookie, result.cookie, { ...browserCookies, maxAge: socialCookieMaxAge });
         res.json({ authorizationUrl: result.authorizationUrl });
@@ -107,6 +108,7 @@ export function createCognitoAuthRouter(options: {
         }).strict(), req);
         const pending = cookie(req, socialCookie);
         await limitFor(req, "social_finish", options.sourceIp(req));
+        await sessions.requireSocialSchema();
         const result = await social.finish(pending, input.state, input.code, () => {
             res.clearCookie(socialCookie, browserCookies);
         });

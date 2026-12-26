@@ -78,10 +78,30 @@ export function createCognitoSessionService(database: Database, cognito: Cognito
         },
 
         listIdentities(userId: string) {
-            return database.authIdentity.findMany({
-                where: { userId, provider: "COGNITO" }, orderBy: { created_at: "asc" },
-                select: { id: true, provider: true, signInMethod: true, created_at: true },
-            });
+            // Reading the optional value through JSON works before and after its column is added.
+            return database.$queryRaw<{ id: string; provider: "COGNITO"; signInMethod: string | null; created_at: Date }[]>`
+                SELECT i.id, i.provider::text AS provider, to_jsonb(i)->>'sign_in_method' AS "signInMethod", i.created_at
+                FROM public.auth_identities i
+                WHERE i."userId" = ${userId}::uuid AND i.provider = 'COGNITO'
+                ORDER BY i.created_at ASC
+            `;
+        },
+
+        async requireSocialSchema() {
+            const [schema] = await database.$queryRaw<{ ready: boolean }[]>`
+                SELECT EXISTS (
+                    SELECT 1 FROM pg_catalog.pg_attribute
+                    WHERE attrelid = to_regclass('public.auth_identities')
+                      AND attname = 'sign_in_method' AND NOT attisdropped
+                ) AND EXISTS (
+                    SELECT 1 FROM pg_catalog.pg_index
+                    WHERE indexrelid = to_regclass('public.users_email_canonical_key')
+                      AND indrelid = to_regclass('public.users') AND indisunique AND indisvalid
+                ) AS ready
+            `;
+            if (!schema?.ready) {
+                throw new AppError("Social sign-in requires its database schema update.", 503, "SERVICE_UNAVAILABLE");
+            }
         },
 
         async revokeSession(userId: string, sessionId: string) {

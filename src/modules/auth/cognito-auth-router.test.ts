@@ -29,6 +29,7 @@ async function fixture(social?: ReturnType<typeof createCognitoSocialAuth>) {
         authenticate: vi.fn().mockResolvedValue(user),
         logout: vi.fn(),
         authorizeLink: vi.fn().mockRejectedValue(new AppError("Sign in again.", 403, "FORBIDDEN")),
+        requireSocialSchema: vi.fn(),
     };
     const limit = vi.fn();
     const provisionConfirmedSignup = vi.fn();
@@ -83,6 +84,12 @@ describe("Cognito account HTTP boundary", () => {
         expect((await post("/social/start", { provider: "Google", link: true }, { Authorization: "Bearer fixture" })).status).toBe(403);
         expect(sessions.authorizeLink).toHaveBeenCalledExactlyOnceWith("fixture");
         expect((await post("/social/start", { provider: "Google" }, { Origin: "https://other.example.test" })).status).toBe(403);
+        sessions.requireSocialSchema.mockRejectedValueOnce(
+            new AppError("Social sign-in requires its database schema update.", 503, "SERVICE_UNAVAILABLE"),
+        );
+        const unavailable = await post("/social/start", { provider: "Google" });
+        expect(unavailable.status).toBe(503);
+        expect(unavailable.headers.getSetCookie()).toEqual([]);
         const started = await post("/social/start", { provider: "Google" });
         expect(started.status).toBe(200);
         const transaction = started.headers.getSetCookie()[0];

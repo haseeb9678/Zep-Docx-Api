@@ -51,7 +51,7 @@ describe("Cognito account provisioning", () => {
                     emailVerifiedAt: expect.any(Date), role: "USER", status: "ACTIVE",
                 } },
             },
-            include: { user: true },
+            select: { user: true },
         });
     });
 
@@ -70,6 +70,12 @@ describe("Cognito account provisioning", () => {
         await expect(transact()).resolves.toBe(user);
         await expect(transact()).rejects.toMatchObject({ statusCode: 403 });
         await expect(transact()).rejects.toMatchObject({ statusCode: 403 });
+        expect(transaction.authIdentity.findUnique).toHaveBeenCalledWith({
+            where: { provider_provider_subject: {
+                provider: "COGNITO", provider_subject: `${identity.issuer}#${identity.subject}`,
+            } },
+            select: { user: true },
+        });
         expect(transaction.authIdentity.create).not.toHaveBeenCalled();
     });
 
