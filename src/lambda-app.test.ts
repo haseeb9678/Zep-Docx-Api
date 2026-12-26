@@ -4,7 +4,7 @@ import app from "./lambda-app.js";
 import { env } from "./config/env.js";
 import { prisma } from "./infrastructure/database/prisma.js";
 
-describe("restricted Lambda API", () => {
+describe("Lambda API", () => {
     let server: Server;
     let baseUrl: string;
 
@@ -23,7 +23,7 @@ describe("restricted Lambda API", () => {
         if (server?.listening) await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
     });
 
-    it("serves REST health and only the GraphQL health success field", async () => {
+    it("serves REST and GraphQL health", async () => {
         const rest = await fetch(`${baseUrl}/health`);
         expect(rest.status).toBe(200);
         expect(await rest.json()).toMatchObject({
@@ -43,10 +43,10 @@ describe("restricted Lambda API", () => {
         expect(graphql.headers.get("x-request-id")).toEqual(expect.any(String));
     });
 
-    it("rejects mutations, unrelated GraphQL fields, batching, and other REST paths", async () => {
+    it("rejects invalid GraphQL operations and requires workspace authentication", async () => {
         for (const body of [
-            { query: "mutation { _empty }" },
-            { query: "{ health { success } _empty }" },
+            { query: "mutation { missingMutation }" },
+            { query: "{ missingField }" },
             [{ query: "{ health { success } }" }],
         ]) {
             const response = await fetch(`${baseUrl}/graphql`, {
@@ -54,9 +54,11 @@ describe("restricted Lambda API", () => {
                 headers: { "content-type": "application/json" },
                 body: JSON.stringify(body),
             });
-            expect(response.status).toBe(403);
+            expect(response.status).toBe(400);
         }
-        expect((await fetch(`${baseUrl}/api/v1/envelopes`)).status).toBe(404);
+        for (const route of ["envelopes", "templates", "contacts", "files"]) {
+            expect((await fetch(`${baseUrl}/api/v1/${route}`)).status).toBe(401);
+        }
         expect((await fetch(`${baseUrl}/auth/github`)).status).toBe(404);
         expect((await fetch(`${baseUrl}/api/internal/jobs/pdf`, { method: "POST" })).status).toBe(404);
     });

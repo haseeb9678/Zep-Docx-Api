@@ -9,6 +9,7 @@ import { DevApiStack } from "../lib/dev-api-stack.js";
 
 const directory = mkdtempSync(join(tmpdir(), "zep-docx-cdk-fixture-"));
 const fixtureZip = join(directory, "synthesis-fixture.zip");
+const storageOrigins = ["https://zepdoc.amplify.app", "http://localhost:4200", "http://localhost:3000"];
 // A valid empty ZIP exercises asset staging without including release code.
 writeFileSync(fixtureZip, Buffer.from("504b0506000000000000000000000000000000000000", "hex"));
 after(() => {
@@ -20,6 +21,7 @@ const app = new App({ analyticsReporting: false });
 const stack = new DevApiStack(app, "ZepDocxDevApiStack", {
     env: { region: "us-east-1" },
     lambdaZip: fixtureZip,
+    storageOrigins,
 });
 const template = Template.fromStack(stack);
 
@@ -122,11 +124,12 @@ test("keeps dedicated bounded API and worker roles", () => {
     }
 });
 
-test("Cognito release adds backend secret references and explicit loopback origins to the existing Lambda", () => {
+test("Cognito uses the approved public and loopback origins", () => {
     const cognitoApp = new App({ analyticsReporting: false });
     const cognitoStack = new DevApiStack(cognitoApp, "ZepDocxDevApiStack", {
         env: { region: "us-east-1", account: "718468742783" },
         lambdaZip: fixtureZip,
+        storageOrigins,
     });
     const candidate = Template.fromStack(cognitoStack);
     candidate.resourceCountIs("AWS::Lambda::Function", 2);
@@ -140,7 +143,8 @@ test("Cognito release adds backend secret references and explicit loopback origi
             COGNITO_CLIENT_ID: "v97jst6sflmh0o8910ropv4fj",
             COGNITO_CLIENT_SECRET: "{{resolve:secretsmanager:zep-docx/dev/api:SecretString:COGNITO_CLIENT_SECRET::}}",
             COGNITO_RATE_LIMIT_KEY: "{{resolve:secretsmanager:zep-docx/dev/api:SecretString:COGNITO_RATE_LIMIT_KEY::}}",
-            CORS_ALLOWED_ORIGINS: "http://localhost:4200,http://localhost:3000",
+            CLIENT_URL: "https://zepdoc.amplify.app",
+            CORS_ALLOWED_ORIGINS: storageOrigins.join(","),
         } },
     });
     candidate.resourceCountIs("AWS::IAM::Role", 2);
@@ -173,9 +177,13 @@ test("keeps both worker subnets and limits both HTTPS endpoints to one approved 
     }
     template.hasResourceProperties("AWS::Lambda::Function", {
         FunctionName: "zep-docx-dev-worker", Handler: "dist/job-worker.handler",
+        Code: {
+            S3Bucket: "cdk-hnb659fds-assets-718468742783-us-east-1",
+            S3Key: "1374f4e3e68ea638814051786fe20f966e2082c62feb99ab05e0bf8b9ee0ea7a.zip",
+        },
         VpcConfig: { SubnetIds: ["subnet-010363a4bd47bbbbe", "subnet-0f54f7f647d54bfc1"] },
         Environment: { Variables: {
-            EMAIL_PROVIDER: "ses", COGNITO_CLIENT_SECRET: Match.absent(),
+            CLIENT_URL: "https://localhost", EMAIL_PROVIDER: "ses", COGNITO_CLIENT_SECRET: Match.absent(),
             PDF_MAX_SOURCE_BYTES: "104857600", PDF_MAX_SOURCE_PAGES: "1000",
             PDF_MAX_OUTPUT_BYTES: "134217728", PDF_MAX_AUDIT_CERTIFICATE_PAGES: "100",
             PDF_WORKER_CONCURRENT: "2", PDF_CLAIM_LEASE_SECONDS: "600",

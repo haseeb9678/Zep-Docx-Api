@@ -5,7 +5,7 @@ import { LambdaFunction } from "aws-cdk-lib/aws-events-targets";
 import { AnyPrincipal, Effect, PolicyDocument, PolicyStatement, Role, ServicePrincipal, type IManagedPolicy } from "aws-cdk-lib/aws-iam";
 import { Architecture, CfnEventSourceMapping, CfnFunction, Code, Function, Runtime } from "aws-cdk-lib/aws-lambda";
 import { LogGroup, RetentionDays } from "aws-cdk-lib/aws-logs";
-import type { Bucket } from "aws-cdk-lib/aws-s3";
+import { Bucket } from "aws-cdk-lib/aws-s3";
 import { Queue, QueueEncryption } from "aws-cdk-lib/aws-sqs";
 import database from "../rds/development.json";
 import vpcIam from "../rds/vpc-iam.json";
@@ -13,9 +13,11 @@ import vpcIam from "../rds/vpc-iam.json";
 export const workerName = "zep-docx-dev-worker";
 const timeout = Duration.seconds(270);
 const sender = "zepdoc@codeteck.co";
+// Existing worker artifact from the deployed stack. API releases stage their own ZIP.
+const workerAssetKey = "1374f4e3e68ea638814051786fe20f966e2082c62feb99ab05e0bf8b9ee0ea7a.zip";
 
 export function createBackgroundJobs(stack: Stack, apiRole: Role, boundary: IManagedPolicy, bucket: Bucket,
-    lambdaZip: string, environment: Record<string, string>, localDocumentEmailRecipients: readonly string[] = []) {
+    environment: Record<string, string>, localDocumentEmailRecipients: readonly string[] = []) {
     const dlq = new Queue(stack, "JobsDeadLetterQueue", {
         queueName: "zep-docx-prod-jobs-dlq",
         encryption: QueueEncryption.SQS_MANAGED,
@@ -110,7 +112,8 @@ export function createBackgroundJobs(stack: Stack, apiRole: Role, boundary: IMan
         runtime: Runtime.NODEJS_24_X,
         architecture: Architecture.X86_64,
         handler: "dist/job-worker.handler",
-        code: Code.fromAsset(lambdaZip),
+        code: Code.fromBucket(Bucket.fromBucketName(stack, "DeployedWorkerAssets",
+            "cdk-hnb659fds-assets-718468742783-us-east-1"), workerAssetKey),
         memorySize: 1536,
         timeout,
         ephemeralStorageSize: Size.mebibytes(512),

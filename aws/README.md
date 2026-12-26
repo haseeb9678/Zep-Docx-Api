@@ -1,6 +1,6 @@
 # Zep Docx AWS API runbook
 
-The existing stack uses a Node.js 24 x86_64 API Lambda behind Regional REST API `1fvzusb0vd`, plus a private Node.js 24 worker Lambda consuming the existing SQS queue. The deployed API base URL is `https://1fvzusb0vd.execute-api.us-east-1.amazonaws.com/production`. The sole API stage, `production`, proxies `ANY /` and `ANY /{proxy+}` and limits traffic to two requests per second with a burst of two. The API serves Cognito account routes, limited GraphQL queries, REST and GraphQL health, and a bearer-protected database check. Both functions use a one-connection PostgreSQL pool per warm Lambda environment. Local Express uses the same health paths without the stage prefix.
+The existing stack uses a Node.js 24 x86_64 API Lambda behind Regional REST API `1fvzusb0vd`, plus a private Node.js 24 worker Lambda consuming the existing SQS queue. The deployed API base URL is `https://1fvzusb0vd.execute-api.us-east-1.amazonaws.com/production`. The sole API stage, `production`, proxies `ANY /` and `ANY /{proxy+}` and limits traffic to two requests per second with a burst of two. The release candidate mounts the workspace REST routes and the shared GraphQL schema with their existing authorization. Deployment requires review of the [runtime database grants](../docs/api-release-rds-grant-review.md). Both functions use a one-connection PostgreSQL pool per warm Lambda environment. Local Express uses the same health paths without the stage prefix.
 
 ## Account authentication
 
@@ -16,13 +16,15 @@ From the server workspace, `npm run email:sync` shows the planned changes with t
 
 Production document email requires a public HTTPS signing frontend origin.
 
-From `zepdoc`, `npm.cmd start` proxies to local Express on port 7000 by default. Set `apiBaseUrl` to `/production` in the development runtime configuration to route the same browser client to AWS. Lambda exposes the scoped account and health API. Use local Express for the complete workspace routes.
+From `zepdoc`, `npm.cmd start` proxies to local Express on port 7000 by default. Set `apiBaseUrl` to `/production` in the development runtime configuration to route the same browser client to AWS. The current live release exposes the scoped account and health API.
 
 ## Background jobs
 
 Set `SQS_JOB_QUEUE_URL` to the stack's `JobsQueueUrl` in local Express and use the existing AWS CLI profile and RDS tunnel. The deployed worker consumes the shared queue, including jobs published by local Express. Avoid competing consumers on that queue. The PostgreSQL outbox reconciler runs once a minute on the worker through the existing EventBridge default bus.
 
 The worker uses both private Lambda subnets. The SQS and SES PrivateLink interfaces use the existing HTTPS endpoint security group in `us-east-1b`. Apply the [scoped RDS grants](rds/background-jobs.sql) using the existing migration role before deploying the worker. Merge the [scoped deployment and runtime IAM statements](iam/background-jobs.statements.json) by Sid into the existing policies. The queue uses a 27-minute visibility timeout, five receives before redrive, and a 14-day dead-letter retention period.
+
+The API release stages its own ZIP. The worker uses the existing CloudFormation S3 code reference pinned in `lib/background-jobs.ts`. Keep the pinned ZIP in the CDK bootstrap bucket. Review the diff for worker code, configuration, IAM, and event-source changes before proceeding.
 
 For local signing tests, use `CLIENT_URL=http://localhost:4200` (or the existing `SIGNING_FRONTEND_URL` override) and the existing SQS queue. Local Express and the worker must use the same `INVITATION_ENCRYPTION_KEY` from the existing AWS secret. Set the CDK context `localDocumentEmailRecipients` to the approved mailboxes and apply the same recipients and stored template ARNs to the existing runtime boundary. Local Express records the revision authorization when the owner issues, reissues, or resends. The worker checks that authorization and its mailbox allowlist before sending. Use **Resend invitation** on an eligible recipient to recover an invitation suppressed before this change.
 
@@ -36,7 +38,7 @@ Use the operator-only `PRISMA_MIGRATION_URL` from an authorized host that can re
 
 ## Application storage
 
-CDK configures the private, retained `zep-docx-prod-assets` bucket and an S3 gateway endpoint for both Lambda subnet route tables. The bucket uses SSE-S3, versioning, explicit frontend origins, and lifecycle rules for temporary data and incomplete multipart uploads. The `artifacts/` prefix requires create-only writes and blocks object deletion. Configure the approved origins with CDK context `frontendOrigins` as a comma-separated list. The defaults are the existing loopback origins.
+CDK configures the private, retained `zep-docx-prod-assets` bucket and an S3 gateway endpoint for both Lambda subnet route tables. The bucket uses SSE-S3, versioning, explicit frontend origins, and lifecycle rules for temporary data and incomplete multipart uploads. The `artifacts/` prefix requires create-only writes and blocks object deletion. The API and bucket CORS defaults include `https://zepdoc.amplify.app`, `http://localhost:4200`, and `http://localhost:3000`. Any reviewed override uses CDK context `frontendOrigins` as a comma-separated list with the public HTTPS origin first.
 
 Before enabling Phase 07, append the approved statements to the existing Lambda permissions boundary and the CloudFormation execution role?s existing Stage02InspectDevelopmentLambdaVpc inline policy. Review the [scoped IAM statements](iam/application-storage.statements.json) and have the schema owner apply the scoped [runtime grants](rds/application-storage.sql). Enable profilePhotosEnabled in Angular once profile uploads and replacement are deployed.
 

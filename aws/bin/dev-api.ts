@@ -18,13 +18,18 @@ if (rdsApplicationSecurityGroupId !== undefined &&
     throw new Error("Set rdsApplicationSecurityGroupId to the approved application security group ID.");
 }
 
-const frontendOrigins: unknown = app.node.tryGetContext("frontendOrigins");
-if (frontendOrigins !== undefined && (typeof frontendOrigins !== "string" ||
+const frontendOrigins: unknown = app.node.tryGetContext("frontendOrigins") ??
+    "https://zepdoc.amplify.app,http://localhost:4200,http://localhost:3000";
+if (typeof frontendOrigins !== "string" ||
     frontendOrigins.split(",").some(value => {
         const origin = URL.parse(value.trim());
         return !origin || !["https:", "http:"].includes(origin.protocol) || origin.origin !== value.trim();
-    }))) {
-    throw new Error("frontendOrigins must be a comma-separated list of explicit HTTP(S) origins.");
+    })) {
+    throw new Error("Set frontendOrigins to a comma-separated list of explicit HTTP(S) origins, with the public HTTPS frontend first.");
+}
+const primaryFrontend = URL.parse(frontendOrigins.split(",")[0].trim())!;
+if (primaryFrontend.protocol !== "https:" || /^(?:localhost|127(?:\.\d+){3}|\[::1\])$/i.test(primaryFrontend.hostname)) {
+    throw new Error("The first frontendOrigins entry must be the approved public HTTPS frontend origin.");
 }
 
 const localDocumentEmailRecipients: unknown = app.node.tryGetContext("localDocumentEmailRecipients");
@@ -40,7 +45,7 @@ new DevApiStack(app, "ZepDocxDevApiStack", {
         lookupRoleArn: `arn:aws:iam::${account}:role/cdk-hnb659fds-deploy-role-${account}-us-east-1`,
     }),
     lambdaZip: resolve(zipPath),
-    storageOrigins: typeof frontendOrigins === "string" ? frontendOrigins.split(",").map(value => value.trim()) : undefined,
+    storageOrigins: frontendOrigins.split(",").map(value => value.trim()),
     localDocumentEmailRecipients: typeof localDocumentEmailRecipients === "string"
         ? [...new Set(localDocumentEmailRecipients.split(",").map(value => value.trim().toLowerCase()))]
         : undefined,

@@ -45,7 +45,7 @@ import vpcIam from "../rds/vpc-iam.json";
 
 interface DevApiStackProps extends StackProps {
     readonly lambdaZip: string;
-    readonly storageOrigins?: readonly string[];
+    readonly storageOrigins: readonly string[];
     readonly rdsApplicationSecurityGroupId?: string;
     readonly localDocumentEmailRecipients?: readonly string[];
 }
@@ -157,7 +157,8 @@ export class DevApiStack extends Stack {
         // 4. Lambda Function
         // ==========================================
 
-        const storageOrigins = props.storageOrigins ?? ["http://localhost:4200", "http://localhost:3000"];
+        const storageOrigins = props.storageOrigins;
+        const clientUrl = storageOrigins[0];
         const bucket = new Bucket(this, "ApplicationAssets", {
             bucketName: "zep-docx-prod-assets",
             blockPublicAccess: BlockPublicAccess.BLOCK_ALL,
@@ -213,7 +214,7 @@ export class DevApiStack extends Stack {
             DATABASE_URL: SecretValue.secretsManager(developmentSecret, { jsonField: "RDS_DATABASE_URL" }).unsafeUnwrap(),
             INVITATION_ENCRYPTION_KEY: SecretValue.secretsManager(developmentSecret, { jsonField: "INVITATION_ENCRYPTION_KEY" }).unsafeUnwrap(),
         };
-        const jobs = createBackgroundJobs(this, role, lambdaPermissionsBoundary, bucket, props.lambdaZip, workerEnvironment,
+        const jobs = createBackgroundJobs(this, role, lambdaPermissionsBoundary, bucket, workerEnvironment,
             props.localDocumentEmailRecipients ?? []);
         const storagePolicy = new CfnPolicy(this, "ReadConfirmedCognitoUser", {
             policyName: "ReadConfirmedCognitoUser",
@@ -308,7 +309,7 @@ export class DevApiStack extends Stack {
 
                 TRUST_PROXY_HOPS: "0",
 
-                CLIENT_URL: "https://localhost",
+                CLIENT_URL: clientUrl,
 
 
                 EMAIL_PROVIDER: "none",

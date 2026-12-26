@@ -82,15 +82,17 @@ describe("deployed Lambda smoke-test handler", () => {
         expect(response.multiValueHeaders?.["x-request-id"]?.[0]).toEqual(expect.any(String));
     });
 
-    it("enforces Cognito authentication and the scoped Lambda surface", async () => {
+    it("enforces Cognito authentication on mounted workspace routes", async () => {
         for (const [method, path, body, expected] of [
             ["GET", "/", undefined, 404],
             ["GET", "/health/db", undefined, 401],
             ["GET", "/auth/github", undefined, 404],
             ["GET", "/api/auth/me", undefined, 401],
-            ["GET", "/api/v1/envelopes", undefined, 404],
+            ["GET", "/api/v1/envelopes", undefined, 401],
+            ["GET", "/api/v1/templates", undefined, 401],
+            ["GET", "/api/v1/contacts", undefined, 401],
             ["POST", "/graphql", { query: "{ workspaceRole }" }, 200],
-            ["POST", "/graphql", { query: "mutation { _empty }" }, 403],
+            ["POST", "/graphql", { query: "mutation { missingMutation }" }, 400],
             ["POST", "/api/internal/jobs/pdf", { version: 1 }, 404],
         ] as const) {
             expect((await invoke(method, path, body)).statusCode).toBe(expected);
@@ -113,8 +115,8 @@ describe("deployed Lambda smoke-test handler", () => {
                 expect(result.statusCode).toBe(200);
                 expect(JSON.parse(result.body).errors[0].extensions.code).toMatch(/^(UNAUTHENTICATED|FORBIDDEN)$/);
             }
-            const unrelated = await invoke("POST", "/graphql", { query: "mutation { _empty }" });
-            expect(unrelated.statusCode).toBe(403);
+            const unrelated = await invoke("POST", "/graphql", { query: "mutation { missingMutation }" });
+            expect(unrelated.statusCode).toBe(400);
         } finally {
             env.STORAGE_ENABLED = enabled;
         }
