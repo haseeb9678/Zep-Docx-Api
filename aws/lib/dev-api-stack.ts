@@ -9,7 +9,7 @@ import {
     type StackProps,
 } from "aws-cdk-lib";
 
-import { CfnRestApi, EndpointType, LambdaIntegration, RestApi } from "aws-cdk-lib/aws-apigateway";
+import { CfnRestApi, EndpointType, Integration, IntegrationType, LambdaIntegration, RestApi } from "aws-cdk-lib/aws-apigateway";
 
 import {
     AnyPrincipal,
@@ -39,6 +39,7 @@ import { CfnSecurityGroupEgress, CfnVPCEndpoint } from "aws-cdk-lib/aws-ec2";
 import { BlockPublicAccess, Bucket, BucketEncryption, HttpMethods, ObjectOwnership } from "aws-cdk-lib/aws-s3";
 
 import { createBackgroundJobs } from "./background-jobs.js";
+import { productionApiRoutes } from "./production-api-routes.js";
 import type { Construct } from "constructs";
 import database from "../rds/development.json";
 import vpcIam from "../rds/vpc-iam.json";
@@ -386,6 +387,22 @@ export class DevApiStack extends Stack {
         const integration = new LambdaIntegration(app, { proxy: true, allowTestInvoke: false });
         api.root.addMethod("ANY", integration);
         api.root.addResource("{proxy+}").addMethod("ANY", integration);
+
+        // The existing production-stage proxy permission already covers all these paths.
+        // Reuse it so the explicit methods do not add statements to the Lambda resource policy.
+        const routeIntegration = new Integration({
+            type: IntegrationType.AWS_PROXY,
+            integrationHttpMethod: "POST",
+            uri: `arn:${this.partition}:apigateway:${this.region}:lambda:path/2015-03-31/functions/${app.functionArn}/invocations`,
+        });
+        for (const [path, methods] of Object.entries(productionApiRoutes)) {
+            const resource = api.root.resourceForPath(path);
+            for (const method of methods) resource.addMethod(method, routeIntegration);
+            if (methods.includes("GET") && path !== "/graphql") {
+                resource.addMethod("HEAD", routeIntegration);
+            }
+            resource.addMethod("OPTIONS", routeIntegration);
+        }
 
         new CfnOutput(this, "ApiUrl", { value: api.url });
     }

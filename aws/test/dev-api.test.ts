@@ -6,6 +6,7 @@ import { after, test } from "node:test";
 import { App } from "aws-cdk-lib";
 import { Match, Template } from "aws-cdk-lib/assertions";
 import { DevApiStack } from "../lib/dev-api-stack.js";
+import { productionApiRoutes } from "../lib/production-api-routes.js";
 
 const directory = mkdtempSync(join(tmpdir(), "zep-docx-cdk-fixture-"));
 const fixtureZip = join(directory, "synthesis-fixture.zip");
@@ -86,7 +87,7 @@ test("stages a distinct production worker and keeps API issuance gated until del
     assert.equal(send.Condition["ForAllValues:StringEquals"], undefined);
 });
 
-test("uses Regional REST API Lambda proxy methods on root and greedy paths", () => {
+test("deploys explicit production routes to the existing API Lambda and retains the fallback", () => {
     template.resourceCountIs("AWS::ApiGatewayV2::Api", 0);
     template.resourceCountIs("AWS::ApiGateway::RestApi", 1);
     template.hasResourceProperties("AWS::ApiGateway::RestApi", {
@@ -99,19 +100,35 @@ test("uses Regional REST API Lambda proxy methods on root and greedy paths", () 
     template.hasResourceProperties("AWS::ApiGateway::Stage", { StageName: "production" });
     assert.doesNotMatch(JSON.stringify(template.findResources("AWS::ApiGateway::Stage")), /development|staging/);
     assert.match(JSON.stringify(template.toJSON().Outputs), /production/);
-    template.resourceCountIs("AWS::ApiGateway::Method", 2);
     template.hasResourceProperties("AWS::ApiGateway::Resource", { PathPart: "{proxy+}" });
-    const methods = Object.values(template.findResources("AWS::ApiGateway::Method"));
-    for (const { Properties: properties } of methods) {
-        assert.equal(properties.HttpMethod, "ANY");
+    const resources = template.findResources("AWS::ApiGateway::Resource");
+    const pathFor = (id: string | undefined): string => {
+        if (!id) return "";
+        const properties = resources[id].Properties;
+        return `${pathFor(properties.ParentId.Ref)}/${properties.PathPart}`;
+    };
+    const methods = template.findResources("AWS::ApiGateway::Method");
+    const seen = new Map<string, string[]>();
+    const [deployment] = Object.values(template.findResources("AWS::ApiGateway::Deployment"));
+    for (const [id, { Properties }] of Object.entries(methods)) {
+        const path = pathFor(Properties.ResourceId.Ref) || "/";
+        seen.set(path, [...(seen.get(path) ?? []), Properties.HttpMethod]);
+        assert.ok(deployment.DependsOn.includes(id), `Deployment is missing ${Properties.HttpMethod} ${path}`);
+    }
+    const rootAndFallback = { "/": ["ANY"], "/{proxy+}": ["ANY"] };
+    const expected = Object.fromEntries(Object.entries(productionApiRoutes).map(([path, verbs]) => {
+        const head = verbs.includes("GET") && path !== "/graphql" ? ["HEAD"] : [];
+        return [path, [...verbs, ...head, "OPTIONS"].sort()];
+    }));
+    const actual = Object.fromEntries([...seen].map(([path, verbs]) => [path, verbs.sort()]));
+    assert.deepEqual(actual, { ...expected, ...rootAndFallback });
+    for (const { Properties: properties } of Object.values(methods)) {
+        assert.equal(properties.AuthorizationType, "NONE");
         assert.equal(properties.Integration.Type, "AWS_PROXY");
         assert.equal(properties.Integration.IntegrationHttpMethod, "POST");
         assert.equal(properties.Integration.PayloadFormatVersion, undefined);
         assert.match(JSON.stringify(properties.Integration.Uri), /ApiFunctionCE271BD4/);
     }
-    const paths = methods.map(({ Properties }) => Properties.ResourceId);
-    assert.ok(paths.some(path => path["Fn::GetAtt"]?.[1] === "RootResourceId"));
-    assert.ok(paths.some(path => path.Ref));
     template.resourceCountIs("AWS::Lambda::Permission", 3);
     assert.doesNotMatch(JSON.stringify(template.findResources("AWS::Lambda::Permission")), /test-invoke-stage/);
 });
