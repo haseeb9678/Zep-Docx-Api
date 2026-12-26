@@ -306,26 +306,27 @@ describe("SES worker safeguards", () => {
         }
     });
 
-    it("requires a public signing origin for local SES and scopes local claims to that origin", async () => {
+    it.each(["http://localhost:4200", "http://127.0.0.1:4200"])("allows local SES and scopes its claims to %s", async (origin) => {
+        const priorClientUrl = mocks.env.CLIENT_URL;
         mocks.env.NODE_ENV = "development";
         mocks.env.EMAIL_PROVIDER = "ses";
-        mocks.env.SIGNING_FRONTEND_URL = "http://localhost:4200";
+        mocks.env.CLIENT_URL = origin;
+        mocks.env.SIGNING_FRONTEND_URL = undefined;
         try {
-            expect(requireDocumentEmailReady).toThrow("public HTTPS frontend");
-            mocks.env.SIGNING_FRONTEND_URL = "https://sign.example.com";
             expect(requireDocumentEmailReady).not.toThrow();
             expect(documentEmailTarget()).toEqual({
                 aggregateType: "DevelopmentEnvelopeRevision",
-                payload: { deliveryOrigin: "https://sign.example.com" },
+                payload: { deliveryOrigin: origin },
             });
             await claimOutboxBatch(1);
             const claim = mocks.tx.$queryRaw.mock.calls.at(-1);
             expect(claim?.slice(1, 4)).toEqual([
-                "DevelopmentEnvelopeRevision", "https://sign.example.com", "https://sign.example.com",
+                "DevelopmentEnvelopeRevision", origin, origin,
             ]);
         } finally {
             mocks.env.NODE_ENV = "test";
             mocks.env.EMAIL_PROVIDER = "console";
+            mocks.env.CLIENT_URL = priorClientUrl;
             mocks.env.SIGNING_FRONTEND_URL = undefined;
         }
     });

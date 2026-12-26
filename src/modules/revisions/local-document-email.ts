@@ -27,10 +27,6 @@ export function requireDocumentEmailReady() {
     if (env.DOCUMENT_EMAIL_READY === false) {
         throw new AppError("Document email is temporarily unavailable.", 503, "SERVICE_UNAVAILABLE");
     }
-    if (isDevelopmentDocumentEmail() && env.EMAIL_PROVIDER === "ses" &&
-        (!env.SIGNING_FRONTEND_URL || !publicSigningOrigin())) {
-        throw new AppError("Set SIGNING_FRONTEND_URL to the public HTTPS frontend for this local API before sending invitations.", 503, "SERVICE_UNAVAILABLE");
-    }
 }
 
 export async function hasLocalDocumentEmailAuthorization(

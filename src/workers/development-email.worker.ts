@@ -1,14 +1,9 @@
 import { env } from "../config/env.js";
 import { logger } from "../config/logger.js";
-import { publicSigningOrigin } from "../modules/revisions/local-document-email.js";
 import { claimOutboxBatch, processOutboxEvent } from "./outbox.worker.js";
 
 export function startDevelopmentEmailWorker(): () => void | Promise<void> {
     if (env.NODE_ENV !== "development" || env.EMAIL_PROVIDER === "none") return () => {};
-    if (env.EMAIL_PROVIDER === "ses" && (!env.SIGNING_FRONTEND_URL || !publicSigningOrigin())) {
-        logger.warn("Local SES invitations require a public HTTPS SIGNING_FRONTEND_URL for this backend");
-        return () => {};
-    }
 
     let running: Promise<void> | undefined;
     const tick = () => {
