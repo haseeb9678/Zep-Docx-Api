@@ -8,7 +8,7 @@ import { createEmailService, emailProvider, emailService } from "../infrastructu
 import type { EmailDeliveryResult, SigningInvitationVariant } from "../infrastructure/email/email.types.js";
 import { createCompletionAccessToken } from "../modules/finalization/completion-link.js";
 import type { Prisma } from "../generated/prisma/client.js";
-import { hasLocalDocumentEmailAuthorization, localSigningOrigin } from "../modules/revisions/local-document-email.js";
+import { hasLocalDocumentEmailAuthorization, signingFrontendUrl } from "../modules/revisions/local-document-email.js";
 
 interface InvitationPayload {
     revisionId: string;
@@ -141,9 +141,8 @@ const logAcceptance = (event: ClaimedEvent, result: EmailDeliveryResult) => {
 };
 
 const productionSigningOrigin = () => {
-    const url = URL.parse(env.SIGNING_FRONTEND_URL ?? env.CLIENT_URL ?? "");
-    if (!url || url.protocol !== "https:" || url.username || url.password ||
-        url.pathname !== "/" || url.search || url.hash ||
+    const url = signingFrontendUrl();
+    if (url.protocol !== "https:" ||
         !/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/i.test(url.hostname) ||
         /(?:^|\.)(?:localhost|local|test|example|invalid|internal)$/i.test(url.hostname)) return undefined;
     return url.origin;
@@ -151,10 +150,10 @@ const productionSigningOrigin = () => {
 
 const authorizedLocalRecipient = (email: string) => (env.LOCAL_DOCUMENT_EMAIL_RECIPIENTS ?? "")
     .split(",").map(value => value.trim().toLowerCase()).filter(Boolean).includes(email.trim().toLowerCase());
-const localDocumentEmailService = createEmailService(emailProvider, {
-    clientUrl: localSigningOrigin,
-    signingUrl: localSigningOrigin,
-    allowLocalSigningLinks: true,
+const localDocumentEmailService = () => createEmailService(emailProvider, {
+    clientUrl: env.CLIENT_URL,
+    signingUrl: env.SIGNING_FRONTEND_URL,
+    preferRenderedEmail: true,
 });
 
 export const processOutboxEvent = async (event: ClaimedEvent, signal?: AbortSignal): Promise<void> => {
@@ -166,9 +165,9 @@ export const processOutboxEvent = async (event: ClaimedEvent, signal?: AbortSign
         signal?.throwIfAborted();
         const production = env.NODE_ENV === "production";
         const signingOrigin = production ? productionSigningOrigin() : undefined;
-        const localOnly = Boolean(env.LOCAL_DOCUMENT_EMAIL_RECIPIENTS && event.envelopeId &&
+        const localOnly = Boolean((production || env.LOCAL_DOCUMENT_EMAIL_RECIPIENTS) && event.envelopeId &&
             await hasLocalDocumentEmailAuthorization(prisma, event.envelopeId, event.aggregateId));
-        if (production && !signingOrigin && !localOnly) {
+        if (production && (!signingOrigin || localOnly)) {
             const payload = payloadRecord(event.payload);
             if (typeof payload.sesInFlight === "string") throw new AmbiguousEmailFailure();
             if (Array.isArray(payload.acceptedTargets) && payload.acceptedTargets.length) {
@@ -203,7 +202,7 @@ export const processOutboxEvent = async (event: ClaimedEvent, signal?: AbortSign
         }
 
         const link = URL.parse(invitation.signingLink);
-        const expectedOrigin = localOnly ? localSigningOrigin : signingOrigin;
+        const expectedOrigin = localOnly ? signingFrontendUrl().origin : signingOrigin;
         if ((localOnly || production) && (!link || link.origin !== expectedOrigin ||
             link.username || link.password || link.search || link.hash || !/^\/sign\/[^/]+$/.test(link.pathname))) {
             return await cleanOutboxEvent(event, "FRONTEND_UNAVAILABLE");
@@ -262,7 +261,7 @@ export const processOutboxEvent = async (event: ClaimedEvent, signal?: AbortSign
         }
 
         signal?.throwIfAborted();
-        const sender = localOnly ? localDocumentEmailService : emailService;
+        const sender = localOnly ? localDocumentEmailService() : emailService;
         const result = await sendUnderOutboxLease(event, "single", () => sender.sendSigningInvitationEmail(
             invitation.recipientEmail,
             {
@@ -397,7 +396,7 @@ const processRecipientActionEvent = async (event: ClaimedEvent, signal?: AbortSi
         .filter(target => !localOnly || authorizedLocalRecipient(target.email));
     if (targets.length === 0) return cleanOutboxEvent(event, "FRONTEND_UNAVAILABLE");
     await deliverToTargets(event, targets, "RECIPIENT_ACTION_EMAIL_ACCEPTED", signal, (target, key) =>
-        (localOnly ? localDocumentEmailService : emailService).sendRecipientActionEmail(target.email, {
+        (localOnly ? localDocumentEmailService() : emailService).sendRecipientActionEmail(target.email, {
             name: target.name,
             signerName: recipient.name,
             documentTitle: revisionTitle,
@@ -438,9 +437,9 @@ const processCompletionEvent = async (event: ClaimedEvent, signal?: AbortSignal,
             envelopeId: revision.envelope.id, revisionId: revision.id, targetType: target.targetType,
             targetId: target.targetId, completedAt: publishedAt,
         });
-        const url = new URL("/completed", localOnly ? localSigningOrigin : env.SIGNING_FRONTEND_URL ?? env.CLIENT_URL);
+        const url = new URL("/completed", signingFrontendUrl());
         url.searchParams.set("token", access.token);
-        return (localOnly ? localDocumentEmailService : emailService).sendCompletionEmail(target.email, {
+        return (localOnly ? localDocumentEmailService() : emailService).sendCompletionEmail(target.email, {
             recipientName: target.name, envelopeTitle: revisionTitle, revisionNumber: revision.revisionNumber,
             completedAt: completedAt.toISOString(), linkExpiresAt: access.expiresAt.toISOString(), completedDocumentLink: url.toString(),
             ...(hasApprovers && { hasApprovers }),

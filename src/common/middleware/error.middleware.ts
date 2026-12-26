@@ -26,8 +26,13 @@ export const errorMiddleware: ErrorRequestHandler = (
             {
                 requestId: req.id,
                 method: req.method,
+                route: typeof req.route?.path === "string" ? req.route.path : undefined,
                 statusCode: normalizedError.statusCode,
                 code: normalizedError.code,
+                databaseErrorCode: error instanceof Error && "code" in error &&
+                    typeof error.code === "string" && /^P\d{4}$/.test(error.code)
+                    ? error.code
+                    : undefined,
 
                 errorName:
                     error instanceof Error

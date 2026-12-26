@@ -15,6 +15,31 @@ const productionEnvironment = {
 };
 
 describe("environment validation", () => {
+    it("requires the explicit signing frontend to be an origin", () => {
+        const result = envSchema.safeParse({ ...productionEnvironment, SIGNING_FRONTEND_URL: "https://sign.example.test/app?token=x" });
+        expect(result.error?.issues).toContainEqual(expect.objectContaining({ path: ["SIGNING_FRONTEND_URL"] }));
+    });
+
+    it.each([
+        ["development", "http://localhost:4310", true],
+        ["development", "http://127.0.0.1:4310", true],
+        ["development", "https://frontend.example.test", true],
+        ["development", "http://frontend.example.test", false],
+        ["production", "https://frontend.example.test", true],
+        ["production", "http://localhost:4310", false],
+        ["production", "http://127.0.0.1:4310", false],
+        ["production", "http://frontend.example.test", false],
+    ])("validates both email frontend settings in %s for %s", (NODE_ENV, url, success) => {
+        const DATABASE_URL = NODE_ENV === "development"
+            ? productionEnvironment.DATABASE_URL.replace("zep_docx_runtime:", "zep_docx_development:")
+            : productionEnvironment.DATABASE_URL;
+        for (const key of ["CLIENT_URL", "SIGNING_FRONTEND_URL"] as const) {
+            const result = envSchema.safeParse({ ...productionEnvironment, NODE_ENV, DATABASE_URL, [key]: url });
+            expect(result.success).toBe(success);
+            if (!result.success) expect(result.error.issues).toContainEqual(expect.objectContaining({ path: [key] }));
+        }
+    });
+
     it("defaults source PDF and audit certificate limits independently", () => {
         const parsed = envSchema.safeParse(productionEnvironment);
         expect(parsed.success).toBe(true);

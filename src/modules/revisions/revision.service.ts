@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { draftSharingByRecipient } from "../signing/draft-sharing.js";
 import { z } from "zod";
 import type { Prisma } from "../../generated/prisma/client.js";
-import { hasLocalDocumentEmailAuthorization, isLocalSigningServer, localDocumentEmailEvent, localSigningOrigin, requireDocumentEmailReady } from "./local-document-email.js";
+import { hasLocalDocumentEmailAuthorization, isLocalSigningServer, localDocumentEmailEvent, requireDocumentEmailReady } from "./local-document-email.js";
 
 import { assertDraftEnvelope } from "../../common/envelopes/envelope-editability.js";
 import { AppError } from "../../common/errors/app.error.js";
@@ -1073,9 +1073,11 @@ export const createInvitationSession = async (
         select: { snapshot: true, envelope: { select: { creator: { select: { firstName: true, lastName: true } } } } },
     });
     if (!recipient || !revision) throw envelopeNotFound();
-    const inheritedLocalOrigin = variant === "sequential" && env.NODE_ENV === "production" &&
-        await hasLocalDocumentEmailAuthorization(tx, envelopeId, revisionId);
-    const frontend = inheritedLocalOrigin ? localSigningOrigin : env.SIGNING_FRONTEND_URL ?? env.CLIENT_URL;
+    if (variant === "sequential" && env.NODE_ENV === "production" &&
+        await hasLocalDocumentEmailAuthorization(tx, envelopeId, revisionId)) {
+        throw new AppError("Document email is temporarily unavailable.", 503, "SERVICE_UNAVAILABLE");
+    }
+    const frontend = env.SIGNING_FRONTEND_URL ?? env.CLIENT_URL;
     const invitation = prepareInvitation({
         envelopeId, revisionId, revisionRecipientId, recipientId, recipient,
         snapshot: revision.snapshot as { title?: string; subject?: string; message?: string | null },

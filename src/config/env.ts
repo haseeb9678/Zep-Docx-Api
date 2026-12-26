@@ -2,6 +2,7 @@ import "dotenv/config";
 import { z } from "zod";
 import { hasHeaderControls, isEmailFrom, isEmailMailbox } from "../infrastructure/email/email.address.js";
 import { validateDatabaseTarget } from "../infrastructure/database/connection.js";
+import { allowsFrontendProtocol, isLoopbackFrontend } from "./frontend-url.js";
 import {
     PDF_AUDIT_CERTIFICATE_DEFAULT_MAX_PAGES,
     PDF_AUDIT_CERTIFICATE_MAX_PAGES,
@@ -52,8 +53,6 @@ const originListSchema = z.string().transform((value, context) => {
     }
     return [...origins];
 });
-
-const loopbackHosts = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 export const cognitoEnvSchema = z.object({
     COGNITO_USER_POOL_ID: z.string().trim().regex(/^[a-z]{2}(?:-[a-z0-9]+)+-\d_[A-Za-z0-9]+$/),
@@ -245,17 +244,6 @@ export const envSchema = z.object({
     if (config.SQS_JOB_QUEUE_URL && config.SQS_JOB_QUEUE_URL.split(".")[1] !== config.AWS_REGION) {
         context.addIssue({ code: "custom", path: ["AWS_REGION"], message: "AWS_REGION must match the SQS queue region" });
     }
-    if (
-        config.NODE_ENV === "production" &&
-        config.SIGNING_FRONTEND_URL?.startsWith("http://") &&
-        !loopbackHosts.has(new URL(config.SIGNING_FRONTEND_URL).hostname)
-    ) {
-        context.addIssue({
-            code: "custom",
-            path: ["SIGNING_FRONTEND_URL"],
-            message: "SIGNING_FRONTEND_URL must use HTTPS in production",
-        });
-    }
     if (config.NODE_ENV !== "test" && !config.INVITATION_ENCRYPTION_KEY) {
         context.addIssue({
             code: "custom",
@@ -263,22 +251,25 @@ export const envSchema = z.object({
             message: "INVITATION_ENCRYPTION_KEY is required outside test environments",
         });
     }
-    const client = new URL(config.CLIENT_URL);
-    if (client.hostname.includes("*") || client.username || client.password) {
-        context.addIssue({ code: "custom", path: ["CLIENT_URL"], message: "CLIENT_URL must use a concrete host without credentials" });
-    }
-    if (config.NODE_ENV === "production" && client.protocol !== "https:") {
-        context.addIssue({
-            code: "custom",
-            path: ["CLIENT_URL"],
-            message: "CLIENT_URL must use HTTPS in production",
-        });
+    for (const key of ["CLIENT_URL", "SIGNING_FRONTEND_URL"] as const) {
+        const value = config[key];
+        if (!value) continue;
+        const url = new URL(value);
+        if (key === "SIGNING_FRONTEND_URL" && !parseFrontendOrigin(value)) {
+            context.addIssue({ code: "custom", path: [key], message: "SIGNING_FRONTEND_URL must be an origin without a path, query or fragment" });
+        }
+        if (url.hostname.includes("*") || url.username || url.password) {
+            context.addIssue({ code: "custom", path: [key], message: `${key} must use a concrete host without credentials` });
+        }
+        if (!allowsFrontendProtocol(url, config.NODE_ENV)) {
+            context.addIssue({ code: "custom", path: [key], message: `${key} must use HTTPS or development loopback HTTP` });
+        }
     }
     if (config.NODE_ENV === "production") {
         for (const key of ["CORS_ALLOWED_ORIGINS"] as const) {
             const hasInsecureOrigin = config[key]?.some((origin) => {
                 const url = new URL(origin);
-                return url.protocol !== "https:" && !loopbackHosts.has(url.hostname);
+                return url.protocol !== "https:" && !isLoopbackFrontend(url.hostname);
             });
             if (hasInsecureOrigin) {
                 context.addIssue({ code: "custom", path: [key], message: "Production origins must use HTTPS, except explicitly listed loopback origins" });

@@ -23,6 +23,7 @@
     "email:sync": "tsx scripts/sync-email-templates.ts",
     "email:diagnose": "tsx src/scripts/diagnose-email.ts",
     "email:outbox:inspect": "tsx src/scripts/inspect-email-outbox.ts",
+    "email:fixture:process": "tsx src/scripts/process-fixture-email.ts",
     "email:smoke:ses": "tsx src/scripts/smoke-ses.ts",
     "worker:pdf:reconcile": "tsx src/scripts/reconcile-pdf-jobs.ts"
   },
