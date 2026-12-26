@@ -46,6 +46,30 @@
       "name": "Authentication",
       "item": [
         {
+          "name": "Available social sign-in providers",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"Returns configured providers\", () => {",
+                  "    pm.response.to.have.status(200);",
+                  "    pm.expect(pm.response.json().providers).to.be.an(\"array\");",
+                  "});"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "auth": { "type": "noauth" },
+            "header": [{ "key": "Origin", "value": "{{frontendOrigin}}" }],
+            "url": "{{apiBase}}/api/auth/social/providers",
+            "description": "Requires the upgraded API. Use the browser for provider authorization and callback so the temporary HttpOnly cookie stays in the same browser."
+          }
+        },
+        {
           "name": "Login rejects an empty body",
           "event": [
             {

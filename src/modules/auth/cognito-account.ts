@@ -17,6 +17,7 @@ export async function provisionCognitoAccount(
     database: Pick<typeof prisma, "$transaction" | "authIdentity">,
     identity: Pick<CognitoAccessIdentity, "issuer" | "subject">,
     attributes: unknown,
+    signInMethod?: "Google" | "Facebook",
 ) {
     const profile = profileSchema.safeParse(attributes);
     if (!profile.success || profile.data.sub !== identity.subject) {
@@ -52,6 +53,7 @@ export async function provisionCognitoAccount(
             const created = await transaction.authIdentity.create({
                 data: {
                     ...key,
+                    ...(signInMethod ? { signInMethod } : {}),
                     user: {
                         create: {
                             email: profile.data.email,

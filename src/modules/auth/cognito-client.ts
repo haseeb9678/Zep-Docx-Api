@@ -7,6 +7,7 @@ import {
 } from "@aws-sdk/client-cognito-identity-provider";
 import type { AttributeType } from "@aws-sdk/client-cognito-identity-provider";
 import { AppError } from "../../common/errors/app.error.js";
+import { startRequestPhase } from "../../common/observability/request-performance.js";
 
 interface CognitoClientOptions {
     region: string;
@@ -68,6 +69,10 @@ export function createCognitoClient(
     client = new CognitoIdentityProviderClient({ region: options.region, maxAttempts: 1 }),
 ) {
     if (!options.clientId || !options.clientSecret) throw new Error("Missing confidential Cognito app configuration.");
+    client.middlewareStack?.add(next => async args => {
+        const done = startRequestPhase("cognito");
+        try { return await next(args); } finally { done?.(); }
+    }, { step: "initialize", name: "zepRequestPerformance" });
     const { clientId, clientSecret } = options;
     const hash = (username: string) => createHmac("sha256", clientSecret).update(username + clientId).digest("base64");
     const identity = (username: string) => ({ ClientId: clientId, Username: username, SecretHash: hash(username) });

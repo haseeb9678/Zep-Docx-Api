@@ -7,12 +7,14 @@ import { cognitoSubject } from "./cognito-access-token.js";
 import { cognitoPassword as password } from "./cognito-password.js";
 import type { createCognitoRateLimiter } from "./cognito-rate-limit.js";
 import type { createCognitoSessionService } from "./cognito-session.js";
+import { socialCookieMaxAge, socialProvider, type createCognitoSocialAuth } from "./cognito-social.js";
 
 const email = z.email({ error: "Enter a valid email address." }).max(254, "Use no more than 254 characters.").transform(value => value.toLowerCase());
 const code = z.string({ error: "Enter the six-digit code." }).regex(/^[0-9]{6}$/, "Enter the six-digit code.");
 const currentPassword = z.string({ error: "Enter your password." }).min(1, "Enter your password.").max(256, "Use no more than 256 characters.");
 const refreshCookie = "__Host-zep-refresh";
 const mfaCookie = "__Host-zep-mfa";
+const socialCookie = "__Host-zep-oauth";
 const browserCookies: CookieOptions = { httpOnly: true, secure: true, sameSite: "none", path: "/" };
 const emailBody = z.object({ email }).strict();
 
@@ -52,6 +54,7 @@ function publicProfile(user: { id: string; email: string; firstName: string; las
 export function createCognitoAuthRouter(options: {
     cognito: ReturnType<typeof createCognitoClient>;
     sessions: ReturnType<typeof createCognitoSessionService>;
+    social?: ReturnType<typeof createCognitoSocialAuth>;
     provisionConfirmedSignup: (email: string) => Promise<void>;
     limit: ReturnType<typeof createCognitoRateLimiter>;
     trustedOrigins: readonly string[];
@@ -73,13 +76,41 @@ export function createCognitoAuthRouter(options: {
     });
     router.use(express.json({ limit: "12kb" }));
 
-    async function finish(res: Response, accessToken: string | undefined, refreshToken: string | undefined) {
+    async function finish(res: Response, accessToken: string | undefined, refreshToken: string | undefined,
+        social?: Parameters<typeof sessions.open>[2]) {
         if (!accessToken || !refreshToken) throw new AppError("Unable to start the session.", 401, "UNAUTHENTICATED");
-        const session = await sessions.open(accessToken, refreshToken);
+        const session = await (social ? sessions.open(accessToken, refreshToken, social) : sessions.open(accessToken, refreshToken));
         res.cookie(refreshCookie, refreshToken, { ...browserCookies, expires: session.expires });
         res.clearCookie(mfaCookie, browserCookies);
-        res.json({ accessToken, user: publicProfile(session.user) });
+        res.json({ accessToken, user: publicProfile(session.user), ...(social ? { linked: Boolean(social.link) } : {}) });
     }
+
+    const social = options.social;
+    router.get("/social/providers", (req, res) => {
+        res.json({ providers: social?.providers(req.get("origin")) ?? [] });
+    });
+    router.post("/social/start", async (req, res) => {
+        if (!social) throw new AppError("Social sign-in is unavailable.", 503, "SERVICE_UNAVAILABLE");
+        social.requireOrigin(req.get("origin"));
+        const input = readBody(z.object({ provider: socialProvider, link: z.boolean().optional() }).strict(), req);
+        await limitFor(req, "social_start", options.sourceIp(req));
+        const proof = input.link ? await sessions.authorizeLink(bearer(req)) : undefined;
+        const result = await social.start(input.provider, proof);
+        res.cookie(socialCookie, result.cookie, { ...browserCookies, maxAge: socialCookieMaxAge });
+        res.json({ authorizationUrl: result.authorizationUrl });
+    });
+    router.post("/social/finish", async (req, res) => {
+        if (!social) throw new AppError("Social sign-in is unavailable.", 503, "SERVICE_UNAVAILABLE");
+        social.requireOrigin(req.get("origin"));
+        const input = readBody(z.object({
+            state: z.string().regex(/^[A-Za-z0-9_-]{43}$/), code: z.string().min(1).max(2048).optional(),
+        }).strict(), req);
+        const pending = cookie(req, socialCookie);
+        res.clearCookie(socialCookie, browserCookies);
+        await limitFor(req, "social_finish", input.state);
+        const result = await social.finish(pending, input.state, input.code);
+        await finish(res, result.accessToken, result.refreshToken, result);
+    });
 
     router.post("/signup", async (req, res) => {
         const input = readBody(z.object({
@@ -146,7 +177,7 @@ export function createCognitoAuthRouter(options: {
         const token = cookie(req, refreshCookie);
         const access = /^Bearer ([^\s]+)$/i.exec(req.get("authorization") ?? "")?.[1];
         if (token) await sessions.logout(token, access);
-        res.clearCookie(refreshCookie, browserCookies).clearCookie(mfaCookie, browserCookies);
+        res.clearCookie(refreshCookie, browserCookies).clearCookie(mfaCookie, browserCookies).clearCookie(socialCookie, browserCookies);
         res.status(204).end();
     });
     router.post("/forgot-password", async (req, res) => {
@@ -180,7 +211,8 @@ export function createCognitoAuthRouter(options: {
         const user = await sessions.authenticate(bearer(req));
         const identities = await sessions.listIdentities(user.id);
         res.json({ identities: identities.map(identity => ({
-            id: identity.id, provider: identity.provider, createdAt: identity.created_at,
+            id: identity.id, provider: identity.provider, signInMethod: identity.signInMethod ?? "Password",
+            createdAt: identity.created_at,
         })) });
     });
     router.post("/revoke-session", async (req, res) => {

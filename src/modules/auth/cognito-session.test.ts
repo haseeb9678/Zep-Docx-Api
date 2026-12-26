@@ -56,3 +56,64 @@ describe("authenticated session lookup", () => {
         expect(read).toHaveBeenCalledTimes(2);
     });
 });
+
+describe("social account linking", () => {
+    const user = { id: "owner", email: "Fixture@example.test", status: "ACTIVE", emailVerifiedAt: new Date() };
+    const profile = { sub: identity.subject, email: "fixture@example.test", email_verified: "true", given_name: "Fixture" };
+    const proof = { subject: profile.sub, email: profile.email, provider: "Google" as const,
+        link: { userId: user.id, sessionId: identity.sessionFamily } };
+    function fixture() {
+        const tx = {
+            $queryRaw: vi.fn().mockResolvedValue([{ id: identity.sessionFamily }]),
+            user: { findUnique: vi.fn().mockResolvedValue(user), findFirst: vi.fn().mockResolvedValue({ id: user.id }) },
+            authIdentity: { findUnique: vi.fn().mockResolvedValue(null), create: vi.fn() },
+        };
+        const create = vi.fn();
+        const data = { $transaction: vi.fn(callback => callback(tx)), authSession: { create } };
+        const getVerifiedProfile = vi.fn().mockResolvedValue(profile);
+        const token = vi.fn().mockResolvedValue(identity);
+        const sessions = createCognitoSessionService(data as unknown as Parameters<typeof createCognitoSessionService>[0],
+            { getVerifiedProfile } as unknown as Parameters<typeof createCognitoSessionService>[1], token);
+        return { tx, sessions, create, getVerifiedProfile, data };
+    }
+
+    it("links to the owner after rechecking the active session, then uses that identity on future logins", async () => {
+        const { sessions, tx, create } = fixture();
+        await expect(sessions.open("access", "refresh", proof)).resolves.toMatchObject({ user });
+        expect(tx.authIdentity.create).toHaveBeenCalledExactlyOnceWith({
+            data: { userId: user.id, provider: "COGNITO", provider_subject: `${identity.issuer}#${identity.subject}`,
+                signInMethod: "Google" },
+            select: { id: true },
+        });
+        tx.authIdentity.findUnique.mockResolvedValue({ user });
+        await expect(sessions.open("next-access", "next-refresh", { ...proof, link: undefined })).resolves.toMatchObject({ user });
+        expect(tx.authIdentity.create).toHaveBeenCalledTimes(1);
+        expect(create).toHaveBeenCalledTimes(2);
+    });
+
+    it.each(["Google", "Facebook"] as const)("prevents %s email collisions without explicit linking", async provider => {
+        const { sessions, tx, create } = fixture();
+        await expect(sessions.open("access", "refresh", { ...proof, provider, link: undefined }))
+            .rejects.toMatchObject({ statusCode: 409 });
+        expect(tx.authIdentity.create).not.toHaveBeenCalled();
+        expect(create).not.toHaveBeenCalled();
+    });
+
+    it("rejects revoked proof, a mismatched provider email and an identity owned by another account", async () => {
+        const { sessions, tx, create, getVerifiedProfile } = fixture();
+        getVerifiedProfile.mockResolvedValueOnce({ ...profile, email_verified: "false" });
+        await expect(sessions.open("access", "refresh", proof)).rejects.toMatchObject({ statusCode: 401 });
+        tx.$queryRaw.mockResolvedValueOnce([]);
+        await expect(sessions.open("access", "refresh", proof)).rejects.toMatchObject({ statusCode: 401 });
+        tx.authIdentity.findUnique.mockResolvedValueOnce({ userId: "another-user" });
+        await expect(sessions.open("access", "refresh", proof)).rejects.toMatchObject({ statusCode: 409 });
+        expect(tx.authIdentity.create).not.toHaveBeenCalled();
+        expect(create).not.toHaveBeenCalled();
+    });
+
+    it("rejects linking from a session without recent authentication", async () => {
+        const { sessions, data } = fixture();
+        await expect(sessions.authorizeLink("access")).rejects.toMatchObject({ statusCode: 403 });
+        expect(data.$transaction).not.toHaveBeenCalled();
+    });
+});

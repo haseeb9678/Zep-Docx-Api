@@ -242,6 +242,7 @@ model AuthIdentity {
   userId           String       @db.Uuid
   provider         AuthProvider
   provider_subject String
+  signInMethod     String?      @map("sign_in_method") @db.VarChar(16)
 
   created_at DateTime @default(now())
   updated_at DateTime @updatedAt

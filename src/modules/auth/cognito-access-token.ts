@@ -7,6 +7,7 @@ export interface CognitoAccessIdentity {
     subject: string;
     username: string;
     sessionFamily: string;
+    authenticatedAt?: number;
 }
 
 interface CognitoAccessTokenOptions {
@@ -62,6 +63,8 @@ export const createCognitoAccessTokenVerifier = (
                 subject: payload.sub,
                 username: payload.username,
                 sessionFamily: payload.origin_jti,
+                ...(typeof payload.auth_time === "number" && Number.isSafeInteger(payload.auth_time)
+                    ? { authenticatedAt: payload.auth_time } : {}),
             };
         } catch {
             throw new AppError("Invalid or expired access token.", 401, "UNAUTHENTICATED");

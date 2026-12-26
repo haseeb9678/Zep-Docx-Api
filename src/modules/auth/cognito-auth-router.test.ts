@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createCognitoAuthRouter } from "./cognito-auth-router.js";
 import { errorMiddleware } from "../../common/middleware/error.middleware.js";
 import { AppError } from "../../common/errors/app.error.js";
+import { createCognitoSocialAuth } from "./cognito-social.js";
 
 const origin = "http://localhost:4200";
 const user = {
@@ -14,7 +15,7 @@ const user = {
 const close: (() => Promise<void>)[] = [];
 afterEach(async () => { await Promise.all(close.splice(0).map(stop => stop())); });
 
-async function fixture() {
+async function fixture(social?: ReturnType<typeof createCognitoSocialAuth>) {
     const cognito = {
         signup: vi.fn(), confirmSignup: vi.fn(), login: vi.fn().mockResolvedValue({
             AuthenticationResult: { AccessToken: "fixture-access", RefreshToken: "fixture-refresh" },
@@ -27,11 +28,12 @@ async function fixture() {
         }),
         authenticate: vi.fn().mockResolvedValue(user),
         logout: vi.fn(),
+        authorizeLink: vi.fn().mockRejectedValue(new AppError("Sign in again.", 403, "FORBIDDEN")),
     };
     const limit = vi.fn();
     const provisionConfirmedSignup = vi.fn();
     const app = express();
-    const options = { cognito, sessions, limit, provisionConfirmedSignup, sourceIp: () => "fixture-ip", trustedOrigins: [origin] };
+    const options = { cognito, sessions, limit, provisionConfirmedSignup, social, sourceIp: () => "fixture-ip", trustedOrigins: [origin] };
     app.use("/api/auth", createCognitoAuthRouter(options as unknown as Parameters<typeof createCognitoAuthRouter>[0]));
     app.use(errorMiddleware);
     const server = app.listen(0, "127.0.0.1");
@@ -46,6 +48,29 @@ async function fixture() {
 }
 
 describe("Cognito account HTTP boundary", () => {
+    it("keeps the OAuth browser transaction private and requires existing-session proof for linking", async () => {
+        const social = createCognitoSocialAuth({
+            domain: "https://login.example.test", redirectUri: origin + "/auth/callback", providerList: "Google",
+            clientId: "fixture", clientSecret: "fixture-secret", issuer: "https://issuer.example.test",
+            trustedOrigins: [origin], development: true,
+        });
+        const { base, post, sessions } = await fixture(social);
+        expect(await (await fetch(base + "/social/providers", { headers: { Origin: origin } })).json()).toEqual({ providers: ["Google"] });
+        expect((await post("/social/start", { provider: "Google", link: true })).status).toBe(401);
+        expect((await post("/social/start", { provider: "Google", link: true }, { Authorization: "Bearer fixture" })).status).toBe(403);
+        expect(sessions.authorizeLink).toHaveBeenCalledExactlyOnceWith("fixture");
+        expect((await post("/social/start", { provider: "Google" }, { Origin: "https://other.example.test" })).status).toBe(403);
+        const started = await post("/social/start", { provider: "Google" });
+        expect(started.status).toBe(200);
+        const transaction = started.headers.getSetCookie()[0];
+        expect(transaction).toMatch(/__Host-zep-oauth=.*Max-Age=300;.*Path=\/;.*HttpOnly; Secure; SameSite=None/);
+        const state = new URL((await started.json()).authorizationUrl).searchParams.get("state");
+        const denied = await post("/social/finish", { state }, { Cookie: transaction.split(";")[0] });
+        expect(denied.status).toBe(401);
+        expect(denied.headers.getSetCookie()[0]).toMatch(/^__Host-zep-oauth=;/);
+        expect(sessions.open).not.toHaveBeenCalled();
+    });
+
     it("provisions after successful email confirmation without opening a session", async () => {
         const { post, cognito, sessions, provisionConfirmedSignup } = await fixture();
         const response = await post("/confirm-signup", { email: user.email, code: "123456" });
