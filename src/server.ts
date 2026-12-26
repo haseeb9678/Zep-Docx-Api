@@ -6,6 +6,7 @@ import { env } from "./config/env.js";
 import { logger } from "./config/logger.js";
 import { emailRuntimeSummary } from "./config/email-runtime.js";
 import { startDevelopmentFileWorker } from "./workers/development-file.worker.js";
+import { startDevelopmentEmailWorker } from "./workers/development-email.worker.js";
 
 import { initializeGraphQL } from "./graphql/express.js";
 
@@ -27,6 +28,7 @@ const startServer = async () => {
     }
 
     const stopFileWorker = startDevelopmentFileWorker();
+    const stopEmailWorker = startDevelopmentEmailWorker();
 
     // Create HTTP server
     const httpServer = createServer(app);
@@ -42,6 +44,7 @@ const startServer = async () => {
 
         isShuttingDown = true;
         stopFileWorker();
+        const emailWorkerStopped = stopEmailWorker();
 
         logger.info({ signal }, "Shutting down server");
 
@@ -56,6 +59,7 @@ const startServer = async () => {
             process.exitCode = 1;
         } finally {
             try {
+                await emailWorkerStopped;
                 await disconnectDatabase();
             } catch {
                 logger.error("Database shutdown failed");
