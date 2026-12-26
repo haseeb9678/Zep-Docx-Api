@@ -109,6 +109,7 @@ Object.assign(process.env, {
     EMAIL_PROVIDER: "none",
     DB_HEALTH_TOKEN: "local-package-probe-fixture",
     STORAGE_ENABLED: "false",
+    AWS_REGION: "us-east-1",
     SQS_JOB_QUEUE_URL: "https://sqs.us-east-1.amazonaws.com/123456789012/zep-package-fixture",
     DOTENV_CONFIG_PATH: "unused-lambda-build.env",
 });
