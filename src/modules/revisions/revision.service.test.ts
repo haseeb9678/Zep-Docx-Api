@@ -24,7 +24,7 @@ vi.mock("../signing/signing-asset.service.js", () => ({
         `assets/signing-recipients/${revisionRecipientId}/sessions/`,
 }));
 
-import { revisionService } from "./revision.service.js";
+import { createInvitationSession, revisionService } from "./revision.service.js";
 import { env } from "../../config/env.js";
 
 const ownerId = "15bd59b8-e132-4636-9558-1fa893b14044";
@@ -53,6 +53,27 @@ describe("envelope issuance", () => {
                 await expect(invoke()).rejects.toMatchObject({ statusCode: 503, code: "SERVICE_UNAVAILABLE" });
             }
             expect(lock).not.toHaveBeenCalled();
+        } finally {
+            env.DOCUMENT_EMAIL_READY = prior;
+        }
+    });
+
+    it("blocks sequential advancement before reading or writing the next invitation", async () => {
+        const prior = env.DOCUMENT_EMAIL_READY;
+        const findRecipient = vi.fn();
+        const createSession = vi.fn();
+        const tx = {
+            revisionRecipient: { findFirst: findRecipient },
+            signingSession: { create: createSession },
+        } as unknown as Parameters<typeof createInvitationSession>[0];
+        const now = new Date();
+        env.DOCUMENT_EMAIL_READY = false;
+        try {
+            await expect(createInvitationSession(
+                tx, envelopeId, revisionId, revisionRecipientId, recipientId, now, now, "sequential",
+            )).rejects.toMatchObject({ statusCode: 503, code: "SERVICE_UNAVAILABLE" });
+            expect(findRecipient).not.toHaveBeenCalled();
+            expect(createSession).not.toHaveBeenCalled();
         } finally {
             env.DOCUMENT_EMAIL_READY = prior;
         }

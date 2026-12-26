@@ -1063,6 +1063,7 @@ export const createInvitationSession = async (
     now: Date,
     variant: SigningInvitationVariant = "initial"
 ) => {
+    requireDocumentEmailReady();
     const recipient = await tx.revisionRecipient.findFirst({
         where: { id: revisionRecipientId, envelopeRevisionId: revisionId, recipientId },
         select: { name: true, email: true, role: true },
