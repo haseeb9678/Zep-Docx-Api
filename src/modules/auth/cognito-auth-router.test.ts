@@ -199,6 +199,17 @@ describe("Cognito account HTTP boundary", () => {
         expect(cognito.signup).toHaveBeenCalledWith(user.email, "FixturePassword!123", { givenName: "Fixture", familyName: "User" });
     });
 
+    it("returns an email conflict rather than a verification response for duplicate signup", async () => {
+        const { post, cognito } = await fixture();
+        const message = "An account already exists with this email. Log in or reset your password.";
+        cognito.signup.mockRejectedValueOnce(new AppError(message, 409, "CONFLICT", [{ field: "email", message }]));
+        const response = await post("/signup", {
+            email: user.email, firstName: "Fixture", lastName: "User", password: "FixturePassword!123",
+        });
+        expect(response.status).toBe(409);
+        expect(await response.json()).toEqual({ success: false, message, error: { code: "CONFLICT", details: [{ field: "email", message }] } });
+    });
+
     it("preserves safe Cognito field details in signup HTTP responses", async () => {
         const { post, cognito } = await fixture();
         const details = [{ field: "email", message: "Enter a valid email address." }];

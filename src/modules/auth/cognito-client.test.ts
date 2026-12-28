@@ -55,9 +55,9 @@ describe("Cognito SDK boundary", () => {
         await expect(adapter.getConfirmedSignupProfile("us-east-1_Fixture", email)).rejects.toMatchObject({ statusCode: 403 });
         await expect(adapter.getConfirmedSignupProfile("us-east-1_Fixture", email)).rejects.toMatchObject({ statusCode: 403 });
     });
-    it("submits signup through the confidential client and suppresses duplicate-account disclosure", async () => {
+    it("submits signup through the confidential client", async () => {
         const { send, adapter } = fixture();
-        send.mockRejectedValueOnce(err("UsernameExistsException"));
+        send.mockResolvedValueOnce({});
         await expect(adapter.signup("new@example.test", "FixturePassword!1", { givenName: "Fixture" })).resolves.toBeUndefined();
         expect(send.mock.calls[0][0]).toMatchObject({
             input: {
@@ -67,6 +67,23 @@ describe("Cognito SDK boundary", () => {
                 UserAttributes: [{ Name: "email", Value: "new@example.test" }, { Name: "given_name", Value: "Fixture" }],
             },
         });
+    });
+
+    it("rejects duplicate signup with an email field error instead of reporting verification success", async () => {
+        const { send, adapter } = fixture();
+        send.mockRejectedValueOnce(err("UsernameExistsException"));
+        await expect(adapter.signup("existing@example.test", "FixturePassword!123", { givenName: "Fixture", familyName: "User" }))
+            .rejects.toMatchObject({ statusCode: 409, code: "CONFLICT", details: [{
+                field: "email", message: "An account already exists with this email. Log in or reset your password.",
+            }] });
+        expect(send).toHaveBeenCalledOnce();
+    });
+
+    it("keeps signup delivery failures separate from duplicate accounts", async () => {
+        const { send, adapter } = fixture();
+        send.mockRejectedValueOnce(err("CodeDeliveryFailureException"));
+        await expect(adapter.signup("new@example.test", "FixturePassword!123", { givenName: "Fixture", familyName: "User" }))
+            .resolves.toBeUndefined();
     });
 
     it("keeps challenge completion and rotating refresh on their correct APIs", async () => {
