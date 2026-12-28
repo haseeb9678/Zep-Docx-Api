@@ -118,7 +118,7 @@ export function createCognitoAuthRouter(options: {
     router.post("/signup", async (req, res) => {
         const input = readBody(z.object({
             email, password, firstName: z.string({ error: "Enter your first name." }).trim().min(1, "Enter your first name.").max(100, "Use no more than 100 characters."),
-            lastName: z.string({ error: "Enter a valid last name." }).trim().max(100, "Use no more than 100 characters.").optional(),
+            lastName: z.string({ error: "Enter your last name." }).trim().min(1, "Enter your last name.").max(100, "Use no more than 100 characters."),
         }).strict(), req);
         await limitFor(req, "signup", input.email);
         await cognito.signup(input.email, input.password, { givenName: input.firstName, familyName: input.lastName });

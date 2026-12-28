@@ -514,7 +514,7 @@
             "url": "{{apiBase}}/api/auth/signup",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"email\": \"{{accountEmail}}\",\n  \"password\": \"{{accountPassword}}\",\n  \"firstName\": \"Postman Fixture\"\n}",
+              "raw": "{\n  \"email\": \"{{accountEmail}}\",\n  \"password\": \"{{accountPassword}}\",\n  \"firstName\": \"Postman Fixture\",\n  \"lastName\": \"User\"\n}",
               "options": {
                 "raw": {
                   "language": "json"

@@ -174,8 +174,42 @@ describe("Cognito account HTTP boundary", () => {
             { field: "password", message: "Add an uppercase letter." },
             { field: "password", message: "Add a number." },
             { field: "password", message: "Add a supported special character." },
+            { field: "lastName", message: "Enter your last name." },
         ]);
         expect(cognito.signup).not.toHaveBeenCalled();
+    });
+
+    it.each([undefined, "", "   "])("identifies a missing last name before contacting Cognito (%j)", async lastName => {
+        const { post, cognito, limit } = await fixture();
+        const response = await post("/signup", {
+            email: user.email, firstName: "Fixture", lastName, password: "FixturePassword!123",
+        });
+        expect(response.status).toBe(400);
+        expect((await response.json()).error.details).toEqual([{ field: "lastName", message: "Enter your last name." }]);
+        expect(cognito.signup).not.toHaveBeenCalled();
+        expect(limit).not.toHaveBeenCalled();
+    });
+
+    it("accepts both required names and forwards them to Cognito", async () => {
+        const { post, cognito } = await fixture();
+        const response = await post("/signup", {
+            email: user.email, firstName: "Fixture", lastName: "User", password: "FixturePassword!123",
+        });
+        expect(response.status).toBe(202);
+        expect(cognito.signup).toHaveBeenCalledWith(user.email, "FixturePassword!123", { givenName: "Fixture", familyName: "User" });
+    });
+
+    it("preserves safe Cognito field details in signup HTTP responses", async () => {
+        const { post, cognito } = await fixture();
+        const details = [{ field: "email", message: "Enter a valid email address." }];
+        cognito.signup.mockRejectedValueOnce(new AppError("Check the highlighted signup fields.", 400, "BAD_USER_INPUT", details));
+        const response = await post("/signup", {
+            email: user.email, firstName: "Fixture", lastName: "User", password: "FixturePassword!123",
+        });
+        expect(response.status).toBe(400);
+        expect(await response.json()).toMatchObject({
+            message: "Check the highlighted signup fields.", error: { code: "BAD_USER_INPUT", details },
+        });
     });
 
     it("keeps short existing passwords eligible for login and returns retry metadata", async () => {
