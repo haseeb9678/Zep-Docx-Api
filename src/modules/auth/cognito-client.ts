@@ -75,6 +75,10 @@ export function cognitoAuthError(error: unknown, attempt?: Attempt): AppError {
             if (attempt === "confirm" || attempt === "reset") return fieldError("code", "Enter a valid verification code.", "AUTH_CODE_INVALID");
             return new AppError("Check the submitted fields and try again.", 400, "BAD_USER_INPUT");
         case "UsernameExistsException":
+            if (attempt === "signup") {
+                const message = "An account already exists with this email. Log in or reset your password.";
+                return new AppError(message, 409, "CONFLICT", [{ field: "email", message }]);
+            }
             if (attempt === "confirm" || attempt === "reset") return fieldError("code", "Enter a valid verification code.", "AUTH_CODE_INVALID");
             return new AppError("Check the submitted fields and try again.", 400, "BAD_USER_INPUT");
         case "PasswordResetRequiredException":
@@ -116,7 +120,7 @@ export function createCognitoClient(
                     ],
                 }));
             } catch (error) {
-                if (!(error instanceof Error) || !["UsernameExistsException", "CodeDeliveryFailureException"].includes(error.name)) throw cognitoAuthError(error, "signup");
+                if (!(error instanceof Error) || error.name !== "CodeDeliveryFailureException") throw cognitoAuthError(error, "signup");
             }
         },
         confirmSignup: (username: string, code: string) => client.send(new ConfirmSignUpCommand({
