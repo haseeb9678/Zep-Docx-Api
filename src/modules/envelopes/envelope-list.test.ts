@@ -1,13 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Request, Response } from "express";
+import express from "express";
+import type { APIGatewayProxyEvent, Context } from "aws-lambda";
 
 const mocks = vi.hoisted(() => ({ findMany: vi.fn(), count: vi.fn() }));
 vi.mock("../../infrastructure/database/prisma.js", () => ({
     prisma: { envelope: { findMany: mocks.findMany, count: mocks.count } },
 }));
+vi.mock("../../lambda-app.js", async () => {
+    const { default: createExpress } = await import("express");
+    return { default: createExpress() };
+});
 
 import { envelopeController } from "./envelope.controller.js";
 import { envelopeService } from "./envelope.service.js";
+import { createLambdaHandler } from "../../lambda.js";
+import { corsMiddleware } from "../../common/middleware/cors.middleware.js";
+import { env } from "../../config/env.js";
 
 const ownerId = "15bd59b8-e132-4636-9558-1fa893b14044";
 const envelope = {
@@ -35,6 +44,28 @@ beforeEach(() => {
 });
 
 describe("REST envelope list totals", () => {
+    it("returns the numeric total and CORS headers through the Express/Lambda adapter", async () => {
+        const app = express();
+        app.use(corsMiddleware);
+        // Authentication is a fixture; the real controller, service and repository run below it.
+        app.use((_req, res, next) => {
+            res.locals.authenticatedUser = { id: ownerId, role: "USER", sessionId: "fixture-session" };
+            next();
+        });
+        app.get("/api/v1/envelopes", envelopeController.list);
+        const origin = env.CORS_ALLOWED_ORIGINS[0]!;
+        const response = await createLambdaHandler(app)({
+            resource: "/{proxy+}", path: "/production/api/v1/envelopes", httpMethod: "GET",
+            headers: { origin }, multiValueHeaders: {}, queryStringParameters: { first: "10" },
+            body: null, isBase64Encoded: false,
+            requestContext: { stage: "production", path: "/production/api/v1/envelopes",
+                identity: { sourceIp: "203.0.113.8" } },
+        } as unknown as APIGatewayProxyEvent, { awsRequestId: "envelope-count-fixture" } as Context);
+        expect(response.statusCode).toBe(200);
+        expect(JSON.parse(response.body)).toMatchObject({ success: true, data: { totalCount: 1 } });
+        expect(response.multiValueHeaders?.["access-control-allow-origin"]).toEqual([origin]);
+    });
+
     it("returns a numeric total with the default REST request", async () => {
         const result = await list({ first: "10" });
         expect(result.totalCount).toBe(1);
