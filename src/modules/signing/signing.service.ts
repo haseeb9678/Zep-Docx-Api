@@ -12,6 +12,7 @@ import { getRecipientAssetPrefix, signingAssetService } from "./signing-asset.se
 import { SIGNATURE_IMAGE_RENDERING_VERSION, signatureImageChecksum } from "./signature-image-checksum.js";
 import { createCompletionAccessToken } from "../finalization/completion-link.js";
 import { createInvitationSession, invitationExpiration } from "../revisions/revision.service.js";
+import { documentEmailTarget } from "../revisions/local-document-email.js";
 import { fieldConfig, isSignatureField, requiresRecipientValue, validOrdinaryValue, validateRecipientValues } from "./signing-field-values.js";
 import type { SigningAssetScope } from "./signing-asset.service.js";
 import { signingRepository } from "./signing.repository.js";
@@ -1041,13 +1042,14 @@ async function completeRecipient(
             );
             const requiredRecipients = recipients.filter((recipient) => recipient.role !== "CC");
             const allComplete = requiredRecipients.every((recipient) => recipient.status === "COMPLETED");
+            const delivery = documentEmailTarget();
             await tx.outboxEvent.create({
                 data: {
                     envelopeId: principal.envelopeId,
-                    aggregateType: "EnvelopeRevision",
+                    aggregateType: delivery.aggregateType,
                     aggregateId: principal.revisionId,
                     eventType: "RECIPIENT_ACTION_COMPLETED",
-                    payload: { revisionRecipientId: principal.revisionRecipientId },
+                    payload: { ...delivery.payload, revisionRecipientId: principal.revisionRecipientId },
                 },
             });
             const status: "AWAITING_OTHER_RECIPIENTS" | "FINALIZATION_READY" = allComplete

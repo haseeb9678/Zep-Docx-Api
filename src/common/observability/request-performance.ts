@@ -4,7 +4,7 @@ import type { RequestHandler } from "express";
 import { env } from "../../config/env.js";
 import { logger } from "../../config/logger.js";
 
-type Phase = "context" | "authentication" | "jwt" | "session" | "poolAcquire";
+type Phase = "context" | "authentication" | "jwt" | "session" | "poolAcquire" | "cognito" | "rateLimit" | "identity";
 type RequestTiming = {
     phases: Partial<Record<Phase, number>>;
     operations: string[];

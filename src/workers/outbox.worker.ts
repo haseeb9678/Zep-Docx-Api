@@ -8,7 +8,7 @@ import { createEmailService, emailProvider, emailService } from "../infrastructu
 import type { EmailDeliveryResult, SigningInvitationVariant } from "../infrastructure/email/email.types.js";
 import { createCompletionAccessToken } from "../modules/finalization/completion-link.js";
 import type { Prisma } from "../generated/prisma/client.js";
-import { hasLocalDocumentEmailAuthorization, signingFrontendUrl } from "../modules/revisions/local-document-email.js";
+import { documentEmailTarget, hasLocalDocumentEmailAuthorization, publicSigningOrigin, signingFrontendUrl } from "../modules/revisions/local-document-email.js";
 
 interface InvitationPayload {
     revisionId: string;
@@ -36,8 +36,10 @@ interface ClaimedEvent {
     lockToken: string;
 }
 
-export const claimOutboxBatch = async (limit = env.OUTBOX_WORKER_BATCH_SIZE, jobId?: string) =>
-    prisma.$transaction(async (tx) => {
+export const claimOutboxBatch = async (limit = env.OUTBOX_WORKER_BATCH_SIZE, jobId?: string) => {
+    const target = documentEmailTarget();
+    const origin = target.payload.deliveryOrigin ?? null;
+    return prisma.$transaction(async (tx) => {
         const lockToken = randomUUID();
         const leaseSeconds = env.OUTBOX_CLAIM_LEASE_SECONDS;
         return tx.$queryRaw<ClaimedEvent[]>`
@@ -45,7 +47,8 @@ export const claimOutboxBatch = async (limit = env.OUTBOX_WORKER_BATCH_SIZE, job
                 SELECT "id"
                 FROM "outbox_events"
                 WHERE "event_type" IN ('SIGNING_INVITATION_REQUESTED', 'ENVELOPE_FINALIZED', 'RECIPIENT_ACTION_COMPLETED')
-                    AND "aggregate_type" = 'EnvelopeRevision'
+                    AND "aggregate_type" = ${target.aggregateType}
+                    AND (${origin}::TEXT IS NULL OR payload->>'deliveryOrigin' = ${origin}::TEXT)
                   AND (${jobId ?? null}::UUID IS NULL OR "id" = ${jobId ?? null}::UUID)
                   AND (${jobId === undefined} OR "attempts" < ${env.OUTBOX_MAX_ATTEMPTS})
                   AND (
@@ -72,6 +75,7 @@ export const claimOutboxBatch = async (limit = env.OUTBOX_WORKER_BATCH_SIZE, job
                       event."payload", event."attempts", event."lock_token" AS "lockToken"
         `;
     }, { maxWait: 5_000, timeout: 10_000 });
+};
 
 class PermanentEmailFailure extends Error {
     constructor(message: string, readonly category?: string) { super(message); }
@@ -140,16 +144,9 @@ const logAcceptance = (event: ClaimedEvent, result: EmailDeliveryResult) => {
         "Email provider accepted outbox message");
 };
 
-const productionSigningOrigin = () => {
-    const url = signingFrontendUrl();
-    if (url.protocol !== "https:" ||
-        !/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/i.test(url.hostname) ||
-        /(?:^|\.)(?:localhost|local|test|example|invalid|internal)$/i.test(url.hostname)) return undefined;
-    return url.origin;
-};
-
-const authorizedLocalRecipient = (email: string) => (env.LOCAL_DOCUMENT_EMAIL_RECIPIENTS ?? "")
-    .split(",").map(value => value.trim().toLowerCase()).filter(Boolean).includes(email.trim().toLowerCase());
+const authorizedLocalRecipient = (email: string) => !env.LOCAL_DOCUMENT_EMAIL_RECIPIENTS ||
+    env.LOCAL_DOCUMENT_EMAIL_RECIPIENTS.split(",").map(value => value.trim().toLowerCase())
+        .includes(email.trim().toLowerCase());
 const localDocumentEmailService = () => createEmailService(emailProvider, {
     clientUrl: env.CLIENT_URL,
     signingUrl: env.SIGNING_FRONTEND_URL,
@@ -164,8 +161,8 @@ export const processOutboxEvent = async (event: ClaimedEvent, signal?: AbortSign
         if (event.attempts > env.OUTBOX_MAX_ATTEMPTS) throw new PermanentEmailFailure("Email retry limit exceeded");
         signal?.throwIfAborted();
         const production = env.NODE_ENV === "production";
-        const signingOrigin = production ? productionSigningOrigin() : undefined;
-        const localOnly = Boolean((production || env.LOCAL_DOCUMENT_EMAIL_RECIPIENTS) && event.envelopeId &&
+        const signingOrigin = production ? publicSigningOrigin() : undefined;
+        const localOnly = env.NODE_ENV === "development" || Boolean(production && event.envelopeId &&
             await hasLocalDocumentEmailAuthorization(prisma, event.envelopeId, event.aggregateId));
         if (production && (!signingOrigin || localOnly)) {
             const payload = payloadRecord(event.payload);

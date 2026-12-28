@@ -1,14 +1,27 @@
 import { env } from "../../config/env.js";
 import { AppError } from "../../common/errors/app.error.js";
-import { isLoopbackFrontend } from "../../config/frontend-url.js";
 import type { Prisma } from "../../generated/prisma/client.js";
 
 export const localDocumentEmailEvent = "LOCAL_DOCUMENT_EMAIL_AUTHORIZED";
+export const productionEmailAggregate = "EnvelopeRevision";
+export const developmentEmailAggregate = "DevelopmentEnvelopeRevision";
 
 export const signingFrontendUrl = () => new URL(env.SIGNING_FRONTEND_URL ?? env.CLIENT_URL);
 
-export const isLocalSigningServer = () => env.NODE_ENV === "development" &&
-    isLoopbackFrontend(signingFrontendUrl().hostname);
+export const isDevelopmentDocumentEmail = () => env.NODE_ENV === "development";
+
+export const publicSigningOrigin = () => {
+    const url = signingFrontendUrl();
+    return url.protocol === "https:" &&
+        /^(?:[a-z0-9-]+\.)+[a-z]{2,}$/i.test(url.hostname) &&
+        !/(?:^|\.)(?:localhost|local|test|example|invalid|internal)$/i.test(url.hostname) ? url.origin : undefined;
+};
+
+export function documentEmailTarget() {
+    return isDevelopmentDocumentEmail()
+        ? { aggregateType: developmentEmailAggregate, payload: { deliveryOrigin: signingFrontendUrl().origin } }
+        : { aggregateType: productionEmailAggregate, payload: {} };
+}
 
 export function requireDocumentEmailReady() {
     if (env.DOCUMENT_EMAIL_READY === false) {

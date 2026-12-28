@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
         INVITATION_ENCRYPTION_KEY: "a".repeat(64),
         NODE_ENV: "test",
         CLIENT_URL: "https://app.example.test",
+        SIGNING_FRONTEND_URL: undefined as string | undefined,
         OUTBOX_MAX_ATTEMPTS: 3,
         OUTBOX_CLAIM_LEASE_SECONDS: 120,
         OUTBOX_WORKER_BATCH_SIZE: 20,
@@ -54,7 +55,8 @@ vi.mock("../modules/revisions/revision.service.js", () => ({
 vi.mock("./pdf.worker.js", () => ({ claimPdfJobBatch: vi.fn(), processPdfJob: vi.fn() }));
 
 import { verifyCompletionAccessToken } from "../modules/finalization/completion-link.js";
-import { processOutboxEvent } from "./outbox.worker.js";
+import { claimOutboxBatch, processOutboxEvent } from "./outbox.worker.js";
+import { documentEmailTarget, requireDocumentEmailReady } from "../modules/revisions/local-document-email.js";
 import { encryptInvitationPayload } from "../common/security/invitation-crypto.js";
 import { logger } from "../config/logger.js";
 
@@ -278,10 +280,10 @@ describe("SES worker safeguards", () => {
         }
     });
 
-    it("allows the configured recipient on the development signing origin", async () => {
+    it.each(["", "authorized@example.test"])("delivers to the envelope recipient with local allowlist %j", async (allowlist) => {
         mocks.env.NODE_ENV = "development";
         mocks.env.CLIENT_URL = "http://127.0.0.1:4310";
-        mocks.env.LOCAL_DOCUMENT_EMAIL_RECIPIENTS = "authorized@example.test";
+        mocks.env.LOCAL_DOCUMENT_EMAIL_RECIPIENTS = allowlist;
         try {
             mocks.prisma.auditEvent.findFirst.mockResolvedValue({ id: "local-authorization" });
             mocks.tx.revisionRecipient.findUnique.mockResolvedValue({
@@ -301,6 +303,31 @@ describe("SES worker safeguards", () => {
             mocks.env.NODE_ENV = "test";
             mocks.env.CLIENT_URL = "https://app.example.test";
             mocks.env.LOCAL_DOCUMENT_EMAIL_RECIPIENTS = "";
+        }
+    });
+
+    it.each(["http://localhost:4200", "http://127.0.0.1:4200"])("allows local SES and scopes its claims to %s", async (origin) => {
+        const priorClientUrl = mocks.env.CLIENT_URL;
+        mocks.env.NODE_ENV = "development";
+        mocks.env.EMAIL_PROVIDER = "ses";
+        mocks.env.CLIENT_URL = origin;
+        mocks.env.SIGNING_FRONTEND_URL = undefined;
+        try {
+            expect(requireDocumentEmailReady).not.toThrow();
+            expect(documentEmailTarget()).toEqual({
+                aggregateType: "DevelopmentEnvelopeRevision",
+                payload: { deliveryOrigin: origin },
+            });
+            await claimOutboxBatch(1);
+            const claim = mocks.tx.$queryRaw.mock.calls.at(-1);
+            expect(claim?.slice(1, 4)).toEqual([
+                "DevelopmentEnvelopeRevision", origin, origin,
+            ]);
+        } finally {
+            mocks.env.NODE_ENV = "test";
+            mocks.env.EMAIL_PROVIDER = "console";
+            mocks.env.CLIENT_URL = priorClientUrl;
+            mocks.env.SIGNING_FRONTEND_URL = undefined;
         }
     });
 

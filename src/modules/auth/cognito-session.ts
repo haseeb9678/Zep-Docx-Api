@@ -13,6 +13,53 @@ type CognitoClient = ReturnType<typeof createCognitoClient>;
 const sevenDays = 7 * 24 * 60 * 60 * 1_000;
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const unauthorized = () => new AppError("Invalid or expired session.", 401, "UNAUTHENTICATED");
+const linkConflict = () => new AppError("This sign-in method cannot be linked to this account.", 409, "CONFLICT");
+
+type SocialProof = {
+    subject: string;
+    sessionFamily: string;
+    email: string;
+    provider: "Google" | "Facebook";
+    link?: { userId: string; sessionId: string };
+};
+
+async function linkIdentity(database: Database, social: SocialProof & { link: NonNullable<SocialProof["link"]> }, providerSubject: string,
+    refreshTokenHash: string, expires: Date) {
+    const { link: proof, email, provider } = social;
+    const key = { provider: "COGNITO" as const, provider_subject: providerSubject };
+    try {
+        return await database.$transaction(async tx => {
+            const [session] = await tx.$queryRaw<{ id: string }[]>`
+                SELECT id FROM public.auth_sessions
+                WHERE id = ${proof.sessionId}::uuid AND "userId" = ${proof.userId}::uuid
+                  AND revoked_at IS NULL AND expires_at > statement_timestamp()
+                  AND absolute_expires_at > statement_timestamp()
+                FOR UPDATE
+            `;
+            if (!session) throw unauthorized();
+            const user = await tx.user.findUnique({ where: { id: proof.userId } });
+            if (!user || user.status !== "ACTIVE" || !user.emailVerifiedAt || user.email.trim().toLowerCase() !== email) {
+                throw linkConflict();
+            }
+            const identity = await tx.authIdentity.findUnique({
+                where: { provider_provider_subject: key }, select: { userId: true },
+            });
+            if (identity && identity.userId !== user.id) throw linkConflict();
+            if (!identity) await tx.authIdentity.create({
+                data: { ...key, userId: user.id, signInMethod: provider }, select: { id: true },
+            });
+            await tx.authSession.create({
+                data: { id: social.sessionFamily, userId: user.id, refresh_token_hash: refreshTokenHash,
+                    expires_at: expires, absolute_expires_at: expires },
+                select: { id: true },
+            });
+            return user;
+        });
+    } catch (error) {
+        if (typeof error === "object" && error && "code" in error && error.code === "P2002") throw linkConflict();
+        throw error;
+    }
+}
 
 export function createCognitoSessionService(database: Database, cognito: CognitoClient, verify: Verifier) {
     return {
@@ -31,10 +78,30 @@ export function createCognitoSessionService(database: Database, cognito: Cognito
         },
 
         listIdentities(userId: string) {
-            return database.authIdentity.findMany({
-                where: { userId, provider: "COGNITO" }, orderBy: { created_at: "asc" },
-                select: { id: true, provider: true, created_at: true },
-            });
+            // Reading the optional value through JSON works before and after its column is added.
+            return database.$queryRaw<{ id: string; provider: "COGNITO"; signInMethod: string | null; created_at: Date }[]>`
+                SELECT i.id, i.provider::text AS provider, to_jsonb(i)->>'sign_in_method' AS "signInMethod", i.created_at
+                FROM public.auth_identities i
+                WHERE i."userId" = ${userId}::uuid AND i.provider = 'COGNITO'
+                ORDER BY i.created_at ASC
+            `;
+        },
+
+        async requireSocialSchema() {
+            const [schema] = await database.$queryRaw<{ ready: boolean }[]>`
+                SELECT EXISTS (
+                    SELECT 1 FROM pg_catalog.pg_attribute
+                    WHERE attrelid = to_regclass('public.auth_identities')
+                      AND attname = 'sign_in_method' AND NOT attisdropped
+                ) AND EXISTS (
+                    SELECT 1 FROM pg_catalog.pg_index
+                    WHERE indexrelid = to_regclass('public.users_email_canonical_key')
+                      AND indrelid = to_regclass('public.users') AND indisunique AND indisvalid
+                ) AS ready
+            `;
+            if (!schema?.ready) {
+                throw new AppError("Social sign-in requires its database schema update.", 503, "SERVICE_UNAVAILABLE");
+            }
         },
 
         async revokeSession(userId: string, sessionId: string) {
@@ -43,15 +110,34 @@ export function createCognitoSessionService(database: Database, cognito: Cognito
             });
         },
 
-        async open(accessToken: string, refreshToken: string) {
-            const identity = await verify(accessToken);
-            const user = await provisionCognitoAccount(database, identity, await cognito.getVerifiedProfile(accessToken));
+        async open(accessToken: string, refreshToken: string, social?: SocialProof) {
+            const identity = await measureRequestPhase("jwt", () => verify(accessToken));
+            if (social && (social.subject !== identity.subject || social.sessionFamily !== identity.sessionFamily)) throw unauthorized();
+            const profile = await cognito.getVerifiedProfile(accessToken);
+            if (social && (profile.sub !== social.subject || profile.email_verified !== "true" ||
+                profile.email?.toLowerCase() !== social.email)) throw unauthorized();
+            const refreshTokenHash = digest(refreshToken);
             const expires = new Date(Date.now() + sevenDays);
+            const user = await measureRequestPhase("identity", async () => {
+                if (social?.link) {
+                    return linkIdentity(database, { ...social, link: social.link }, `${identity.issuer}#${identity.subject}`,
+                        refreshTokenHash, expires);
+                }
+                try {
+                    return await provisionCognitoAccount(database, identity, profile, social?.provider);
+                } catch (error) {
+                    if (social && error instanceof AppError && error.code === "CONFLICT") {
+                        throw new AppError("Sign in with your existing method, then link this provider in Settings.", 409, "CONFLICT");
+                    }
+                    throw error;
+                }
+            });
+            if (social?.link) return { accessToken, user, expires };
             await database.authSession.create({
                 data: {
                     id: identity.sessionFamily,
                     userId: user.id,
-                    refresh_token_hash: digest(refreshToken),
+                    refresh_token_hash: refreshTokenHash,
                     expires_at: expires,
                     absolute_expires_at: expires,
                 },
@@ -86,6 +172,16 @@ export function createCognitoSessionService(database: Database, cognito: Cognito
                 const { expiresAt: _expires, absoluteExpiresAt: _absoluteExpires, ...profile } = account;
                 return { ...profile, sessionId: identity.sessionFamily };
             });
+        },
+
+        async authorizeLink(accessToken: string) {
+            const identity = await verify(accessToken);
+            const now = Math.floor(Date.now() / 1_000);
+            if (!identity.authenticatedAt || identity.authenticatedAt < now - 300 || identity.authenticatedAt > now + 5) {
+                throw new AppError("Sign in again before linking a new sign-in method.", 403, "FORBIDDEN");
+            }
+            const user = await this.authenticate(accessToken);
+            return { userId: user.id, sessionId: user.sessionId };
         },
 
         async refresh(refreshToken: string) {

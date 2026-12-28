@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { createCognitoAuthRouter } from "./cognito-auth-router.js";
 import { errorMiddleware } from "../../common/middleware/error.middleware.js";
 import { AppError } from "../../common/errors/app.error.js";
+import { createCognitoSocialAuth } from "./cognito-social.js";
 
 const origin = "http://localhost:4200";
 const user = {
@@ -14,7 +15,7 @@ const user = {
 const close: (() => Promise<void>)[] = [];
 afterEach(async () => { await Promise.all(close.splice(0).map(stop => stop())); });
 
-async function fixture() {
+async function fixture(social?: ReturnType<typeof createCognitoSocialAuth>) {
     const cognito = {
         signup: vi.fn(), confirmSignup: vi.fn(), login: vi.fn().mockResolvedValue({
             AuthenticationResult: { AccessToken: "fixture-access", RefreshToken: "fixture-refresh" },
@@ -27,11 +28,13 @@ async function fixture() {
         }),
         authenticate: vi.fn().mockResolvedValue(user),
         logout: vi.fn(),
+        authorizeLink: vi.fn().mockRejectedValue(new AppError("Sign in again.", 403, "FORBIDDEN")),
+        requireSocialSchema: vi.fn(),
     };
     const limit = vi.fn();
     const provisionConfirmedSignup = vi.fn();
     const app = express();
-    const options = { cognito, sessions, limit, provisionConfirmedSignup, sourceIp: () => "fixture-ip", trustedOrigins: [origin] };
+    const options = { cognito, sessions, limit, provisionConfirmedSignup, social, sourceIp: () => "fixture-ip", trustedOrigins: [origin] };
     app.use("/api/auth", createCognitoAuthRouter(options as unknown as Parameters<typeof createCognitoAuthRouter>[0]));
     app.use(errorMiddleware);
     const server = app.listen(0, "127.0.0.1");
@@ -46,6 +49,62 @@ async function fixture() {
 }
 
 describe("Cognito account HTTP boundary", () => {
+    it("returns the linked account session contract without sending provider credentials in JSON", async () => {
+        const proof = { accessToken: "fixture-access", refreshToken: "fixture-refresh", provider: "Google" as const,
+            email: user.email, subject: "22222222-2222-4222-8222-222222222222",
+            sessionFamily: "33333333-3333-4333-8333-333333333333",
+            link: { userId: user.id, sessionId: "44444444-4444-4444-8444-444444444444" } };
+        const finish = vi.fn(async (_cookie: string, _state: string, _code: string, consume: () => void) => {
+            consume();
+            return proof;
+        });
+        const social = { requireOrigin: vi.fn(), finish } as unknown as NonNullable<ReturnType<typeof createCognitoSocialAuth>>;
+        const { post, sessions } = await fixture(social);
+        const response = await post("/social/finish", { state: "a".repeat(43), code: "provider-code" },
+            { Cookie: "__Host-zep-oauth=fixture-pending" });
+        expect(response.status).toBe(200);
+        expect(finish).toHaveBeenCalledExactlyOnceWith("fixture-pending", "a".repeat(43), "provider-code", expect.any(Function));
+        expect(sessions.open).toHaveBeenCalledExactlyOnceWith(proof.accessToken, proof.refreshToken, proof);
+        expect(response.headers.getSetCookie()).toEqual(expect.arrayContaining([
+            expect.stringContaining("__Host-zep-refresh=fixture-refresh"),
+            expect.stringMatching(/^__Host-zep-oauth=;/),
+        ]));
+        expect(await response.json()).toEqual({ accessToken: proof.accessToken, user, linked: true });
+    });
+
+    it("keeps the OAuth browser transaction private and requires existing-session proof for linking", async () => {
+        const social = createCognitoSocialAuth({
+            domain: "https://login.example.test", redirectUri: origin + "/auth/callback", providerList: "Google",
+            clientId: "fixture", clientSecret: "fixture-secret", issuer: "https://issuer.example.test",
+            trustedOrigins: [origin], development: true,
+        });
+        const { base, post, sessions } = await fixture(social);
+        expect(await (await fetch(base + "/social/providers", { headers: { Origin: origin } })).json()).toEqual({ providers: ["Google"] });
+        expect((await post("/social/start", { provider: "Google", link: true })).status).toBe(401);
+        expect((await post("/social/start", { provider: "Google", link: true }, { Authorization: "Bearer fixture" })).status).toBe(403);
+        expect(sessions.authorizeLink).toHaveBeenCalledExactlyOnceWith("fixture");
+        expect((await post("/social/start", { provider: "Google" }, { Origin: "https://other.example.test" })).status).toBe(403);
+        sessions.requireSocialSchema.mockRejectedValueOnce(
+            new AppError("Social sign-in requires its database schema update.", 503, "SERVICE_UNAVAILABLE"),
+        );
+        const unavailable = await post("/social/start", { provider: "Google" });
+        expect(unavailable.status).toBe(503);
+        expect(unavailable.headers.getSetCookie()).toEqual([]);
+        const started = await post("/social/start", { provider: "Google" });
+        expect(started.status).toBe(200);
+        const transaction = started.headers.getSetCookie()[0];
+        expect(transaction).toMatch(/__Host-zep-oauth=.*Max-Age=300;.*Path=\/;.*HttpOnly; Secure; SameSite=None/);
+        const state = new URL((await started.json()).authorizationUrl).searchParams.get("state");
+        const mismatch = await post("/social/finish", { state: "z".repeat(43), code: "fixture-code" },
+            { Cookie: transaction.split(";")[0] });
+        expect(mismatch.status).toBe(401);
+        expect(mismatch.headers.getSetCookie()).toEqual([]);
+        const denied = await post("/social/finish", { state }, { Cookie: transaction.split(";")[0] });
+        expect(denied.status).toBe(401);
+        expect(denied.headers.getSetCookie()[0]).toMatch(/^__Host-zep-oauth=;/);
+        expect(sessions.open).not.toHaveBeenCalled();
+    });
+
     it("provisions after successful email confirmation without opening a session", async () => {
         const { post, cognito, sessions, provisionConfirmedSignup } = await fixture();
         const response = await post("/confirm-signup", { email: user.email, code: "123456" });
@@ -115,8 +174,42 @@ describe("Cognito account HTTP boundary", () => {
             { field: "password", message: "Add an uppercase letter." },
             { field: "password", message: "Add a number." },
             { field: "password", message: "Add a supported special character." },
+            { field: "lastName", message: "Enter your last name." },
         ]);
         expect(cognito.signup).not.toHaveBeenCalled();
+    });
+
+    it.each([undefined, "", "   "])("identifies a missing last name before contacting Cognito (%j)", async lastName => {
+        const { post, cognito, limit } = await fixture();
+        const response = await post("/signup", {
+            email: user.email, firstName: "Fixture", lastName, password: "FixturePassword!123",
+        });
+        expect(response.status).toBe(400);
+        expect((await response.json()).error.details).toEqual([{ field: "lastName", message: "Enter your last name." }]);
+        expect(cognito.signup).not.toHaveBeenCalled();
+        expect(limit).not.toHaveBeenCalled();
+    });
+
+    it("accepts both required names and forwards them to Cognito", async () => {
+        const { post, cognito } = await fixture();
+        const response = await post("/signup", {
+            email: user.email, firstName: "Fixture", lastName: "User", password: "FixturePassword!123",
+        });
+        expect(response.status).toBe(202);
+        expect(cognito.signup).toHaveBeenCalledWith(user.email, "FixturePassword!123", { givenName: "Fixture", familyName: "User" });
+    });
+
+    it("preserves safe Cognito field details in signup HTTP responses", async () => {
+        const { post, cognito } = await fixture();
+        const details = [{ field: "email", message: "Enter a valid email address." }];
+        cognito.signup.mockRejectedValueOnce(new AppError("Check the highlighted signup fields.", 400, "BAD_USER_INPUT", details));
+        const response = await post("/signup", {
+            email: user.email, firstName: "Fixture", lastName: "User", password: "FixturePassword!123",
+        });
+        expect(response.status).toBe(400);
+        expect(await response.json()).toMatchObject({
+            message: "Check the highlighted signup fields.", error: { code: "BAD_USER_INPUT", details },
+        });
     });
 
     it("keeps short existing passwords eligible for login and returns retry metadata", async () => {

@@ -1,5 +1,6 @@
 import type { Prisma } from "../../generated/prisma/client.js";
 import { prisma } from "../../infrastructure/database/prisma.js";
+import { developmentEmailAggregate, productionEmailAggregate } from "./local-document-email.js";
 
 export const revisionRepository = {
     findOwnedEnvelope(tx: Prisma.TransactionClient, ownerId: string, envelopeId: string) {
@@ -208,7 +209,7 @@ export const revisionRepository = {
             where: {
                 envelopeId,
                 status: "PENDING",
-                aggregateType: "EnvelopeRevision",
+                aggregateType: { in: [productionEmailAggregate, developmentEmailAggregate] },
                 aggregateId: revisionId,
             },
             data: {
@@ -317,7 +318,7 @@ export const revisionRepository = {
              AND session.envelope_id = recipient.envelope_id
              AND session.recipient_id = recipient.recipient_id
              AND (session.revision_recipient_id = recipient.id OR session.revision_recipient_id IS NULL)
-            WHERE event.aggregate_type = 'EnvelopeRevision'
+            WHERE event.aggregate_type IN (${productionEmailAggregate}, ${developmentEmailAggregate})
               AND event.aggregate_id = ${revisionId}::uuid
               AND event.event_type = 'SIGNING_INVITATION_REQUESTED'
               AND (event.payload->>'sessionId' IS NULL OR session.id IS NOT NULL)

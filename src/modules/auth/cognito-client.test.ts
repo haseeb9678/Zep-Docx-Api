@@ -10,6 +10,29 @@ function fixture() {
 const err = (name: string) => Object.assign(new Error("Synthetic SDK details"), { name });
 
 describe("Cognito SDK boundary", () => {
+    it.each([
+        ["Invalid email address format.", "email"],
+        ["Attributes did not conform to the schema: family_name is required", "lastName"],
+        ["Attributes did not conform to the schema: given_name: String attributes must have a length", "firstName"],
+        ["Attributes did not conform to the schema: family_name: The attribute is required", "lastName"],
+        ["Value at 'password' failed to satisfy constraint", "password"],
+    ])("returns safe signup field details for %s", async (message, field) => {
+        const { send, adapter } = fixture();
+        send.mockRejectedValueOnce(Object.assign(new Error(message + " private-provider-detail"), { name: "InvalidParameterException" }));
+        const failure = await adapter.signup("new@example.test", "FixturePassword!1", { givenName: "Fixture" }).catch(error => error);
+        expect(failure).toMatchObject({ statusCode: 400, code: "BAD_USER_INPUT", details: [expect.objectContaining({ field })] });
+        expect(JSON.stringify(failure)).not.toContain("private-provider-detail");
+    });
+
+    it("does not invent a field or expose configuration for an unknown signup parameter error", async () => {
+        const { send, adapter } = fixture();
+        send.mockRejectedValueOnce(Object.assign(new Error("Internal pool configuration private-provider-detail"), { name: "InvalidParameterException" }));
+        const failure = await adapter.signup("new@example.test", "FixturePassword!1", { givenName: "Fixture" }).catch(error => error);
+        expect(failure).toMatchObject({ statusCode: 400, code: "BAD_USER_INPUT" });
+        expect(failure.details).toBeUndefined();
+        expect(failure.message).not.toContain("private-provider-detail");
+    });
+
     it("loads the verified, enabled signup profile from the configured pool", async () => {
         const { send, adapter } = fixture();
         const email = "new@example.test";

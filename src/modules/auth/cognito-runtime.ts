@@ -8,6 +8,8 @@ import { createCognitoAuthRouter } from "./cognito-auth-router.js";
 import { createCognitoClient } from "./cognito-client.js";
 import { createCognitoRateLimiter } from "./cognito-rate-limit.js";
 import { createCognitoSessionService } from "./cognito-session.js";
+import { createCognitoSocialAuth } from "./cognito-social.js";
+import { measureRequestPhase } from "../../common/observability/request-performance.js";
 
 function initializeCognitoRuntime() {
     const cognitoConfig = cognitoEnvSchema.parse(env);
@@ -23,9 +25,17 @@ function initializeCognitoRuntime() {
     const router = createCognitoAuthRouter({
         cognito,
         sessions,
+        social: createCognitoSocialAuth({
+            domain: cognitoConfig.COGNITO_OAUTH_DOMAIN,
+            redirectUri: cognitoConfig.COGNITO_OAUTH_REDIRECT_URI,
+            providerList: cognitoConfig.COGNITO_OAUTH_PROVIDERS,
+            issuer, clientId, clientSecret: cognitoConfig.COGNITO_CLIENT_SECRET,
+            trustedOrigins: env.CORS_ALLOWED_ORIGINS,
+            development: env.NODE_ENV === "development",
+        }),
         async provisionConfirmedSignup(email) {
             const profile = await cognito.getConfirmedSignupProfile(userPoolId, email);
-            await provisionCognitoAccount(prisma, { issuer, subject: profile.sub }, profile);
+            await measureRequestPhase("identity", () => provisionCognitoAccount(prisma, { issuer, subject: profile.sub }, profile));
         },
         limit: createCognitoRateLimiter(prisma, cognitoConfig.COGNITO_RATE_LIMIT_KEY),
         trustedOrigins: env.CORS_ALLOWED_ORIGINS,

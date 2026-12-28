@@ -59,6 +59,9 @@ export const cognitoEnvSchema = z.object({
     COGNITO_CLIENT_ID: z.string().trim().regex(/^[A-Za-z0-9]{1,128}$/),
     COGNITO_CLIENT_SECRET: z.string().min(24),
     COGNITO_RATE_LIMIT_KEY: z.string().min(32),
+    COGNITO_OAUTH_DOMAIN: optionalSecretSchema,
+    COGNITO_OAUTH_REDIRECT_URI: optionalSecretSchema,
+    COGNITO_OAUTH_PROVIDERS: optionalSecretSchema,
 });
 
 export const envSchema = z.object({

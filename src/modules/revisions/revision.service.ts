@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { draftSharingByRecipient } from "../signing/draft-sharing.js";
 import { z } from "zod";
 import type { Prisma } from "../../generated/prisma/client.js";
-import { hasLocalDocumentEmailAuthorization, isLocalSigningServer, localDocumentEmailEvent, requireDocumentEmailReady } from "./local-document-email.js";
+import { documentEmailTarget, hasLocalDocumentEmailAuthorization, isDevelopmentDocumentEmail, localDocumentEmailEvent, requireDocumentEmailReady } from "./local-document-email.js";
 
 import { assertDraftEnvelope } from "../../common/envelopes/envelope-editability.js";
 import { AppError } from "../../common/errors/app.error.js";
@@ -431,7 +431,7 @@ export const revisionService = {
                     configurationVersion: envelope.configurationVersion,
                     eligibleRecipientCount: eligible,
                 }, audit);
-                if (isLocalSigningServer()) {
+                if (isDevelopmentDocumentEmail()) {
                     await createAudit(tx, ownerId, envelope.id, revision.id, localDocumentEmailEvent, {}, audit);
                 }
                 await createAudit(tx, ownerId, envelope.id, revision.id, "ENVELOPE_REVISION_CREATED", {
@@ -598,7 +598,7 @@ export const revisionService = {
                     reason: request.reason,
                     revisionNumber,
                 }, audit);
-                if (isLocalSigningServer()) {
+                if (isDevelopmentDocumentEmail()) {
                     await createAudit(tx, ownerId, envelope.id, revision.id, localDocumentEmailEvent, {}, audit);
                 }
                 await createAudit(tx, ownerId, envelope.id, revision.id, "ENVELOPE_REVISION_CREATED", {
@@ -727,7 +727,7 @@ export const revisionService = {
                     recipientId,
                     sessionId: session.id,
                 }, audit);
-                if (isLocalSigningServer()) {
+                if (isDevelopmentDocumentEmail()) {
                     await createAudit(tx, ownerId, envelope.id, envelope.currentRevisionId, localDocumentEmailEvent, {}, audit);
                 }
 
@@ -1126,12 +1126,14 @@ function prepareInvitation({
         variant,
         approver: recipient.role === "APPROVER",
     });
+    const delivery = documentEmailTarget();
     const event: Prisma.OutboxEventUncheckedCreateInput = {
         envelopeId,
         eventType: "SIGNING_INVITATION_REQUESTED",
-        aggregateType: "EnvelopeRevision",
+        aggregateType: delivery.aggregateType,
         aggregateId: revisionId,
         payload: {
+            ...delivery.payload,
             encrypted: encryptedPayload,
             revisionId,
             revisionRecipientId,
