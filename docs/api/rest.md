@@ -12,6 +12,8 @@ Local base URL is `http://localhost:7000`. The AWS base URL is `https://1fvzusb0
 
 ## Examples
 
+`GET /api/v1/envelopes?first=10` returns a numeric `data.totalCount` for all non-deleted envelopes owned by the authenticated account that match the requested status/search filters. The count covers all matching pages, not just `data.items`; an empty match returns `0`. Cursor pagination does not reduce the total count.
+
 A workspace envelope draft uses `POST /api/v1/envelopes` with the bearer token, JSON content type and an `Idempotency-Key`.
 
 ```json

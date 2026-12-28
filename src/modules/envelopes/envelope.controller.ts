@@ -25,6 +25,7 @@ export const envelopeController = {
             after: req.query.after,
             status: req.query.status,
             search: req.query.search,
+            includeTotal: true,
         });
         apiResponse.success(res, "Envelopes retrieved", result);
     }) satisfies RequestHandler,
